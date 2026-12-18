@@ -75,12 +75,12 @@ public final class OverlayController {
         self.model = model
     }
 
-    public func show() {
+    public func show(hidesPillWhenIdle: Bool = false) {
         guard !shown else { return }
         shown = true
         add(pill.panel)
         rebuild()
-        pill.show()
+        pill.show(hidesWhenIdle: hidesPillWhenIdle)
         let screens = NotificationCenter.default, apps = NSWorkspace.shared.notificationCenter
         observers = [
             (screens, screens.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in

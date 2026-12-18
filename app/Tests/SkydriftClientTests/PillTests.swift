@@ -11,6 +11,24 @@ import Testing
 
     // MARK: States
 
+    @Test func idlePillHidesUntilTheMicrophoneTurnsOn() {
+        _ = NSApplication.shared
+        let controller = PillController(model: model)
+        controller.show(hidesWhenIdle: true)
+        defer { controller.hide() }
+        #expect(!controller.panel.isVisible)
+        #expect(model.pillRect == nil)
+
+        model.micOn = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        #expect(controller.panel.isVisible)
+
+        model.micOn = false
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        #expect(!controller.panel.isVisible)
+        #expect(model.pillRect == nil)
+    }
+
     @Test func everyStateHasItsSizeLineAndIcon() {
         let ask = PillState.confirm(ConfirmPrompt(summary: "click 1 1 [Send]"))
         let table: [(PillState, CGFloat?, LineShape, PillState.Icon)] = [
