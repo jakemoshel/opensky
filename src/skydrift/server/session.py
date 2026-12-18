@@ -342,7 +342,7 @@ class Session:
         self._auth_tasks = set()
         self._decider_awake = None
         self._judging = set()
-        self._speech_plan: tuple[str, int, Frame, str, float, asyncio.Task] | None = None
+        self._speech_plan: tuple[str, int, Frame, str, float, asyncio.Queue[str | None], asyncio.Task] | None = None
         self._published_tasks: dict[int, tuple[str, str, tuple[str, ...], bool]] = {}
         if getattr(cfg, "log_sessions", False):
             from ..telemetry import Telemetry
@@ -1418,15 +1418,17 @@ class Session:
         text = self._as_meant(text)
         now = self.clock.now()
         if self._speech_plan:
-            previous, _, _, _, started, _ = self._speech_plan
+            previous, _, _, _, started, _, _ = self._speech_plan
             if previous == text or now - started < 0.45:
                 return
             self._cancel_speech_plan()
-        task = asyncio.create_task(self._plan_speech(text, frame))
-        self._speech_plan = (text, pid, frame, self.mode, now, task)
+        chunks: asyncio.Queue[str | None] = asyncio.Queue()
+        task = asyncio.create_task(self._plan_speech(text, frame, chunks))
+        self._speech_plan = (text, pid, frame, self.mode, now, chunks, task)
 
-    async def _plan_speech(self, text, frame):
-        """Only generate text. Commands stay buffered until final speech matches."""
+    async def _plan_speech(self, text, frame, chunks):
+        """Generate model output without parsing it or dispatching commands."""
+
         try:
             brain = self.brain(planning=True)
             space = brain.space
@@ -1439,7 +1441,6 @@ class Session:
                 seen=seen_size(brain.provider, frame.width, frame.height),
             )
             messages = [Message("system", system_prompt(space)), Message("user", context)]
-            parts = []
             size = 0
             async with asyncio.timeout(4), aclosing(
                 brain.provider.stream(messages, images=[frame], max_tokens=self.cfg.max_tokens)
@@ -1447,25 +1448,27 @@ class Session:
                 async for part in stream:
                     size += len(part)
                     if size > 8192:
-                        return ""
-                    parts.append(part)
-            return "".join(parts)
+                        break
+                    if part:
+                        chunks.put_nowait(part)
         except Exception:
-            # Failed predictions follow the ordinary planner path.
-            return ""
+            # Failed predictions with no output follow the ordinary planner path.
+            pass
+        finally:
+            chunks.put_nowait(None)
 
     def _take_speech_plan(self, text, pid, selected_text):
         plan, self._speech_plan = self._speech_plan, None
         if plan is None:
             return None
-        predicted, target, frame, mode, started, task = plan
+        predicted, target, frame, mode, started, chunks, task = plan
         if (
             predicted != text or target != pid or selected_text or self.guard_tripped()
             or mode != self.mode or self.clock.now() - started > 4 or self.ring.newest() is not frame
         ):
             task.cancel()
             return None
-        return frame, task
+        return frame, chunks, task
 
     async def _paper_url(self, nth: int) -> str | None:
         """The nth paper of the arXiv list in front, as a web page when arXiv has one."""

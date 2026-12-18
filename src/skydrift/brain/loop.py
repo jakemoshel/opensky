@@ -148,7 +148,7 @@ class Brain:
         self.feedback: list[str] = []
         self.transcript: list[str] = []
         self.hints: list[str] = []
-        self.prepared_speech: tuple[Frame, asyncio.Task] | None = None
+        self.prepared_speech: tuple[Frame, asyncio.Queue[str | None], asyncio.Task] | None = None
         self.selected_text: str = _sanitize_text(selected_text, 400)
         self.timings: list[ActionTiming] = []
         self.extra_images: list[Frame] = []
@@ -435,17 +435,17 @@ class Brain:
     async def _planner_stream(self, messages, images, frame, has_feedback):
         prepared, self.prepared_speech = self.prepared_speech, None
         if prepared:
-            planned_frame, task = prepared
-            if planned_frame is frame and len(images) == 1 and not has_feedback:
-                try:
-                    answer = await asyncio.wait_for(task, 0.25)
-                except TimeoutError:
-                    answer = ""
-                if answer.strip():
-                    self._log("speech_plan_reused", frame_seq=frame.seq)
-                    yield answer
-                    return
-            else:
+            planned_frame, chunks, task = prepared
+            try:
+                if planned_frame is frame and len(images) == 1 and not has_feedback:
+                    chunk = await chunks.get()
+                    if chunk is not None:
+                        self._log("speech_plan_reused", frame_seq=frame.seq)
+                        while chunk is not None:
+                            yield chunk
+                            chunk = await chunks.get()
+                        return
+            finally:
                 task.cancel()
         async with aclosing(self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)) as stream:
             async for chunk in stream:
@@ -766,7 +766,7 @@ class Brain:
                 break
             if self.interrupted.is_set():
                 if self.prepared_speech:
-                    self.prepared_speech[1].cancel()
+                    self.prepared_speech[-1].cancel()
                     self.prepared_speech = None
                 released = self.executor.release_all()
                 if released:
