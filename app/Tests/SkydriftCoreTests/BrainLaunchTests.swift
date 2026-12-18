@@ -3,7 +3,7 @@ import Testing
 
 @Suite struct BrainLaunchTests {
     @Test func providerSpecUsesModelOrDefault() {
-        #expect(BrainLaunch.spec(provider: "Vercel AI Gateway", model: "") == "vercel-ai-gateway:google/gemini-3.1-flash-lite")
+        #expect(BrainLaunch.spec(provider: "Vercel AI Gateway", model: "") == "vercel-ai-gateway:moonshotai/kimi-k3.1-pro")
         #expect(BrainLaunch.spec(provider: "OpenRouter", model: "google/gemini-3.1-flash-lite") == "openrouter:google/gemini-3.1-flash-lite")
         #expect(BrainLaunch.spec(provider: "Anthropic", model: "  ") == "anthropic:claude-opus-5-5")
         #expect(BrainLaunch.spec(provider: "Local", model: "llava") == "ollama:llava")

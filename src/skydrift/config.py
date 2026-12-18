@@ -50,7 +50,7 @@ DEFAULT_BASE_URLS: dict[str, str] = {
 DEFAULT_MODELS: dict[str, str] = {
     "codex": "gpt-6.1-terra",
     "deepseek": "deepseek-flash",
-    "vercel-ai-gateway": "google/gemini-3.1-flash-lite",
+    "vercel-ai-gateway": "moonshotai/kimi-k3.1-pro",
 }
 
 CONFIG_PATHS = [

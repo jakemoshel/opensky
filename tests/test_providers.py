@@ -149,7 +149,7 @@ def test_vercel_ai_gateway_streams_vision_with_the_gateway_key(mock, monkeypatch
     assert str(request.url) == "https://ai-gateway.vercel.sh/v1/chat/completions"
     assert request.headers["authorization"] == "Bearer test-gateway-key"
     payload = json.loads(request.content)
-    assert payload["model"] == "google/gemini-3.1-flash-lite"
+    assert payload["model"] == "moonshotai/kimi-k3.1-pro"
     assert payload["stream"] is True
     assert payload["messages"][-1]["content"][0]["type"] == "image_url"
 

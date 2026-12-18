@@ -17,7 +17,7 @@ DEFAULT_PING_MODELS = {
     "anthropic": "anthropic:claude-opus-5-5",
     "gemini": "gemini:gemini-3.1-flash-lite",
     "openrouter": "openrouter:google/gemini-3.1-flash-lite",
-    "vercel-ai-gateway": "vercel-ai-gateway:google/gemini-3.1-flash-lite",
+    "vercel-ai-gateway": "vercel-ai-gateway:moonshotai/kimi-k3.1-pro",
     "deepseek": "deepseek:deepseek-flash",
 }
 
