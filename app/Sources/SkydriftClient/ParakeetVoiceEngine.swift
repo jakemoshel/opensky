@@ -158,6 +158,9 @@ public final class ParakeetVoiceEngine: ObservableObject {
     /// The words so far, while the user still speaks. For display only: they
     /// change until `onTranscript` brings the final ones. Nil costs nothing.
     public var onPartial: ((String) -> Void)?
+    /// Sends a stable Earlybird preview only while the user holds the talk key.
+    public var onSpeechPreview: ((String, BoundApp?) -> Void)?
+    public var onSpeechPreviewCancelled: (() -> Void)?
     /// Loudness 0...1, for the waveform.
     public var onLevel: ((Double) -> Void)?
     public var onError: ((String) -> Void)?
@@ -191,6 +194,8 @@ public final class ParakeetVoiceEngine: ObservableObject {
         /// Most recent partial transcript for this utterance, for adaptive endpointing.
         var latestPartial: String?
         var confidentPreview: String?
+        var previousPrediction: String?
+        var sentPrediction: String?
         /// The silence that ended it, seconds; nil when a key did.
         var pause: Double?
         var ended: ContinuousClock.Instant?
@@ -212,6 +217,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
     private var utteranceCount = 0
     /// The partial transcription in flight; there is never a second one.
     private var partial: Task<Void, Never>?
+    private var partialUtterance: Int?
     /// Transcriptions run one after another, so transcripts keep their order.
     private var lastTranscription: Task<Void, Never>?
     private var transcribing = 0
@@ -309,10 +315,12 @@ public final class ParakeetVoiceEngine: ObservableObject {
     public func discardCurrentUtterance() {
         guard let u = utterance else { return }
         utterance = nil
+        if u.sentPrediction != nil { onSpeechPreviewCancelled?() }
         u.ax.cancel()
         u.focused.cancel()
         partial?.cancel()
         partial = nil
+        partialUtterance = nil
         pending = []
         preRoll = []
         input?.yield(.resetDetector)
@@ -401,6 +409,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
         pending = []
         preRoll = []
         utterance?.ax.cancel()
+        if utterance?.sentPrediction != nil { onSpeechPreviewCancelled?() }
         utterance = nil
         onLevel?(0)
         refreshState()
@@ -478,6 +487,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
         guard u.samples.count - u.partialSamples >= step else { return }
         utterance?.partialSamples = u.samples.count
         let (mine, epoch) = (session, cancelEpoch)
+        partialUtterance = u.id
         partial = Task { [weak self] in
             let text: String?
             var confidence: Double?
@@ -489,7 +499,12 @@ public final class ParakeetVoiceEngine: ObservableObject {
                 text = try? await models.transcriber.transcribe(u.samples).trimmingCharacters(in: .whitespacesAndNewlines)
             }
             guard let self else { return }
-            self.partial = nil
+            defer {
+                if self.partialUtterance == u.id {
+                    self.partial = nil
+                    self.partialUtterance = nil
+                }
+            }
             // The user finished, went on to another sentence or turned it off meanwhile.
             guard let text, !text.isEmpty, self.utterance?.id == u.id, self.session == mine, self.cancelEpoch == epoch else { return }
             if let confidence {
@@ -503,6 +518,15 @@ public final class ParakeetVoiceEngine: ObservableObject {
                 self.utterance?.confidentPreview = nil
             }
             self.onPartial?(text)
+            let previousPrediction = self.utterance?.previousPrediction
+            self.utterance?.previousPrediction = confidence == nil ? nil : text
+            if self.mode == .holdToTalk, (confidence ?? 0) >= 0.65, text == previousPrediction,
+               self.utterance?.sentPrediction != text, text.split(whereSeparator: \.isWhitespace).count >= 2,
+               (await u.focused.value).role != "AXSecureTextField", !Task.isCancelled,
+               self.utterance?.id == u.id, self.cancelEpoch == epoch {
+                self.utterance?.sentPrediction = text
+                self.onSpeechPreview?(text, u.app)
+            }
         }
     }
 

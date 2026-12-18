@@ -19,6 +19,7 @@ public enum EventType {
     public static let axResult = "ax.result"
     /// One finished utterance, transcribed on this Mac (`InputTextFinal`).
     public static let inputTextFinal = "input.text.final"
+    public static let inputTextPreview = "input.text.preview"
     /// The user interrupts with a new request: stop what is running. Empty payload.
     public static let inputBargeIn = "input.barge_in"
     // Both ways: the client asks with an empty payload, the brain answers with the same type.
@@ -411,6 +412,7 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     public var brain: String?
     public var provider: String?
     public var decider: String?
+    public var speech_previews: Bool?
 }
 
 public enum AgentLabel: String, Codable, CaseIterable, Sendable {

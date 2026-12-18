@@ -67,6 +67,7 @@ public final class ClientSession {
     public let connection: BrainConnection
     public let overlay: OverlayController?
     public private(set) var sessionID: String?
+    var supportsSpeechPreviews = false
     public private(set) var busy = false
     public private(set) var stopped = false
     var capturer: ScreenCapturer?
@@ -540,6 +541,7 @@ public final class ClientSession {
         case EventType.sessionCreated:
             if let c = try? env.payload(SessionCreated.self) {
                 sessionID = c.session
+                supportsSpeechPreviews = c.speech_previews == true
                 events.connected(c)
             }
         case EventType.labelUpdated:

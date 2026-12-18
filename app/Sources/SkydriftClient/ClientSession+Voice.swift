@@ -13,6 +13,8 @@ extension ClientSession {
         voice.onSpeechStarted = { [weak self, weak voice] app in
             self?.speechStarted(app: app, deliberate: voice?.mode == .holdToTalk)
         }
+        voice.onSpeechPreview = { [weak self] text, app in self?.sendSpeechPreview(text, app: app) }
+        voice.onSpeechPreviewCancelled = { [weak self] in self?.cancelSpeechPreview() }
         voice.onTranscript = { [weak self] text, context, ax in self?.sendTranscript(text, context: context, ax: ax) }
         stopVoice = { [weak voice] in
             if Thread.isMainThread {
@@ -62,6 +64,20 @@ extension ClientSession {
                                              display: mapping.display.id))
             }
         }
+    }
+
+    public func sendSpeechPreview(_ text: String, app: BoundApp?) {
+        guard supportsSpeechPreviews, connection.isOpen, !working, let app else { return }
+        struct Preview: Encodable {
+            let text: String
+            let app_pid: pid_t
+        }
+        send(EventType.inputTextPreview, Preview(text: text, app_pid: app.pid))
+    }
+
+    public func cancelSpeechPreview() {
+        guard supportsSpeechPreviews, connection.isOpen else { return }
+        send(EventType.inputTextPreview, ["text": ""])
     }
 
     /// Send one finished utterance. False when there is no connection.
