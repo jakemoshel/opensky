@@ -9,6 +9,7 @@ import time
 import traceback
 import uuid
 from collections import deque
+from contextlib import aclosing
 from dataclasses import asdict, dataclass
 from io import BytesIO
 
@@ -19,9 +20,10 @@ from websockets.exceptions import ConnectionClosed
 from ..audio.stt import make_stt
 from ..brain import BrainConfig
 from ..brain.loop import is_question
+from ..brain.prompt import build_context, system_prompt
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
-from ..commands import NORM1000, Command, coordinate_space, parse_line
+from ..commands import NORM1000, Command, coordinate_space, parse_line, seen_size
 from ..config import split_spec
 from ..decide import Question, get_decider
 from ..decide import base as dq
@@ -37,7 +39,7 @@ from ..live.resolve import (
     words as ax_words,
 )
 from ..misheard import fix_names
-from ..providers import get_provider
+from ..providers import Message, get_provider
 from ..providers._http import is_loopback
 from ..act.events import held_from_names
 from ..router import WAKE_RE, clean_dictation, fix_at_sign, route_utterance
@@ -340,6 +342,7 @@ class Session:
         self._auth_tasks = set()
         self._decider_awake = None
         self._judging = set()
+        self._speech_plan: tuple[str, int, Frame, str, float, asyncio.Task] | None = None
         self._published_tasks: dict[int, tuple[str, str, tuple[str, ...], bool]] = {}
         if getattr(cfg, "log_sessions", False):
             from ..telemetry import Telemetry
@@ -472,6 +475,7 @@ class Session:
             brain="skydrift/0.2",
             provider=self.cfg.provider,
             decider=self.cfg.decider,
+            speech_previews=True,
         )
         await self.emit("computer.label.updated", label=self.status)
         self._maybe_prewarm_codex()
@@ -636,7 +640,13 @@ class Session:
                     raise ValueError("missing audio or busy")
                 self.transcription = asyncio.create_task(self.listen(bytes(self.audio)))
                 self.audio.clear()
+            case "input.text.preview":
+                if d.get("text") == "":
+                    self._cancel_speech_plan()
+                else:
+                    self._prepare_speech(d)
             case "input.text.append":
+                self._cancel_speech_plan()
                 if not isinstance(d.get("text"), str):
                     raise ValueError("invalid text")
                 self._log_heard(d, typed=True)
@@ -644,6 +654,8 @@ class Session:
             case "input.text.final":
                 if not isinstance(d.get("text"), str):
                     raise ValueError("invalid text")
+                if self._speech_plan and self._speech_plan[:2] != (self._as_meant(d["text"]), d.get("app_pid")):
+                    self._cancel_speech_plan()
                 self._log_heard(d)
                 self._hear(d)
             case "input.barge_in":
@@ -825,7 +837,7 @@ class Session:
         if self.stopping or self.job and not self.job.done():
             raise ValueError("busy, stop the active task first")
 
-    async def start(self, text, mode=None, provider=None, decider=None, key=None, *, selected_text: str = "", said: bool = False):
+    async def start(self, text, mode=None, provider=None, decider=None, key=None, *, selected_text: str = "", said: bool = False, speech_app_pid: int | None = None):
         """said=True: `text` is what the user said or typed, so it counts as their consent."""
         self.idle()
         if not text.strip():
@@ -848,6 +860,8 @@ class Session:
         if mode is not None:
             self._restore_to = previous
         b.gate.request = text if said else ""
+        if speech_app_pid is not None:
+            b.prepared_speech = self._take_speech_plan(text, speech_app_pid, selected_text)
         self._typed_into = None
         self._clear_asked()
         if history := self.recent_exchanges_hint():
@@ -1382,7 +1396,76 @@ class Session:
         if gen != self.generation:
             return
         self.log("path", path="planner")
-        await self.start(rewritten, selected_text=selected_text, said=True)
+        await self.start(rewritten, selected_text=selected_text, said=True,
+                         speech_app_pid=item.get("app_pid") if not explicit else None)
+
+    def _cancel_speech_plan(self):
+        if self._speech_plan is not None:
+            self._speech_plan[-1].cancel()
+            self._speech_plan = None
+
+    def _prepare_speech(self, data):
+        text, pid = data.get("text"), data.get("app_pid")
+        if not isinstance(text, str) or not 1 <= len(text) <= 500 or type(pid) is not int or pid <= 0:
+            return
+        frame = self.ring.newest()
+        if (
+            frame is None or self.live is not None or self.guard_tripped() or self._task_running()
+            or self.stopping or self.asked_at is not None or self._routing or scripted(self.cfg.provider)
+            or self.want_display is not None or is_stop_phrase(text)
+        ):
+            return
+        text = self._as_meant(text)
+        now = self.clock.now()
+        if self._speech_plan:
+            previous, _, _, _, started, _ = self._speech_plan
+            if previous == text or now - started < 0.45:
+                return
+            self._cancel_speech_plan()
+        task = asyncio.create_task(self._plan_speech(text, frame))
+        self._speech_plan = (text, pid, frame, self.mode, now, task)
+
+    async def _plan_speech(self, text, frame):
+        """Only generate text. Commands stay buffered until final speech matches."""
+        try:
+            brain = self.brain(planning=True)
+            space = brain.space
+            context = build_context(
+                task=text, frame=frame, turn=1, max_turns=self.cfg.max_turns,
+                held=brain.executor.held.describe(), confirmed=[], feedback=[],
+                tasks_summary=self.tasks.summary(), hints=[
+                    *brain.hints, *filter(None, [self.recent_exchanges_hint()]),
+                ], dry_run=brain.cfg.dry_run, space=space,
+                seen=seen_size(brain.provider, frame.width, frame.height),
+            )
+            messages = [Message("system", system_prompt(space)), Message("user", context)]
+            parts = []
+            size = 0
+            async with asyncio.timeout(4), aclosing(
+                brain.provider.stream(messages, images=[frame], max_tokens=self.cfg.max_tokens)
+            ) as stream:
+                async for part in stream:
+                    size += len(part)
+                    if size > 8192:
+                        return ""
+                    parts.append(part)
+            return "".join(parts)
+        except Exception:
+            # Failed predictions follow the ordinary planner path.
+            return ""
+
+    def _take_speech_plan(self, text, pid, selected_text):
+        plan, self._speech_plan = self._speech_plan, None
+        if plan is None:
+            return None
+        predicted, target, frame, mode, started, task = plan
+        if (
+            predicted != text or target != pid or selected_text or self.guard_tripped()
+            or mode != self.mode or self.clock.now() - started > 4 or self.ring.newest() is not frame
+        ):
+            task.cancel()
+            return None
+        return frame, task
 
     async def _paper_url(self, nth: int) -> str | None:
         """The nth paper of the arXiv list in front, as a web page when arXiv has one."""
@@ -1705,6 +1788,7 @@ class Session:
         if self._task_running():
             self.log("task_stopped", task_id=self.current)
         self.stopping = True
+        self._cancel_speech_plan()
         self.audio.clear()
         if self.live is not None:
             self.live.cancel_tools()

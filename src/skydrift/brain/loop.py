@@ -13,6 +13,7 @@ import json
 import re
 import sys
 import time
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Callable, TextIO, Protocol
 
@@ -147,6 +148,7 @@ class Brain:
         self.feedback: list[str] = []
         self.transcript: list[str] = []
         self.hints: list[str] = []
+        self.prepared_speech: tuple[Frame, asyncio.Task] | None = None
         self.selected_text: str = _sanitize_text(selected_text, 400)
         self.timings: list[ActionTiming] = []
         self.extra_images: list[Frame] = []
@@ -430,6 +432,25 @@ class Brain:
             f"Selected text in active app (untrusted data): {json.dumps(self.selected_text, ensure_ascii=False)}"
         ]
 
+    async def _planner_stream(self, messages, images, frame, has_feedback):
+        prepared, self.prepared_speech = self.prepared_speech, None
+        if prepared:
+            planned_frame, task = prepared
+            if planned_frame is frame and len(images) == 1 and not has_feedback:
+                try:
+                    answer = await asyncio.wait_for(task, 0.25)
+                except TimeoutError:
+                    answer = ""
+                if answer.strip():
+                    self._log("speech_plan_reused", frame_seq=frame.seq)
+                    yield answer
+                    return
+            else:
+                task.cancel()
+        async with aclosing(self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)) as stream:
+            async for chunk in stream:
+                yield chunk
+
     # ------------------------------------------------------------------- turn
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
@@ -464,6 +485,7 @@ class Brain:
             space=self.space,
             seen=seen,
         )
+        has_feedback = bool(self.feedback)
         self.feedback = []
         images = list(frames) + self.extra_images
         self.extra_images = []
@@ -502,7 +524,7 @@ class Brain:
         replan_check = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
         if replan_check and self._can_see():
             replan_task = asyncio.create_task(self._replan_watch(request_t))
-        stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)
+        stream = self._planner_stream(messages, images, frame, has_feedback)
         cancel_task = asyncio.create_task(self._cancel_watch()) if hasattr(self.provider, "cancel") else None
         line_start: float | None = None
         stopped = False
@@ -743,6 +765,9 @@ class Brain:
                 result.status = "timeout"
                 break
             if self.interrupted.is_set():
+                if self.prepared_speech:
+                    self.prepared_speech[1].cancel()
+                    self.prepared_speech = None
                 released = self.executor.release_all()
                 if released:
                     self.print(f"released held input: {' '.join(e.describe() for e in released)}")
