@@ -80,6 +80,39 @@ Skydrift tries the fastest way first. Instant rules handle what they know, a sma
 
 The pause that tells Skydrift you have finished talking adds about 0.66 seconds. [How each number was measured, with raw samples](docs/latency.md).
 
+### Try Earlybird while holding the talk key
+
+Earlybird runs locally in a separate Python environment. With **Hold to talk**, Skydrift can start planning while you speak and open a named app or scroll when it hears a clear instruction. The selected planner can receive unfinished speech and a screenshot during this mode. Other actions use the finished transcript.
+
+From this checkout, create the optional local integration with [uv](https://docs.astral.sh/uv/):
+
+```bash
+earlybird_root="$HOME/.skydrift"
+mkdir -p "$earlybird_root"
+git clone https://github.com/sahilmahendrakar/earlybird.git "$earlybird_root/earlybird-model"
+git -C "$earlybird_root/earlybird-model" checkout --detach ac67d66a4fde5bb6a371f1967cc5a7e6e4e212aa
+uv venv --python 3.12 "$earlybird_root/earlybird-venv"
+uv pip install --python "$earlybird_root/earlybird-venv/bin/python" \
+  torch==2.16.0 transformers==5.27.1
+"$earlybird_root/earlybird-venv/bin/python" - "$PWD" "$earlybird_root" <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+
+checkout, runtime = map(Path, sys.argv[1:])
+manifest = Path.home() / "Library/Application Support/Skydrift/models/earlybird.json"
+manifest.parent.mkdir(parents=True, exist_ok=True)
+with manifest.open("x") as file:
+    json.dump({
+        "python": str(runtime / "earlybird-venv/bin/python"),
+        "worker": str(checkout / "src/skydrift/earlybird_worker.py"),
+        "model": str(runtime / "earlybird-model/release/earlybird"),
+    }, file, indent=2)
+PYTHON
+```
+
+Reopen Skydrift, use the English speech model, and select **Hold to talk**. Removing the optional manifest restores the standard speech pipeline.
+
 ## Use the plan you have
 
 | You have | How it connects |
@@ -88,7 +121,7 @@ The pause that tells Skydrift you have finished talking adds about 0.66 seconds.
 | Claude Pro or Max | Claude Code uses Skydrift as its tool. One command |
 | Claude Max, Ultra, or Team | Your monthly API credits, with an API key |
 | Google Antigravity | The Antigravity CLI uses Skydrift as its tool. One command |
-| An API key | OpenAI, Anthropic, Gemini, OpenRouter, or DeepSeek |
+| An API key | OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, or Vercel AI Gateway |
 | None of these | A local model through [Ollama](https://ollama.com/). Nothing leaves your Mac |
 
 To connect your own agent, run its line from this folder:
@@ -104,6 +137,8 @@ codex mcp add skydrift -- "$PWD/.venv/bin/skydrift" mcp
 ```bash
 agy mcp add skydrift "$PWD/.venv/bin/skydrift" mcp
 ```
+
+For Vercel AI Gateway, choose it in **Settings → Models** and enter your Gateway API key there. The CLI reads `AI_GATEWAY_API_KEY` from the environment. Token Pass users can choose a vision model from their available list.
 
 Keep the app open, and ask your agent to use Skydrift. [Every model and setting](docs/models.md).
 
