@@ -144,31 +144,6 @@ final class PermissionsModel: ObservableObject {
         }
     }
 
-    static func resetTCCCommand(bundleID: String) -> (executable: String, arguments: [String]) {
-        ("/usr/bin/tccutil", ["reset", "All", bundleID])
-    }
-
-    /// Clears stale macOS TCC permission state for this app and reopens it cleanly.
-    func resetAndRelaunch() {
-        helper.hide()
-        for kind in Kind.allCases { defaults.removeObject(forKey: "asked.\(kind.rawValue)") }
-        let bundleID = Bundle.main.bundleIdentifier ?? "dev.skydrift.app"
-        let cmd = Self.resetTCCCommand(bundleID: bundleID)
-        let reset = Process()
-        reset.executableURL = URL(fileURLWithPath: cmd.executable)
-        reset.arguments = cmd.arguments
-        try? reset.run()
-        reset.waitUntilExit()
-        guard Self.canRelaunch else {
-            refresh()
-            return
-        }
-        let reopen = Process()
-        reopen.executableURL = URL(fileURLWithPath: "/bin/sh")
-        reopen.arguments = ["-c", "sleep 1; /usr/bin/open \"$1\"", "_", Bundle.main.bundlePath]
-        try? reopen.run()
-        NSApp.terminate(nil)
-    }
 }
 
 /// One permission: its reason, and Allow or "Allowed".

@@ -429,7 +429,7 @@ private struct SystemPane: View {
             }
             if !state.permissions.granted.contains(.accessibility) || !state.permissions.granted.contains(.screen) {
                 Hairline()
-                PermissionRescueRow(permissions: state.permissions)
+                PermissionRescueRow()
             }
         }
         Card {

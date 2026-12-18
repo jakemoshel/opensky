@@ -129,7 +129,7 @@ private struct PermissionsStep: View {
             HStack(spacing: Sky.Space.m) { ForEach(PermissionsModel.Kind.allCases) { PermissionCard(kind: $0, permissions: permissions) } }
                 .fixedSize(horizontal: false, vertical: true)
             if !permissions.granted.contains(.accessibility) || !permissions.granted.contains(.screen) {
-                PermissionRescueRow(permissions: permissions)
+                PermissionRescueRow()
                     .padding(.horizontal, Sky.Space.l)
                     .padding(.vertical, Sky.Space.s)
                     .skyCard()
