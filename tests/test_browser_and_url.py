@@ -407,6 +407,13 @@ def test_commands_with_leadins_in_focused_text_field_never_dictate(text, expecte
     assert d.mode == expected_mode, (text, d)
 
 
+@pytest.mark.parametrize("text", ["Say I can do Friday but ask what time", "Can you say I can do Friday?"])
+def test_spoken_draft_goes_to_the_planner_even_in_a_focused_chat(text):
+    d = run(route_utterance(text, focused_is_text=True, focused_role="AXTextArea", app_name="Claude"))
+    assert d.addressed is True
+    assert d.mode == "vision_cua", d
+
+
 @pytest.mark.parametrize("prose", [
     "please send me the report",
     "I will order lunch",

@@ -97,6 +97,7 @@ _DOMAIN_TLD = r"(?:com|org|net|io|ai|dev|app|co|edu|gov|gg|tv|xyz|me)"
 # ("can you", "could you", "please", "first", "now", "okay", ...).
 FOCUSED_STRONG_COMMAND_RE = re.compile(
     r"^\s*(?:"
+    r"say\s+\S|"
     rf"(?:summari[sz]e|explain|describe|translate|read)\s+(?:this|the|my)\s+(?:current\s+|whole\s+)?{_SCREEN_THING}\b|"
     rf"(?:close|minimi[sz]e|hide)\s+(?:this|the|my)\s+(?:current\s+)?{_SCREEN_THING}\b|"
     r"take\s+a\s+screenshot\b|"
