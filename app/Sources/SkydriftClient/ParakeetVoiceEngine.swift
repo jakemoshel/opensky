@@ -43,6 +43,7 @@ public enum VoiceModelVersion: String, CaseIterable, Sendable {
 public struct VoiceModels: Sendable {
     public var detector: any SpeechDetecting
     public var transcriber: any SpeechTranscribing
+    var earlybird: EarlybirdTranscriber?
     public init(detector: any SpeechDetecting, transcriber: any SpeechTranscribing) {
         self.detector = detector
         self.transcriber = transcriber
@@ -174,6 +175,8 @@ public final class ParakeetVoiceEngine: ObservableObject {
     /// utterance that still gets them: each one transcribes it from the start.
     static let partialStep = 3 * VoiceAudio.chunk
     static let maxPartialSamples = 15 * VoiceAudio.sampleRate
+    static let earlybirdStep = VoiceAudio.sampleRate * 80 / 1000
+    static let earlybirdConfidence = 0.9
 
     private enum Input: Sendable { case samples([Float]), released, commit, resetDetector }
 
@@ -187,6 +190,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
         var partialSamples = 0
         /// Most recent partial transcript for this utterance, for adaptive endpointing.
         var latestPartial: String?
+        var confidentPreview: String?
         /// The silence that ended it, seconds; nil when a key did.
         var pause: Double?
         var ended: ContinuousClock.Instant?
@@ -468,18 +472,36 @@ public final class ParakeetVoiceEngine: ObservableObject {
     /// Show what was said so far, unless the model is busy or the utterance is
     /// too long to keep up with. Failures are silent: the final one reports them.
     private func transcribePartial() {
-        guard onPartial != nil, partial == nil, transcribing == 0, let transcriber = models?.transcriber,
-              let u = utterance, u.samples.count - u.partialSamples >= Self.partialStep,
-              u.samples.count <= Self.maxPartialSamples else { return }
+        guard onPartial != nil, partial == nil, transcribing == 0, let models,
+              let u = utterance, u.samples.count <= Self.maxPartialSamples else { return }
+        let step = models.earlybird == nil ? Self.partialStep : Self.earlybirdStep
+        guard u.samples.count - u.partialSamples >= step else { return }
         utterance?.partialSamples = u.samples.count
         let (mine, epoch) = (session, cancelEpoch)
         partial = Task { [weak self] in
-            let text = try? await transcriber.transcribe(u.samples).trimmingCharacters(in: .whitespacesAndNewlines)
+            let text: String?
+            var confidence: Double?
+            if let earlybird = models.earlybird,
+               let preview = try? await earlybird.update(u.samples, utterance: u.id, final: false) {
+                text = preview.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                confidence = preview.confidence
+            } else {
+                text = try? await models.transcriber.transcribe(u.samples).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             guard let self else { return }
             self.partial = nil
             // The user finished, went on to another sentence or turned it off meanwhile.
             guard let text, !text.isEmpty, self.utterance?.id == u.id, self.session == mine, self.cancelEpoch == epoch else { return }
-            self.utterance?.latestPartial = text
+            if let confidence {
+                // A prediction must agree twice before it can shorten a pause.
+                let candidate = confidence >= Self.earlybirdConfidence ? text : nil
+                let stable = self.utterance?.confidentPreview == candidate
+                self.utterance?.latestPartial = stable ? candidate : nil
+                self.utterance?.confidentPreview = candidate
+            } else {
+                self.utterance?.latestPartial = text
+                self.utterance?.confidentPreview = nil
+            }
             self.onPartial?(text)
         }
     }
@@ -494,7 +516,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
         utterance = nil
         u.ended = .now
         defer { refreshState() }
-        guard u.samples.count >= Self.minSamples, let transcriber = models?.transcriber else {
+        guard u.samples.count >= Self.minSamples, let models else {
             onNote?("dropped a sound of \(Self.milliseconds(u.samples)) ms: too short")
             return u.ax.cancel()
         }
@@ -503,18 +525,24 @@ public final class ParakeetVoiceEngine: ObservableObject {
         lastTranscription = Task { [weak self, u] in
             await previous?.value
             await partial?.value  // no new one starts while `transcribing`
-            await self?.transcribe(u, with: transcriber, epoch: epoch)
+            await self?.transcribe(u, with: models, epoch: epoch)
             self?.transcribing -= 1
             self?.refreshState()
         }
     }
 
-    private func transcribe(_ u: Utterance, with transcriber: any SpeechTranscribing, epoch: Int) async {
+    private func transcribe(_ u: Utterance, with models: VoiceModels, epoch: Int) async {
         guard epoch == cancelEpoch else { return note(u, "cancelled before it was transcribed") }
         let text: String
         let asked = ContinuousClock.now
         do {
-            text = try await transcriber.transcribe(u.samples).trimmingCharacters(in: .whitespacesAndNewlines)
+            if u.samples.count <= Self.maxPartialSamples, let earlybird = models.earlybird,
+               let final = try? await earlybird.update(u.samples, utterance: u.id, final: true),
+               final.confidence >= Self.earlybirdConfidence, !final.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                text = final.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                text = try await models.transcriber.transcribe(u.samples).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
         } catch {
             if epoch == cancelEpoch { onError?("Transcription failed: \(error.localizedDescription)") }
             return

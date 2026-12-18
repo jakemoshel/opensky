@@ -17,7 +17,9 @@ public enum FluidVoice {
         case .unified:
             let manager = UnifiedAsrManager()
             try await manager.loadModels(to: folder, progressHandler: report)
-            return VoiceModels(detector: SileroDetector(detector), transcriber: UnifiedTranscriber(manager: manager))
+            var voice = VoiceModels(detector: SileroDetector(detector), transcriber: UnifiedTranscriber(manager: manager))
+            voice.earlybird = await EarlybirdTranscriber.configured(in: folder)
+            return voice
         case .v3:
             // FluidAudio stores the files next to the folder name it is given.
             let models = try await AsrModels.downloadAndLoad(to: folder.appendingPathComponent(version.folderName), version: .v3, progressHandler: report)
