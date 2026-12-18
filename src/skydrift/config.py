@@ -21,6 +21,7 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     "anthropic": ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY"],
     "gemini": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
     "openrouter": ["OPENROUTER_API_KEY"],
+    "vercel-ai-gateway": ["AI_GATEWAY_API_KEY"],
     "deepseek": ["DEEPSEEK_API_KEY"],
     "openai-compatible": ["OPENAI_COMPATIBLE_API_KEY"],
     "deepgram": ["DEEPGRAM_API_KEY"],
@@ -35,6 +36,7 @@ DEFAULT_BASE_URLS: dict[str, str] = {
     "anthropic": "https://api.anthropic.com/v1",
     "gemini": "https://generativelanguage.googleapis.com/v1beta",
     "openrouter": "https://openrouter.ai/api/v1",
+    "vercel-ai-gateway": "https://ai-gateway.vercel.sh/v1",
     "deepseek": "https://api.deepseek.com/v1",
     "ollama": "http://localhost:11434/v1",
     "lmstudio": "http://localhost:1234/v1",
@@ -48,6 +50,7 @@ DEFAULT_BASE_URLS: dict[str, str] = {
 DEFAULT_MODELS: dict[str, str] = {
     "codex": "gpt-6.1-terra",
     "deepseek": "deepseek-flash",
+    "vercel-ai-gateway": "google/gemini-3.1-flash-lite",
 }
 
 CONFIG_PATHS = [

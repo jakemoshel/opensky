@@ -23,6 +23,7 @@ VENDORS: dict[str, str] = {
     "gemini-live": "gemini_live",
     "gemini-computer-use": "gemini_computer_use",
     "openrouter": "openrouter",
+    "vercel-ai-gateway": "openai_compatible",
     "codex": "codex_sub",
     "deepseek": "openai_compatible",
     "openai-compatible": "openai_compatible",
