@@ -55,3 +55,58 @@ def test_preview_runs_a_model_before_final_but_only_matching_speech_can_reuse_it
             await s.close()
 
     asyncio.run(go())
+
+
+def test_deliberate_fragment_replaces_pending_speech_and_is_addressed(monkeypatch):
+    s = session.Session(Config(decider="local"))
+    events = []
+    monkeypatch.setattr(s, "_drop_utterances", lambda: events.append("dropped"))
+    monkeypatch.setattr(s, "_enqueue_utterance", lambda data, *, explicit: events.append((data, explicit)))
+    s._hear({"text": "Actually, Monday.", "deliberate": True})
+    assert events == [
+        "dropped",
+        ({"text": "Actually, Monday.", "deliberate": True, "addressed": True}, False),
+    ]
+
+
+def test_early_navigation_runs_one_step_and_preserves_final_remainder(monkeypatch):
+    async def go():
+        s = session.Session(Config(provider="ollama:test", decider="local"))
+        s.mode = "background"
+        frame = Frame(b"jpg", 640, 400, 0)
+        s.ring.push(frame)
+        acted = []
+
+        async def execute(commands, generation, *, request):
+            command, = commands
+            acted.append(command.raw)
+            assert generation == s.generation
+            if command.verb == "open_app":
+                s.app_opened(command.args["app"])
+            return [command.raw + " (ok)"]
+
+        monkeypatch.setattr(s, "_run_direct_commands", execute)
+        try:
+            assert s._preview_navigation("Open iMessage", frame)
+            await s._early_navigation[-1]
+            assert acted == ['open_app "Messages"']
+            assert s._preview_navigation("Open iMessage and text Ethan", frame)
+            assert acted == ['open_app "Messages"']
+            item = {"_early_navigation": s._early_navigation, "app_name": "Finder"}
+            remainder = await s._apply_early_navigation(item, "Open iMessage and text Ethan, I'm coming.")
+            assert remainder == "text Ethan, I'm coming."
+            assert item["app_name"] == "Messages"
+            assert await s._apply_early_navigation(item, "Open Notes") == "Open Notes"
+            s._cancel_early_navigation()
+
+            assert s._preview_navigation("Scroll up", frame)
+            await s._early_navigation[-1]
+            assert acted[-1] == "scroll 320 200 0 -380"
+            item = {"_early_navigation": s._early_navigation}
+            assert await s._apply_early_navigation(item, "Scroll up.") == ""
+            assert s._navigation_clause("Open Slack.com") is None
+            assert s._navigation_clause("Send a message") is None
+        finally:
+            await s.close()
+
+    asyncio.run(go())

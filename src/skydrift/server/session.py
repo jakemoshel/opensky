@@ -28,7 +28,7 @@ from ..config import split_spec
 from ..decide import Question, get_decider
 from ..decide import base as dq
 from ..decide.logged import LoggedDecider
-from ..fastpath import ARXIV_ID_RE, FastPath, POLITE_PREFIX_RE, ROLE_SUFFIX_RE, open_url_command, paper_pick, strip_utterance
+from ..fastpath import APP_ALIASES, ARXIV_ID_RE, FastPath, POLITE_PREFIX_RE, ROLE_SUFFIX_RE, open_url_command, paper_pick, strip_utterance
 from ..live.resolve import (
     BUTTON_ROLES,
     EXACT_INTERACTIVE_ROLES,
@@ -63,6 +63,13 @@ from .dispatch import (
 
 HEADER = struct.Struct(">BdI")
 MODES = {"dry-run", "background", "drive"}
+EARLY_CLAUSE_END = re.compile(r"[,.!?](?=\s|$)|\s+(?:and(?:\s+then)?|then)\s+", re.I)
+EARLY_OPEN = re.compile(r"^(?:please\s+)?(?:open|launch|switch\s+to)\s+(.+)$", re.I)
+EARLY_APPS = {
+    **APP_ALIASES,
+    **{name.casefold(): name for name in ("Calendar", "Finder", "Mail", "Messages", "Notes", "Reminders", "Slack")},
+    "imessage": "Messages",
+}
 PAGE_CHARS = 40_000  # of a page the planner reads, about 10,000 tokens
 
 
@@ -342,6 +349,7 @@ class Session:
         self._auth_tasks = set()
         self._decider_awake = None
         self._judging = set()
+        self._early_navigation: tuple[str, str, asyncio.Task] | None = None
         self._speech_plan: tuple[str, int, Frame, str, float, asyncio.Queue[str | None], asyncio.Task] | None = None
         self._published_tasks: dict[int, tuple[str, str, tuple[str, ...], bool]] = {}
         if getattr(cfg, "log_sessions", False):
@@ -643,6 +651,7 @@ class Session:
             case "input.text.preview":
                 if d.get("text") == "":
                     self._cancel_speech_plan()
+                    self._cancel_early_navigation()
                 else:
                     self._prepare_speech(d)
             case "input.text.append":
@@ -657,12 +666,16 @@ class Session:
                 if self._speech_plan and self._speech_plan[:2] != (self._as_meant(d["text"]), d.get("app_pid")):
                     self._cancel_speech_plan()
                 self._log_heard(d)
+                if d.get("deliberate") is True and self._early_navigation is not None:
+                    d["_early_navigation"], self._early_navigation = self._early_navigation, None
+                else:
+                    self._cancel_early_navigation()
                 self._hear(d)
             case "input.barge_in":
                 self.log("barge_in")
                 # A request that is still being understood stays: the sound may be a cough.
                 # If it is a new request, `_hear` replaces the old one.
-                if not self._routing and self._queued_utterance is None:
+                if d.get("deliberate") is True or (not self._routing and self._queued_utterance is None):
                     self._drop_utterances()
                 self._barge_in_asked()
                 self._save_paused_task()
@@ -1029,6 +1042,10 @@ class Session:
     def _hear(self, data):
         """Speech while another utterance is handled replaces that one only
         when it counts. Talk must not cut a command short or drop a request."""
+        if data.get("deliberate") is True:
+            self._drop_utterances()
+            self._enqueue_utterance({**data, "addressed": True}, explicit=False)
+            return
         step = self._active_utterance_step
         if step is None or step.done() or self.live is not None or is_stop_phrase(data["text"]):
             self._enqueue_utterance(data, explicit=False)
@@ -1184,7 +1201,7 @@ class Session:
         return None
 
     async def _process_utterance(self, item: dict, gen: int):
-        text = item.get("text", "")
+        text = await self._apply_early_navigation(item, item.get("text", ""))
         explicit = bool(item.get("explicit", False))
         focused_is_text = bool(item.get("focused_is_text", False))
         focused_is_address_bar = bool(item.get("focused_is_address_bar", False))
@@ -1399,6 +1416,70 @@ class Session:
         await self.start(rewritten, selected_text=selected_text, said=True,
                          speech_app_pid=item.get("app_pid") if not explicit else None)
 
+    def _cancel_early_navigation(self):
+        if self._early_navigation:
+            self._early_navigation[-1].cancel()
+            self._early_navigation = None
+
+    @staticmethod
+    def _navigation_clause(text):
+        clean = text.strip()
+        boundary = EARLY_CLAUSE_END.search(clean)
+        clause = clean[:boundary.start()].strip() if boundary else clean
+        remainder = clean[boundary.end():].strip() if boundary else ""
+        if match := EARLY_OPEN.fullmatch(clause):
+            if app := EARLY_APPS.get(match[1].strip().casefold()):
+                return "open", app, remainder
+        if match := re.fullmatch(r"(?:please\s+)?scroll\s+(up|down)", clause, re.I):
+            return "scroll", match[1].casefold(), remainder
+        return None
+
+    def _preview_navigation(self, text, frame):
+        if self.mode == "dry-run" or self.target_app is not None:
+            return False
+        parsed = self._navigation_clause(text)
+        if parsed is None:
+            return False
+        if self._early_navigation is not None:
+            return True  # one reversible step per utterance
+        kind, target, _ = parsed
+        if kind == "open":
+            command = parse_line(f"open_app {json.dumps(target)}")
+        else:
+            amount = 380 if target == "down" else -380
+            command = parse_line(f"scroll {frame.width // 2} {frame.height // 2} 0 {amount}")
+        self._cancel_speech_plan()
+        task = asyncio.create_task(self._run_direct_commands([command], self.generation, request=text))
+        self._early_navigation = (kind, target, task)
+        return True
+
+    async def _apply_early_navigation(self, item, text):
+        early = item.get("_early_navigation")
+        if early is None:
+            return text
+        kind, target, task = early
+        parsed = self._navigation_clause(text)
+        if parsed is None or parsed[:2] != (kind, target) or task.cancelled():
+            task.cancel()
+            return text
+        try:
+            async with asyncio.timeout(0.35):
+                outcomes = await asyncio.shield(task)
+        except TimeoutError:
+            task.cancel()
+            return text
+        finally:
+            if not task.done():
+                task.cancel()
+        if not (outcomes and outcomes[-1].endswith(" (ok)")):
+            return text
+        if kind == "open":
+            if self.current_app().casefold() != target.casefold():
+                return text
+            item.update(app_name=target, app_pid=None, ax_snapshot=None, selected_text=None,
+                        focused_is_text=False, focused_is_address_bar=False, focused_role="")
+        return parsed[2]
+
     def _cancel_speech_plan(self):
         if self._speech_plan is not None:
             self._speech_plan[-1].cancel()
@@ -1415,6 +1496,8 @@ class Session:
             or self.want_display is not None or is_stop_phrase(text)
         ):
             return
+        if self._preview_navigation(text, frame):
+            return
         text = self._as_meant(text)
         now = self.clock.now()
         if self._speech_plan:
@@ -1423,6 +1506,7 @@ class Session:
                 return
             self._cancel_speech_plan()
         chunks: asyncio.Queue[str | None] = asyncio.Queue()
+        self.log("speech_preview_started", frame_seq=frame.seq)
         task = asyncio.create_task(self._plan_speech(text, frame, chunks))
         self._speech_plan = (text, pid, frame, self.mode, now, chunks, task)
 
@@ -1792,6 +1876,7 @@ class Session:
             self.log("task_stopped", task_id=self.current)
         self.stopping = True
         self._cancel_speech_plan()
+        self._cancel_early_navigation()
         self.audio.clear()
         if self.live is not None:
             self.live.cancel_tools()

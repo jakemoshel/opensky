@@ -295,8 +295,9 @@ public struct InputTextFinal: Codable, Equatable, Sendable {
     /// Text currently highlighted in the focused element (capped to 400 chars; nil when empty or secure).
     public var selected_text: String?
     public var heard: HeardTiming?
+    public var deliberate: Bool?
     public init(text: String, focusedIsText: Bool, focusedRole: String, appName: String, appPID: Int32? = nil, axSnapshot: AXResult? = nil,
-                display: UInt32? = nil, focusedIsAddressBar: Bool? = nil, selectedText: String? = nil, heard: HeardTiming? = nil) {
+                display: UInt32? = nil, focusedIsAddressBar: Bool? = nil, selectedText: String? = nil, heard: HeardTiming? = nil, deliberate: Bool? = nil) {
         self.text = text
         focused_is_text = focusedIsText
         focused_role = focusedRole
@@ -307,6 +308,7 @@ public struct InputTextFinal: Codable, Equatable, Sendable {
         focused_is_address_bar = focusedIsAddressBar
         selected_text = selectedText
         self.heard = heard
+        self.deliberate = deliberate
     }
 }
 

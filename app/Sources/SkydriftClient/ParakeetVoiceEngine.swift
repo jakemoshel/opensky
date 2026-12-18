@@ -58,10 +58,12 @@ public struct VoiceContext: Equatable, Sendable {
     public var app: BoundApp?
     public var focused: FocusedElement
     public var heard: HeardTiming?
-    public init(app: BoundApp?, focused: FocusedElement, heard: HeardTiming? = nil) {
+    public var deliberate: Bool
+    public init(app: BoundApp?, focused: FocusedElement, heard: HeardTiming? = nil, deliberate: Bool = false) {
         self.app = app
         self.focused = focused
         self.heard = heard
+        self.deliberate = deliberate
     }
 }
 
@@ -158,7 +160,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
     /// The words so far, while the user still speaks. For display only: they
     /// change until `onTranscript` brings the final ones. Nil costs nothing.
     public var onPartial: ((String) -> Void)?
-    /// Sends a stable Earlybird preview only while the user holds the talk key.
+    /// Sends an Earlybird preview only during a deliberate utterance.
     public var onSpeechPreview: ((String, BoundApp?) -> Void)?
     public var onSpeechPreviewCancelled: (() -> Void)?
     /// Loudness 0...1, for the waveform.
@@ -185,6 +187,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
 
     private struct Utterance {
         let id: Int
+        let deliberate: Bool
         var app: BoundApp?
         var focused: Task<FocusedElement, Never>
         var ax: Task<AXResult?, Never>
@@ -194,7 +197,6 @@ public final class ParakeetVoiceEngine: ObservableObject {
         /// Most recent partial transcript for this utterance, for adaptive endpointing.
         var latestPartial: String?
         var confidentPreview: String?
-        var previousPrediction: String?
         var sentPrediction: String?
         /// The silence that ended it, seconds; nil when a key did.
         var pause: Double?
@@ -474,7 +476,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
         let prefetchAX = prefetchAX
         utteranceCount += 1
         // Detection lags the first sound, so the chunk before it is kept too.
-        utterance = Utterance(id: utteranceCount, app: app, focused: focused, ax: Task { await prefetchAX?(app) }, samples: preRoll)
+        utterance = Utterance(id: utteranceCount, deliberate: mode == .holdToTalk, app: app, focused: focused, ax: Task { await prefetchAX?(app) }, samples: preRoll)
         refreshState()
     }
 
@@ -518,9 +520,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
                 self.utterance?.confidentPreview = nil
             }
             self.onPartial?(text)
-            let previousPrediction = self.utterance?.previousPrediction
-            self.utterance?.previousPrediction = confidence == nil ? nil : text
-            if self.mode == .holdToTalk, (confidence ?? 0) >= 0.65, text == previousPrediction,
+            if u.deliberate, confidence != nil,
                self.utterance?.sentPrediction != text, text.split(whereSeparator: \.isWhitespace).count >= 2,
                (await u.focused.value).role != "AXSecureTextField", !Task.isCancelled,
                self.utterance?.id == u.id, self.cancelEpoch == epoch {
@@ -573,7 +573,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
         }
         let stt = ContinuousClock.now - asked
         guard !text.isEmpty else { return note(u, "no words recognized") }
-        var context = VoiceContext(app: u.app, focused: await u.focused.value)
+        var context = VoiceContext(app: u.app, focused: await u.focused.value, deliberate: u.deliberate)
         let ax = await u.ax.value
         guard epoch == cancelEpoch else { return note(u, "cancelled after it was transcribed") }
         context.heard = HeardTiming(speechMS: Self.milliseconds(u.samples), pauseMS: u.pause.map { Int(($0 * 1000).rounded()) },

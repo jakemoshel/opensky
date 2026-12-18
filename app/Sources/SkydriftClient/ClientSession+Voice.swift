@@ -36,16 +36,16 @@ extension ClientSession {
     /// so the task goes on until the brain has read the words and says
     /// "Paused". Holding the talk key is meant for us: `deliberate`.
     public func speechStarted(app: BoundApp?, deliberate: Bool) {
-        if working, !deliberate { voice.flush() } else { bargeIn(app: app) }
+        if working, !deliberate { voice.flush() } else { bargeIn(app: app, deliberate: deliberate) }
     }
 
     /// A new request: stop the running action and aim what follows at `app`.
-    public func bargeIn(app: BoundApp?) {
+    public func bargeIn(app: BoundApp?, deliberate: Bool = false) {
         halt(nack: nil)
         voice.flush()
         executor.bind(to: app?.pid)
         followDisplay(of: app?.pid)  // before `prefetchAX` maps the app's elements
-        send(EventType.inputBargeIn, [String: String]())
+        send(EventType.inputBargeIn, ["deliberate": deliberate])
     }
 
     /// Read `app`'s elements while the user is still speaking.
@@ -112,7 +112,7 @@ extension ClientSession {
                               appName: context.app?.name ?? "", appPID: context.app?.pid,
                               axSnapshot: fits ? ax : nil, display: captureDisplay,
                               focusedIsAddressBar: context.focused.isAddressBar,
-                              selectedText: selected, heard: context.heard)
+                              selectedText: selected, heard: context.heard, deliberate: context.deliberate ? true : nil)
     }
 
     // MARK: - ChatGPT sign-in (the answers arrive in `events.auth`)
