@@ -59,7 +59,7 @@ The pause that tells Skydrift you have finished talking adds about 0.66 seconds.
 
 ### Try Earlybird while holding the talk key
 
-Earlybird runs locally in a separate Python environment. With **Hands-free**, a pause after speaking submits the request. With **Hold to talk**, releasing the shortcut submits it. The selected planner can receive unfinished speech and a screenshot during **Hold to talk** to prepare a plan. If the optional OpenDive timing model is configured, OpenSky can draw a box or ring on the current screen during Hold to Talk. The model decides when the partial speech is ready, and the matching final transcript does not redraw the same mark.
+Earlybird runs locally in a separate Python environment. With **Hands-free**, a pause after speaking submits the request. With **Hold to talk**, releasing the shortcut submits it. The selected planner can receive unfinished speech and a screenshot during **Hold to talk** to prepare a plan. If the optional OpenDive timing model is configured, OpenSky can start a supported request during Hold to Talk. The timing model judges readiness, and the normal local rules or planner use the current screenshot and task context. Matching final speech does not repeat the first step.
 
 Use [uv](https://docs.astral.sh/uv/) and a local [Earlybird checkout](https://github.com/sahilmahendrakar/earlybird) at revision `ac67d66a4fde5bb6a371f1967cc5a7e6e4e212aa`:
 

@@ -62,9 +62,11 @@ class FrameRing:
         for frame in reversed(frames[:-1]):
             if len(views) >= count or newest.t - frame.t > max_age:
                 break
+            if frame.meta.get("display") != newest.meta.get("display"):
+                continue
             if (
                 (frame.width, frame.height, frame.display) != (newest.width, newest.height, newest.display)
-                or any(frame.meta.get(k) != newest.meta.get(k) for k in ("display", "region", "scale"))
+                or any(frame.meta.get(k) != newest.meta.get(k) for k in ("region", "scale"))
             ):
                 break
             if frame.jpeg != views[-1].jpeg:

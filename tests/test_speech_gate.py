@@ -94,3 +94,87 @@ def test_recent_views_keep_motion_without_duplicate_heartbeats():
     assert [f.jpeg for f in ring.recent_views(3)] == [b"first", b"second", b"third"]
     assert ring.recent_views(3)[-1].t == 1.6
     assert [f.jpeg for f in ring.recent_views(3, max_age=0.25)] == [b"second", b"third"]
+
+
+def test_general_early_task_keeps_screen_and_context_without_restart(monkeypatch):
+    async def run():
+        cfg = Config(provider="ollama:test", decider="local", timing_gate_url="http://127.0.0.1:8001")
+        s = session.Session(cfg)
+        previous = s.ring.push(Frame(b"older screen", 640, 400, 0))
+        latest = s.ring.push(Frame(b"latest screen", 640, 400, 0.1))
+        s.exchanges.append(session.Exchange(t=s.clock.now(), request="Review the notes", said="The notes are open."))
+        started, release = asyncio.Event(), asyncio.Event()
+        requests = []
+
+        class Ready:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"ready": True}
+
+        class Client:
+            async def post(self, *args, **kwargs):
+                return Ready()
+
+        class Planner:
+            name = "ollama:test"
+            supports_images = True
+
+            async def stream(self, messages, *, images, max_tokens):
+                requests.append((messages[-1].content, images))
+                started.set()
+                await release.wait()
+                yield 'done "Explained."\n'
+
+        monkeypatch.setattr(session, "client", lambda url: Client())
+        monkeypatch.setattr(session, "get_provider", lambda *args: Planner())
+
+        async def event(kind, **data):
+            await s.receive(json.dumps({"type": kind, "data": data}))
+
+        try:
+            await event("input.barge_in", deliberate=True)
+            s.fresh_after = None
+            text = "Explain the highlighted paragraph"
+            await event("input.text.preview", text=text, stable_prefix=text, app_pid=8,
+                        gate_only=True, selected_text="The quarterly benchmark")
+            await asyncio.wait_for(started.wait(), 2)
+            context, images = requests[0]
+            assert images == [latest] and previous not in images
+            assert text in context and "The quarterly benchmark" in context and "Review the notes" in context
+            job = s.job
+            await event("input.text.final", text=text + ".", app_pid=8, deliberate=True)
+            await asyncio.gather(*s._judging)
+            assert s.job is job and len(requests) == 1
+            release.set()
+            await asyncio.wait_for(job, 2)
+            assert len(requests) == 1
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+def test_model_call_records_only_metadata():
+    from skydrift.providers.base import StreamTiming
+    from skydrift.telemetry import model_call
+
+    class Planner:
+        name = "vercel-ai-gateway:kimi"
+        base_url = "https://example.invalid"
+        timing = StreamTiming(input_tokens=10, cached_input_tokens=4, output_tokens=2)
+
+    events = []
+
+    def log(kind, **data):
+        events.append((kind, data))
+
+    with model_call(log, Planner(), "plan", image_count=1):
+        pass
+    begin, end = events
+    assert begin[0] == "model_call_started" and end[0] == "model_call"
+    assert begin[1]["call_id"] == end[1]["call_id"]
+    assert end[1]["location"] == "cloud" and end[1]["cached_input_tokens"] == 4
+    assert end[1]["images"] == 1
+    assert not {"text", "context", "screenshot", "headers", "key"} & end[1].keys()

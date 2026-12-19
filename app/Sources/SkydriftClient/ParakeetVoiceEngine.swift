@@ -162,7 +162,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
     /// change until `onTranscript` brings the final ones. Nil costs nothing.
     public var onPartial: ((String) -> Void)?
     /// Sends an Earlybird preview only during a deliberate utterance.
-    public var onSpeechPreview: ((String, BoundApp?, String, Bool) -> Void)?
+    public var onSpeechPreview: ((String, BoundApp?, String, Bool, FocusedElement) -> Void)?
     public var onSpeechPreviewCancelled: (() -> Void)?
     /// Loudness 0...1, for the waveform.
     public var onLevel: ((Double) -> Void)?
@@ -535,11 +535,11 @@ public final class ParakeetVoiceEngine: ObservableObject {
             let canGate = self.utterance?.confidentPreview == text && !stablePrefix.isEmpty
                 && self.utterance?.sentStablePrefix != stablePrefix
             if u.deliberate, canPlan || canGate, words.count >= 2,
-               (await u.focused.value).role != "AXSecureTextField", !Task.isCancelled,
+               case let focus = await u.focused.value, focus.role != "AXSecureTextField", !Task.isCancelled,
                self.utterance?.id == u.id, self.cancelEpoch == epoch {
                 if canPlan { self.utterance?.sentPrediction = text }
                 if canGate { self.utterance?.sentStablePrefix = stablePrefix }
-                self.onSpeechPreview?(words.joined(separator: " "), u.app, stablePrefix, !canPlan)
+                self.onSpeechPreview?(words.joined(separator: " "), u.app, stablePrefix, !canPlan, focus)
             }
         }
     }

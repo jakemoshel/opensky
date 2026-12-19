@@ -63,9 +63,9 @@ extension AppState {
         voice.onSpeechStarted = { [weak self] app in self?.speechStarted(app) }
         // For the eye only: what is sent, kept and acted on is the final transcript.
         voice.onPartial = { [weak self] in self?.overlay.model.partialTranscript($0) }
-        voice.onSpeechPreview = { [weak self] text, app, stable, gateOnly in
+        voice.onSpeechPreview = { [weak self] text, app, stable, gateOnly, focus in
             guard let self, !self.answering else { return }
-            self.session?.sendSpeechPreview(text, app: app, stablePrefix: stable, gateOnly: gateOnly)
+            self.session?.sendSpeechPreview(text, app: app, stablePrefix: stable, gateOnly: gateOnly, focus: focus)
         }
         voice.onSpeechPreviewCancelled = { [weak self] in self?.session?.cancelSpeechPreview() }
         voice.onTranscript = { [weak self] text, context, ax in self?.transcribed(text, context, ax) }

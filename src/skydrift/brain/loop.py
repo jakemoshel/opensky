@@ -29,7 +29,7 @@ from ..providers.base import Message, Provider
 from ..safety.gate import SafetyGate, Verdict, _norm_keys
 from ..safety.killswitch import KillSwitch
 from ..tasks import TaskStore
-from ..telemetry import Telemetry
+from ..telemetry import Telemetry, model_call
 from ..types import Frame
 from .prompt import build_context, system_prompt
 
@@ -196,7 +196,8 @@ class Brain:
             return None
         t0 = time.perf_counter()
         try:
-            answers = await asyncio.wait_for(self.decider.decide(questions, text=text, images=list(images)), 8.0)
+            with model_call(self._log, self.decider, "decision", image_count=len(images)):
+                answers = await asyncio.wait_for(self.decider.decide(questions, text=text, images=list(images)), 8.0)
         except Exception as exc:
             self.print(f"decide {','.join(q.name for q in questions)} failed: {type(exc).__name__}: {str(exc)[:120]}")
             self._log("decision_error", questions=[q.name for q in questions], error=str(exc)[:300])
@@ -256,9 +257,16 @@ class Brain:
             if assessment is not None:
                 assessment.cancel()
             return
-        if re.match(r"^\s*(?:(?:please|can you|could you)\s+)?(?:draw|circle|box|annotate)\b", self.task, re.I):
+        mark_request = re.match(r"^\s*(?:(?:please|can you|could you)\s+)?(draw|circle|box|annotate)\b", self.task, re.I)
+        if mark_request:
+            overlay_only = mark_request[1].lower() != "draw" or re.search(
+                r"\b(?:on (?:my|the|this) screen|(?:on|inside) the black box)\b", self.task, re.I
+            )
             allowed = {"box", "circle", "label", "say", "done", "note", "inspect", "read_page"}
-            if cmd.verb not in allowed:
+            opens_surface = cmd.verb in {"open_app", "open_url", "open_beside", "new_tab"} or (
+                cmd.verb == "press" and cmd.args.get("key") in {"cmd+t", "cmd+n"}
+            )
+            if (overlay_only and cmd.verb not in allowed) or opens_surface:
                 if assessment is not None:
                     assessment.cancel()
                 self.feedback.append("This request is for an on-screen annotation. Use box, circle or label on the current screen.")
@@ -455,9 +463,17 @@ class Brain:
                         return
             finally:
                 task.cancel()
-        async with aclosing(self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)) as stream:
+        async with aclosing(self.provider_stream(messages, images, "plan")) as stream:
             async for chunk in stream:
                 yield chunk
+
+    async def provider_stream(self, messages, images, operation, *, max_tokens=None):
+        with model_call(self._log, self.provider, operation, image_count=len(images)):
+            async with aclosing(self.provider.stream(
+                messages, images=images, max_tokens=max_tokens or self.cfg.max_tokens
+            )) as stream:
+                async for chunk in stream:
+                    yield chunk
 
     # ------------------------------------------------------------------- turn
     async def _turn(self, turn: int) -> tuple[int, bool]:

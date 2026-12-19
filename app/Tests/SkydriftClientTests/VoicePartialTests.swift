@@ -61,7 +61,7 @@ import Testing
         e.onPartial = { _ in }
         var previews: [String] = []
         var finals: [String] = []
-        e.onSpeechPreview = { text, _, _, gateOnly in
+        e.onSpeechPreview = { text, _, _, gateOnly, _ in
             if !gateOnly { previews.append(text) }
         }
         e.onTranscript = { text, _, _ in finals.append(text) }
@@ -89,7 +89,7 @@ import Testing
         e.onPartial = { _ in }
         var sent: [(String, String, Bool)] = []
         var final: String?
-        e.onSpeechPreview = { text, _, stable, gateOnly in sent.append((text, stable, gateOnly)) }
+        e.onSpeechPreview = { text, _, stable, gateOnly, _ in sent.append((text, stable, gateOnly)) }
         e.onTranscript = { text, _, _ in final = text }
         e.keyDown()
         await fakes.wait("holding to talk") { e.state == .hearing }

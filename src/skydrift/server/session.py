@@ -49,6 +49,7 @@ from ..safety.gate import is_browser_app
 from ..safety.request import is_ai_chat_app, message_for_here, shows_canvas
 from ..tasks import TaskStore
 from ..types import Frame
+from ..telemetry import model_call
 from .dispatch import (
     APP_NOT_INSTALLED,
     MISSED_CLICK,
@@ -774,6 +775,10 @@ class Session:
         else:
             self.telemetry.muted = False
         ax = d.get("ax_snapshot")
+        heard = d.get("heard")
+        if not secure and not typed and isinstance(heard, dict) and type(heard.get("stt_ms")) in (int, float):
+            self.log("model_call", model="speech-transcriber", operation="final_transcript",
+                     location="local", outcome="ok", ms=heard["stt_ms"])
         self.log(
             "heard",
             text="(said into a password field, not logged)" if secure else d["text"],
@@ -1208,6 +1213,19 @@ class Session:
 
     async def _complete_early_speech(self, data, pending, generation):
         pid, clause, task = pending
+        final_text = strip_utterance(data["text"])
+        if data.get("app_pid") == pid and final_text.casefold() == clause.casefold():
+            # The running task already has the same request and its screen context.
+            return
+        split = self._speech_clause(final_text)
+        same_clause = split and split[0].casefold() == clause.casefold() and data.get("app_pid") == pid
+        if not same_clause:
+            if generation == self.generation:
+                self._judging.discard(asyncio.current_task())
+                await self.stop(notify=False, require_fresh=False)
+                await self.emit("say", text="The request changed after I started. Say the remaining step again.")
+                await self.label("Listening")
+            return
         try:
             outcomes = await task
         except asyncio.CancelledError:
@@ -1217,24 +1235,24 @@ class Session:
         if generation != self.generation:
             return
         self._judging.discard(asyncio.current_task())
-        split = self._speech_clause(data["text"])
-        same_clause = split and split[0].casefold() == clause.casefold() and data.get("app_pid") == pid
         if not outcomes or not outcomes[-1].endswith("(ok)"):
-            await self.emit("say", text="The early drawing couldn't be verified. Say the remaining step again.")
-            return
-        if not same_clause:
-            if strip_utterance(data["text"]).casefold() != clause.casefold():
-                await self.emit("say", text="I ran the first step before the transcript changed. Say the remaining step again.")
+            await self.emit("say", text="I couldn't verify the first step. Say the remaining step again.")
             return
         remaining = split[1].strip()
-        if not remaining:
-            return
-        self._hear({**data, "text": remaining})
+        if remaining:
+            app = self.current_app()
+            if app and app != data.get("app_name"):
+                data = {k: v for k, v in data.items() if k not in {
+                    "app_pid", "ax_snapshot", "display", "focused_is_text", "focused_role",
+                    "focused_is_address_bar", "selected_text",
+                }}
+                data["app_name"] = app
+            self._hear({**data, "text": remaining})
 
     @staticmethod
     def _speech_clause(text):
         match = re.search(
-            r"\s*[,.;]?\s+((?:and\s+)?then\b|and(?=\s+(?:open|play|pause|scroll|"
+            r"\s*[,.;]?\s+((?:and\s+)?then\b|and(?:\s+also)?(?=\s+(?:open|play|pause|scroll|"
             r"circle|find|click|type|show|read|switch|go|press)\b))",
             text, re.I,
         )
@@ -1261,17 +1279,72 @@ class Session:
         ):
             return False
         split = self._speech_clause(stable)
-        clause = split[0] if split else strip_utterance(stable)
-        annotation = self._annotation_request(clause)
-        self._timing_clause = clause if annotation is not None else None
-        if annotation is None:
+        if split is None and stable != text:
             return False
+        clause = split[0] if split else strip_utterance(stable)
+        if len(clause.split()) < 2:
+            return False
+        annotation = self._annotation_request(clause)
+        self._timing_clause = clause
         self._cancel_speech_plan()
         if self._timing_probe is None or self._timing_probe.done():
-            self._timing_probe = asyncio.create_task(
-                self._draw_when_ready(url, pid, clause, annotation, frame, self.generation)
-            )
+            if annotation is not None:
+                probe = self._draw_when_ready(url, pid, clause, annotation, frame, self.generation)
+            else:
+                probe = self._route_when_ready(url, pid, clause, data, self.generation)
+            self._timing_probe = asyncio.create_task(probe)
         return True
+
+    async def _timing_ready(self, url, text, labels, app):
+        try:
+            with model_call(self.log, "opendive-23m", "speech_timing", base_url=url, image_count=0):
+                response = await client(url).post(url.rstrip("/") + "/v1/timing", json={
+                    "text": text, "candidates": labels, "app": app,
+                }, timeout=0.5)
+                response.raise_for_status()
+                return response.json().get("ready") is True
+        except Exception as exc:
+            self.log("speech_gate_error", error=type(exc).__name__)
+            return False
+
+    async def _route_when_ready(self, url, pid, clause, context, gen):
+        app = self.current_app()
+        try:
+            snapshot = await asyncio.wait_for(self._fetch_ax_snapshot(), 0.2)
+        except TimeoutError:
+            snapshot = None
+        elements = snapshot.get("elements", []) if isinstance(snapshot, dict) else []
+        labels = [
+            label for el in elements if isinstance(el, dict)
+            and (label := _sanitize_text(el.get("label") or el.get("title")))
+        ]
+        spoken = set(ax_words(clause))
+        labels = sorted(dict.fromkeys(labels), key=lambda label: -len(spoken.intersection(ax_words(label))))[:15]
+        # The timing decision permits a request, never authorizes a specific desktop action.
+        labels.append("Carry out the spoken request")
+        if not await self._timing_ready(url, clause, labels, app):
+            return []
+        if (
+            gen != self.generation or not self._deliberate_preview or self.guard_tripped()
+            or clause != self._timing_clause or self._task_running() or self.current is not None
+            or self.status not in ("Listening", "Paused") or self.current_app() != app
+        ):
+            return []
+        self._early_action = (pid, clause, asyncio.current_task())
+        self.log("speech_gate_action", verb="request", timing_model="opendive-23m")
+        previous_job = self.job
+        await self._process_utterance({
+            **{key: context[key] for key in ("focused_is_text", "focused_is_address_bar",
+                                           "focused_role", "selected_text") if key in context},
+            "text": clause, "app_pid": pid, "app_name": app, "ax_snapshot": snapshot,
+            "addressed": True, "deliberate": True,
+        }, gen)
+        if self.job is not previous_job and self.job is not None:
+            task_id = self.current
+            await self.job
+            if task_id in self.stopped:
+                return []
+        return ["request (ok)"]
 
     async def _draw_when_ready(self, url, pid, clause, annotation, frame, gen):
         verb, target = annotation
@@ -1295,11 +1368,7 @@ class Session:
             x, y, w, h = rect
             if not (0 <= x < x + w <= frame.width and 0 <= y < y + h <= frame.height):
                 return []
-            response = await client(url).post(url.rstrip("/") + "/v1/timing", json={
-                "text": clause, "candidates": [label], "app": self.current_app(),
-            }, timeout=0.5)
-            response.raise_for_status()
-            if response.json().get("ready") is not True:
+            if not await self._timing_ready(url, clause, [label], self.current_app()):
                 return []
         except Exception as exc:
             self.log("speech_gate_error", error=type(exc).__name__)
@@ -1631,7 +1700,10 @@ class Session:
             or self.want_display is not None or is_stop_phrase(text)
         ):
             return
-        if self._gate_speech(data, text, pid, frame) or data.get("gate_only") is True or self._early_action is not None:
+        if (
+            self._gate_speech(data, text, pid, frame) or data.get("gate_only") is True
+            or self._early_action is not None or (self._deliberate_preview and is_loopback(self.cfg.timing_gate_url))
+        ):
             return
         text = self._as_meant(text)
         if len(self.ring.recent_views(self.cfg.frames_per_turn)) > 1:
@@ -1670,7 +1742,7 @@ class Session:
             messages = [Message("system", system_prompt(space)), Message("user", context)]
             size = 0
             async with asyncio.timeout(4), aclosing(
-                brain.provider.stream(messages, images=[frame], max_tokens=self.cfg.max_tokens)
+                brain.provider_stream(messages, [frame], "speech_preview", max_tokens=self.cfg.max_tokens)
             ) as stream:
                 async for part in stream:
                     size += len(part)
@@ -1789,7 +1861,8 @@ class Session:
         resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider)
         agent = LiveAgent(self, backend, resolver, decider)
         try:
-            await agent.start()
+            with model_call(self.log, backend, "live_connect"):
+                await agent.start()
         except Exception:
             await backend.close()
             await self.emit("live.state", on=False, provider=backend.name, error="cannot start the live session")

@@ -39,10 +39,9 @@ struct OverlayRootView: View {
             let reply = replyPlacement
             callouts
             MarksView(marks: model.marks.filter { screen.frame.contains(CGPoint(x: $0.shape.page.midX, y: $0.shape.page.midY)) }, origin: origin, color: model.overlayColor)
-            if !circles.isEmpty || !labels.isEmpty || reply != nil {
-                AnnotationView(circles: circles, labels: labels, reply: reply, origin: origin, color: model.overlayColor)
-                    .frame(width: screen.frame.width, height: screen.frame.height)
-            }
+            // Load the local renderer when the panel opens, before the first mark.
+            AnnotationView(circles: circles, labels: labels, reply: reply, origin: origin, color: model.overlayColor)
+                .frame(width: screen.frame.width, height: screen.frame.height)
             if model.showsCursor, screen.frame.contains(model.pose.tip) {
                 AgentCursor(pose: model.pose, origin: origin, color: model.overlayColor)
             }

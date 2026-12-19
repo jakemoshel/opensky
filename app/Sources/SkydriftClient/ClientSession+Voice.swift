@@ -13,8 +13,8 @@ extension ClientSession {
         voice.onSpeechStarted = { [weak self, weak voice] app in
             self?.speechStarted(app: app, deliberate: voice?.mode == .holdToTalk)
         }
-        voice.onSpeechPreview = { [weak self] text, app, stable, gateOnly in
-            self?.sendSpeechPreview(text, app: app, stablePrefix: stable, gateOnly: gateOnly)
+        voice.onSpeechPreview = { [weak self] text, app, stable, gateOnly, focus in
+            self?.sendSpeechPreview(text, app: app, stablePrefix: stable, gateOnly: gateOnly, focus: focus)
         }
         voice.onSpeechPreviewCancelled = { [weak self] in self?.cancelSpeechPreview() }
         voice.onTranscript = { [weak self] text, context, ax in self?.sendTranscript(text, context: context, ax: ax) }
@@ -68,17 +68,26 @@ extension ClientSession {
         }
     }
 
-    public func sendSpeechPreview(_ text: String, app: BoundApp?, stablePrefix: String = "", gateOnly: Bool = false) {
+    public func sendSpeechPreview(_ text: String, app: BoundApp?, stablePrefix: String = "", gateOnly: Bool = false,
+                                  focus: FocusedElement = .none) {
         guard supportsSpeechPreviews, connection.isOpen, !working, let app, !gateOnly || supportsSpeechGate else { return }
         struct Preview: Encodable {
             let text: String
             let app_pid: pid_t
             let stable_prefix: String?
             let gate_only: Bool?
+            let focused_is_text: Bool
+            let focused_is_address_bar: Bool
+            let focused_role: String
+            let selected_text: String?
         }
         send(EventType.inputTextPreview, Preview(text: text, app_pid: app.pid,
                                                stable_prefix: supportsSpeechGate ? stablePrefix : nil,
-                                               gate_only: supportsSpeechGate ? gateOnly : nil))
+                                               gate_only: supportsSpeechGate ? gateOnly : nil,
+                                               focused_is_text: focus.isTextField,
+                                               focused_is_address_bar: focus.isAddressBar,
+                                               focused_role: focus.role,
+                                               selected_text: focus.role == "AXSecureTextField" ? nil : AXSearch.cleanSelectedText(focus.selectedText)))
     }
 
     public func cancelSpeechPreview() {
