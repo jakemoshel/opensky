@@ -1,4 +1,6 @@
-# OpenSky
+# OpenSkyDrive
+
+<img src="docs/assets/openskydrive.png" alt="OpenSkyDrive app icon" width="96" height="96">
 
 Local-first voice and screen annotations for Apple Silicon Macs. Forked from [Skydrift / OpenSkydive](https://github.com/Heman10x-NGU/skydrift-openskydive).
 
@@ -22,10 +24,10 @@ An agent can run the commands below on an Apple Silicon Mac with macOS 14+, Appl
 git clone https://github.com/jakemoshel/opensky.git
 cd opensky
 make app
-open app/build/OpenSky.app
+open app/build/OpenSkyDrive.app
 ```
 
-The source build is locally signed or ad hoc signed. It is not notarized. An agent can build and launch it, but you grant Microphone, Screen Recording, and Accessibility in System Settings. Follow macOS's approval flow if it blocks the first launch. Enter any provider key in OpenSky's Model settings. The default speech engine works without the optional Phonon manifest.
+The source build is locally signed or ad hoc signed. It is not notarized. An agent can build and launch it, but you grant Microphone, Screen Recording, and Accessibility in System Settings. Follow macOS's approval flow if it blocks the first launch. Enter any provider key in OpenSkyDrive's Model settings. The default speech engine works without the optional Phonon manifest.
 
 For Phonon Nano, the OpenDive 23M timing checkpoint, and Kinglet vision, run `scripts/setup-local-ai.sh` and then `scripts/run-local-ai.sh`. See [local model setup](docs/decision-models.md#use-nano-and-kinglet-together). Model weights are downloaded separately under their publishers' terms.
 
@@ -37,7 +39,7 @@ Press <kbd>Esc</kbd> twice to stop everything.
 
 `make app` creates a signing certificate on your Mac once, so it may ask for your Mac password. To look around first without a key or any permission, run `make demo`.
 
-To build the installer yourself, run `make dmg` (it needs uv). It writes `app/build/Skydrift.dmg`, which carries its own Python.
+To build the installer yourself, run `make dmg` (it needs uv). It writes `app/build/OpenSkyDrive.dmg`, which carries its own Python.
 
 ## How it works
 
@@ -59,7 +61,7 @@ The pause that tells Skydrift you have finished talking adds about 0.66 seconds.
 
 ### Try Earlybird while holding the talk key
 
-Earlybird runs locally in a separate Python environment. With **Hands-free**, a pause after speaking submits the request. With **Hold to talk**, releasing the shortcut submits it. The selected planner can receive unfinished speech and a screenshot during **Hold to talk** to prepare a plan. If the optional OpenDive timing model is configured, OpenSky can start a supported request during Hold to Talk. The timing model judges readiness, and the normal local rules or planner use the current screenshot and task context. Matching final speech does not repeat the first step.
+Earlybird runs locally in a separate Python environment. With **Hands-free**, a pause after speaking submits the request. With **Hold to talk**, releasing the shortcut submits it. The selected planner can receive unfinished speech and a screenshot during **Hold to talk** to prepare a plan. If the optional OpenDive timing model is configured, OpenSkyDrive can start a supported request during Hold to Talk. The timing model judges readiness, and the normal local rules or planner use the current screenshot and task context. Matching final speech does not repeat the first step.
 
 Use [uv](https://docs.astral.sh/uv/) and a local [Earlybird checkout](https://github.com/sahilmahendrakar/earlybird) at revision `ac67d66a4fde5bb6a371f1967cc5a7e6e4e212aa`:
 
@@ -96,7 +98,9 @@ agy mcp add skydrift "$PWD/.venv/bin/skydrift" mcp
 
 For Vercel AI Gateway, choose it in **Settings → Models** and enter your Gateway API key there. The CLI reads `AI_GATEWAY_API_KEY` from the environment. Token Pass users can choose a vision model from their available list.
 
-Keep the app open, and ask your agent to use Skydrift. [Every model and setting](docs/models.md).
+Keep the app open, and ask your agent to use the `skydrift` tools. [Every model and setting](docs/models.md).
+
+Open **Settings → Model Logs** to see recent calls, filter by **Local** or **Cloud**, and check latency and token counts. The records stay on this Mac.
 
 ## You stay in control
 

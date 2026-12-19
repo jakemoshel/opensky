@@ -2,8 +2,7 @@ import SkydriftClient
 import SkydriftCore
 import SwiftUI
 
-/// The popover: the command bar, and under it a thin strip for where it acts
-/// and which brain it uses. Two floating surfaces in one clear window.
+/// The command panel, with shortcuts above and routing controls below.
 struct PopoverView: View {
     static let width: CGFloat = 440
 
@@ -16,18 +15,30 @@ struct PopoverView: View {
     @State private var backgroundWaits = false
 
     var body: some View {
-        VStack(spacing: 6) {
-            CommandBar(state: state, buddy: buddy, text: $state.draft, focus: field, send: send)
-                .skySurface(radius: CommandBar.radius, corners: .circular)
-            VStack(spacing: 0) {
-                if let problem {
-                    notice(problem)
-                    Hairline().padding(.horizontal, Sky.Space.l)
-                }
-                strip
+        VStack(spacing: 0) {
+            HStack(spacing: Sky.Space.s) {
+                Image(nsImage: StatusIcon.image(.on)).foregroundStyle(Sky.live).accessibilityHidden(true)
+                Text("OpenSkyDrive").font(Sky.strong).foregroundStyle(Sky.ink)
+                Spacer()
+                StripButton(symbol: "clock.arrow.circlepath") { open(.history) }
+                    .accessibilityLabel("History").help("History")
+                StripButton(symbol: "list.bullet.rectangle") { openSettings(.logs) }
+                    .accessibilityLabel("Model Logs").help("Model Logs")
+                StripButton(symbol: "gearshape") { open(.settings) }
+                    .accessibilityLabel("Settings").help("Settings")
             }
-            .skySurface(radius: 16, corners: .circular)
+            .padding(.horizontal, Sky.Space.m)
+            .frame(height: 34)
+            Hairline()
+            CommandBar(state: state, buddy: buddy, text: $state.draft, focus: field, send: send)
+            Hairline()
+            if let problem {
+                notice(problem)
+                Hairline()
+            }
+            strip
         }
+        .skySurface(radius: Sky.Radius.panel)
         .frame(width: Self.width)
         .buttonStyle(SkyButton())
         .fixedSize(horizontal: false, vertical: true)
@@ -100,9 +111,6 @@ struct PopoverView: View {
             Spacer(minLength: 0)
             liveVideo
             brain
-            StripButton(symbol: "gearshape") { open(.settings) }
-                .accessibilityLabel("Settings")
-                .help("Settings")
         }
         .padding(.horizontal, Sky.Space.xs)
         .frame(height: 32)

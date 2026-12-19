@@ -18,17 +18,15 @@ extension NSColor {
     }
 }
 
-/// Skydrift's design tokens. Every color, font, radius, spring and timing
-/// in the app and its overlays comes from here.
+/// OpenSkyDrive's shared native interface and overlay tokens.
 ///
 /// Neutrals carry the interface and a light sky blue, anchored on #D6ECFB and
 /// #6DB3E3, is the only accent. State is told by the Line's shape and by words.
-/// Red appears in one place: the button that approves a deletion. Green does
-/// too: the dot of a local server that answers.
+/// Red marks failures and deletion. Green marks completed calls and reachable local servers.
 public enum Sky {
-    public static let panel = Color(light: 0xEDF7FE, dark: 0x0F1A24)
-    public static let ink = Color(light: 0x15232F, dark: 0xE9F1F7)
-    public static let ink2 = Color(light: 0x435B6E, dark: 0x9FB2C2)
+    public static let panel = Color(light: 0xF6F7F9, dark: 0x101216)
+    public static let ink = Color(light: 0x171A20, dark: 0xF1F3F7)
+    public static let ink2 = Color(light: 0x505965, dark: 0xA9B1BE)
     public static let live = Color(light: 0x17598A, dark: 0x8CCBF2)
     public static let delete = Color(light: 0xA32A24, dark: 0xF58A7E)
     /// A dot next to words that say the same, never text.
@@ -36,7 +34,7 @@ public enum Sky {
     /// Text on a `live` or `delete` fill.
     public static let onFill = Color(light: 0xFFFFFF, dark: 0x0B1620)
     /// Cards and fields that sit on `panel`.
-    public static let raised = Color(light: 0xFFFFFF, dark: 0x172532)
+    public static let raised = Color(light: 0xFFFFFF, dark: 0x191C22)
 
     /// The Line's own tones, never used for text: its body, and its peak.
     public static let wave = Color(light: 0x6DB3E3, dark: 0x6DB3E3)
@@ -44,21 +42,21 @@ public enum Sky {
 
     /// Borders and dividers: `ink` at 12%, or 45% with Increase Contrast.
     public static func hairline(increasedContrast: Bool) -> Color {
-        Color(light: 0x15232F, dark: 0xE9F1F7, lightAlpha: increasedContrast ? 0.45 : 0.12,
+        Color(light: 0x171A20, dark: 0xF1F3F7, lightAlpha: increasedContrast ? 0.45 : 0.12,
               darkAlpha: increasedContrast ? 0.45 : 0.12)
     }
 
     /// The resting fill of round buttons and segmented tracks.
-    public static let quiet = Color(light: 0x17598A, dark: 0xD6ECFB, lightAlpha: 0.08, darkAlpha: 0.08)
+    public static let quiet = Color(light: 0x171A20, dark: 0xF1F3F7, lightAlpha: 0.06, darkAlpha: 0.09)
     /// The fill of a selected segment, a sidebar row or a lit button, under `ink` or `live`.
     public static let selected = Color(light: 0x6DB3E3, dark: 0x6DB3E3, lightAlpha: 0.26, darkAlpha: 0.26)
 
     /// Callouts and answer cards sit on other apps, so their colors ignore the appearance.
-    public static let captionPanel = Color(nsColor: NSColor(hex: 0x10171E))
-    public static let captionInk = Color(nsColor: NSColor(hex: 0xE9F1F7))
+    public static let captionPanel = Color(nsColor: NSColor(hex: 0x15171D))
+    public static let captionInk = Color(nsColor: NSColor(hex: 0xF1F3F7))
     /// Notes beside marked words: light, like a paper slip, on light and dark pages alike.
     public static let notePanel = Color(nsColor: NSColor(hex: 0xEAF5FD))
-    public static let noteInk = Color(nsColor: NSColor(hex: 0x15232F))
+    public static let noteInk = Color(nsColor: NSColor(hex: 0x171A20))
     /// Subtle edge on dark overlay cards (`AnswerCard`, `CaptionView`), stronger with Increase Contrast.
     public static func captionBorder(increasedContrast: Bool = false) -> Color {
         Color(nsColor: NSColor(hex: 0xFFFFFF, alpha: increasedContrast ? 0.45 : 0.14))
@@ -227,13 +225,13 @@ private struct SkyButtonBody: View {
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
-        let shape = Capsule(style: .circular)
+        let shape = RoundedRectangle(cornerRadius: Sky.Radius.control)
         configuration.label
             .font(fill == nil ? Sky.body : Sky.strong)
             .lineLimit(1)
             .foregroundStyle(fill == nil ? Sky.ink : Sky.onFill)
             .padding(.horizontal, Sky.Space.m)
-            .frame(height: 24)
+            .frame(height: 27)
             .fixedSize()
             .background { if let fill { shape.fill(fill) } else if hovers && enabled { shape.fill(Sky.quiet) } }
             .overlay { if fill == nil { shape.strokeBorder(Sky.hairline(increasedContrast: contrast == .increased)) } }

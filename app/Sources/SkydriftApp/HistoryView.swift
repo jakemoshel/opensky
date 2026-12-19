@@ -33,10 +33,13 @@ struct HistoryView: View {
             .searchable(text: $query, placement: .sidebar, prompt: "Search tasks")
             .navigationSplitViewColumnWidth(230)
         } detail: {
-            if let task = state.tasks.first(where: { $0.id == selection }) ?? state.tasks.first {
+            if let task = filtered.first(where: { $0.id == selection }) ?? filtered.first {
                 detail(task)
             } else {
-                Text("No tasks yet").font(Sky.body).foregroundStyle(Sky.ink2)
+                ContentUnavailableView(query.isEmpty ? "No tasks yet" : "No matching tasks",
+                                       systemImage: query.isEmpty ? "clock.arrow.circlepath" : "magnifyingglass")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Sky.panel)
             }
         }
         .tint(Sky.live)
@@ -66,14 +69,21 @@ struct HistoryView: View {
                 Text("\(Self.day(t.started)) \(t.started.formatted(date: .omitted, time: .shortened)), \(t.mode), \(t.steps.count) actions\(t.duration.map { ", " + Self.seconds($0) } ?? "")")
                     .font(Sky.small).foregroundStyle(Sky.ink2)
                 if !t.notes.isEmpty { Text(t.notes.joined(separator: " ")).font(Sky.body).foregroundStyle(Sky.ink).textSelection(.enabled) }
-                VStack(spacing: 0) {
-                    ForEach(t.steps) { step in
-                        Hairline()
-                        StepRow(step: step, longest: longest)
-                    }
-                }
                 if !t.steps.isEmpty {
-                    CopyButton(text: t.steps.map { "\($0.line)\t\(String(format: "%.0f ms", $0.totalMs))" }.joined(separator: "\n"), title: "Copy log").buttonStyle(SkyButton())
+                    HStack {
+                        Text("Actions").font(Sky.strong).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        CopyButton(text: t.steps.map { "\($0.line)\t\(String(format: "%.0f ms", $0.totalMs))" }.joined(separator: "\n"), title: "Copy log")
+                            .buttonStyle(SkyButton())
+                    }
+                    VStack(spacing: 0) {
+                        ForEach(t.steps) { step in
+                            if step.id != t.steps.first?.id { Hairline() }
+                            StepRow(step: step, longest: longest)
+                                .padding(.horizontal, Sky.Space.m)
+                        }
+                    }
+                    .skyCard()
                 }
             }
             .padding(Sky.Space.xl)

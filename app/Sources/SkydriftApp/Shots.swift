@@ -8,17 +8,17 @@ import SwiftUI
 /// saved: the settings live in a throwaway domain and history in memory.
 ///
 /// NAME: popover, popover-idle, popover-typing, popover-notice, onboarding,
-/// onboarding-models, onboarding-chatgpt, onboarding-claude, settings,
+/// onboarding-chatgpt, onboarding-claude, settings,
 /// settings-voice, settings-models, settings-keys, settings-overlay,
-/// settings-server, settings-system, history, pill, callouts.
+/// settings-server, settings-system, settings-logs, history, pill, callouts.
 ///
 /// `SkydriftApp --shots [DIR]` renders all of them in both appearances.
 @MainActor
 enum Shots {
     private static var keep: [AnyObject] = []
     private static let names = ["popover", "popover-idle", "popover-typing", "popover-notice", "pill", "callouts",
-                                "settings", "settings-voice", "settings-models", "settings-keys", "settings-overlay", "settings-server", "settings-system",
-                                "onboarding", "onboarding-models", "onboarding-chatgpt", "onboarding-claude", "history"]
+                                "settings", "settings-voice", "settings-models", "settings-keys", "settings-overlay", "settings-server", "settings-system", "settings-logs",
+                                "onboarding", "onboarding-chatgpt", "onboarding-claude", "history"]
     private static let domain = "dev.skydrift.shots"
 
     static func run(name: String, argv: [String]) {
@@ -105,9 +105,9 @@ enum Shots {
         case "settings-overlay": state.settingsPane = .overlay
         case "settings-server": (state.settingsPane, state.decider, state.deciderHealth) = (.overlay, .server, .notRunning)
         case "settings-system": state.settingsPane = .system
-        case "onboarding-models": state.onboardingStep = 1
-        case "onboarding-chatgpt": state.onboardingStep = 2
-        case "onboarding-claude": (state.brainID, state.onboardingStep) = ("anthropic", 2)
+        case "settings-logs": state.settingsPane = .logs
+        case "onboarding-chatgpt": state.onboardingStep = 1
+        case "onboarding-claude": (state.brainID, state.onboardingStep) = ("anthropic", 1)
         default: break
         }
         let kind = AppWindow(rawValue: name.split(separator: "-").first.map(String.init) ?? "") ?? .settings

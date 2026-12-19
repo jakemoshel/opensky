@@ -126,11 +126,11 @@ swift test --package-path app --filter VoicePartialTests
 
 ## Rolling screen frames
 
-OpenSky continuously captures the local display at up to four frames per second. A planner turn sends the newest screenshot by default. Set `frames_per_turn = 3` in the brain configuration for motion-sensitive work that needs a short sequence. That mode sends up to three distinct recent views from the same display and capture geometry, newest last. Identical heartbeat frames are collapsed and older views expire after 1.5 seconds. Hold-to-talk can avoid a speculative cloud request during screen motion when that single-frame request cannot be reused.
+OpenSkyDrive continuously captures the local display at up to four frames per second. A planner turn sends the newest screenshot by default. Set `frames_per_turn = 3` in the brain configuration for motion-sensitive work that needs a short sequence. That mode sends up to three distinct recent views from the same display and capture geometry, newest last. Identical heartbeat frames are collapsed and older views expire after 1.5 seconds. Hold-to-talk can avoid a speculative cloud request during screen motion when that single-frame request cannot be reused.
 
 ## Local model-call records
 
-OpenSky writes call metadata to the private session JSONL files in `~/Library/Logs/Skydrift/sessions/`. Filter for `model_call_started` and `model_call` to see matched requests, model names, local/cloud location, elapsed time, and outcome. Planner calls include the number of submitted screenshots and the token or cache counters when the provider supplies them. Live video uses one connection record rather than a record for every frame.
+OpenSkyDrive writes call metadata to the private session JSONL files in `~/Library/Logs/Skydrift/sessions/`. Filter for `model_call_started` and `model_call` to see matched requests, model names, local/cloud location, elapsed time, and outcome. Planner calls include the number of submitted screenshots and the token or cache counters when the provider supplies them. Live video uses one connection record rather than a record for every frame.
 
 The model-call records contain no audio, screenshot, prompt, or API key. The surrounding diagnostic session file can include transcripts and planner context, so share only the filtered records if you need to report a model issue.
 

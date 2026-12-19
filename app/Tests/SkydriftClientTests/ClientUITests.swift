@@ -224,10 +224,11 @@ import Testing
         body(AppState(defaults: defaults, history: nil))
     }
 
-    @Test func aFreshInstallUsesTerraAndOffersTheDownloads() {
+    @Test func aFreshInstallUsesTerraAndStartsAtPermissions() {
         withState { s in
             #expect(s.providerSpec == "codex:gpt-6.1-terra")
-            #expect(s.modelsToDownload)
+            #expect(!s.onboarded)
+            #expect(s.onboardingStep == 0)
         }
     }
 

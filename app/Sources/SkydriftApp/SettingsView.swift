@@ -2,10 +2,10 @@ import SkydriftClient
 import SkydriftCore
 import SwiftUI
 
-/// A sidebar with five panes. Every control here changes something real, at once.
+/// OpenSkyDrive preferences and model activity. Every control here changes something real, at once.
 struct SettingsView: View {
     enum Pane: String, CaseIterable, Identifiable {
-        case general = "General", voice = "Voice", models = "Models", overlay = "Overlay & safety", system = "System"
+        case general = "General", voice = "Voice", models = "Models", logs = "Model Logs", overlay = "Safety", system = "System"
 
         var id: String { rawValue }
         var symbol: String {
@@ -13,13 +13,14 @@ struct SettingsView: View {
             case .general: return "slider.horizontal.3"
             case .voice: return "mic"
             case .models: return "cpu"
+            case .logs: return "list.bullet.rectangle"
             case .overlay: return "viewfinder"
             case .system: return "gearshape"
             }
         }
     }
 
-    static let size = CGSize(width: 680, height: 480)
+    static let size = CGSize(width: 720, height: 510)
 
     @ObservedObject var state: AppState
     var openHistory: () -> Void = {}
@@ -31,16 +32,27 @@ struct SettingsView: View {
                 .navigationSplitViewColumnWidth(min: 184, ideal: 184, max: 184)
         } detail: {
             VStack(alignment: .leading, spacing: 0) {
-                Text(state.settingsPane.rawValue).font(Sky.title).foregroundStyle(Sky.ink)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.horizontal, Sky.Space.l + Sky.Space.xs)
-                    .padding(.top, Sky.Space.xs)
+                VStack(alignment: .leading, spacing: Sky.Space.xs) {
+                    Label(state.settingsPane.rawValue, systemImage: state.settingsPane.symbol)
+                        .font(Sky.title).foregroundStyle(Sky.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    if state.settingsPane == .logs {
+                        Text("On-device records of local and cloud model calls.")
+                            .font(Sky.small).foregroundStyle(Sky.ink2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Sky.Space.xl)
+                .padding(.vertical, Sky.Space.m)
+                .background(Sky.raised)
+                Hairline()
                 ScrollView {
                     VStack(spacing: Sky.Space.m) {
                         switch state.settingsPane {
                         case .general: GeneralPane(state: state, openHistory: openHistory)
                         case .voice: VoicePane(state: state)
                         case .models: ModelsPane(state: state)
+                        case .logs: LogsPane(isSample: state.isSample)
                         case .overlay: OverlayPane(state: state)
                         case .system: SystemPane(state: state)
                         }
@@ -73,6 +85,9 @@ private struct SettingsSidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
+            Text("Settings").font(Sky.strong).foregroundStyle(Sky.ink2)
+                .padding(.leading, Sky.Space.s).padding(.bottom, Sky.Space.s)
+                .accessibilityAddTraits(.isHeader)
             ForEach(SettingsView.Pane.allCases) { item in
                 let on = item == pane
                 Button { pane = item } label: {
@@ -92,7 +107,7 @@ private struct SettingsSidebar: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10)
-        .padding(.top, Sky.Space.s)
+        .padding(.top, Sky.Space.m)
         .background { Sky.raised.ignoresSafeArea() }
         .focusable()
         .focusEffectDisabled()
@@ -217,7 +232,11 @@ private struct VoicePane: View {
         }
         Card {
             SettingRow(title: "Speech model", note: "Runs locally in English.") {
-                Text("Phonon Nano")
+                if state.voice.modelState == .idle, !state.voiceOnDisk {
+                    Button("Download") { state.prepareVoice() }
+                } else {
+                    Text("Phonon Nano")
+                }
             }
             VoiceModelView(voice: state.voice)
         }
@@ -299,7 +318,7 @@ private struct ModelsPane: View {
             }
         }
         Card {
-            SettingRow(title: "Use it from your own agent", note: "Copy a command, paste it in Terminal, then ask that agent to use OpenSky. It runs on the plan you already have.") {
+            SettingRow(title: "Use it from your own agent", note: "Copy a command, paste it in Terminal, then ask that agent to use OpenSkyDrive. It runs on the plan you already have.") {
                 HStack(spacing: Sky.Space.s) {
                     ForEach(BrainLaunch.Agent.allCases, id: \.self) { agent in
                         let command = BrainLaunch.mcpCommand(for: agent, install: install)
@@ -316,6 +335,7 @@ private struct ModelsPane: View {
 private struct OverlayPane: View {
     @ObservedObject var state: AppState
     @State private var server = ""
+    @State private var showsAdvanced = false
 
     private static let decisionDocs = URL(string: "https://github.com/Heman10x-NGU/skydrift-openskydive/blob/main/docs/decision-models.md")!
 
@@ -329,39 +349,37 @@ private struct OverlayPane: View {
             }
         }
         Card {
-            SettingRow(title: "Overlay color", note: "Boxes and captions drawn over other apps.") {
-                SkyMenu("Overlay color", selection: $state.overlayColor, options: OverlayColor.allCases.map { ($0, $0.name) })
-            }
-            CalloutSample(color: state.overlayColor)
-                .frame(maxWidth: .infinity)
-                .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.quiet) }
-        }
-        Card {
-            SettingRow(title: "Decision model", note: "Checks that each step is safe, helps choose what to click, and filters out speech that is not for OpenSky.") {
-                SkyMenu("Decision model", selection: Binding(get: { state.decider }, set: {
-                    state.decider = $0
-                    state.restartBrain()
-                }), options: DecisionModel.allCases.map { ($0, $0.name) })
-            }
-            if state.decider == .server {
-                SettingRow(title: "Address") {
-                    TextField("Address", text: $server, prompt: Text(DecisionModel.defaultServer)).onSubmit {
-                        guard let url = DecisionModel.serverURL(server) else { return }
-                        state.deciderServer = url
-                        state.restartBrain()
+            DisclosureGroup("Advanced model settings", isExpanded: $showsAdvanced) {
+                VStack(alignment: .leading, spacing: Sky.Space.m) {
+                    SettingRow(title: "Decision model", note: "Checks that each step is safe, helps choose what to click, and filters out speech that is not for OpenSkyDrive.") {
+                        SkyMenu("Decision model", selection: Binding(get: { state.decider }, set: {
+                            state.decider = $0
+                            state.restartBrain()
+                        }), options: DecisionModel.allCases.map { ($0, $0.name) })
                     }
-                    .skyField()
-                    .frame(width: 240)
+                    if state.decider == .server {
+                        SettingRow(title: "Address") {
+                            TextField("Address", text: $server, prompt: Text(DecisionModel.defaultServer)).onSubmit {
+                                guard let url = DecisionModel.serverURL(server) else { return }
+                                state.deciderServer = url
+                                state.restartBrain()
+                            }
+                            .skyField()
+                            .frame(width: 240)
+                        }
+                        if DecisionModel.serverURL(server) == nil { Warning("Enter an address such as \(DecisionModel.defaultServer)") }
+                        DecisionServerRow(state: state)
+                        DecisionModelDownload(state: state, installer: state.deciderInstaller)
+                    }
+                    if let account = state.decider.keyAccount {
+                        KeyField(state: state, account: account, hint: "Screenshots go to this service. Without a key, the built-in rules decide.")
+                    }
+                    Hairline()
+                    Link("Compare the models", destination: Self.decisionDocs)
+                        .buttonStyle(Pressable()).font(Sky.body).foregroundStyle(Sky.live)
                 }
-                if DecisionModel.serverURL(server) == nil { Warning("Enter an address such as \(DecisionModel.defaultServer)") }
-                DecisionServerRow(state: state)
+                .padding(.top, Sky.Space.m)
             }
-            if let account = state.decider.keyAccount {
-                KeyField(state: state, account: account, hint: "Screenshots go to this service. Without a key, the built-in rules decide.")
-            }
-            Hairline()
-            Link("Compare the models", destination: Self.decisionDocs)
-                .buttonStyle(Pressable()).font(Sky.body).foregroundStyle(Sky.live)
         }
         .onAppear { server = state.deciderServer }
     }
@@ -392,7 +410,7 @@ private struct DecisionServerRow: View {
             }
             if state.deciderHealth == .notRunning, DecisionModel.startsWithCommand(state.deciderServer) {
                 CommandRow(command: DecisionModel.serverCommand)
-                Text("Run this in Terminal, in the OpenSky folder. Until it runs, the built-in rules decide.").font(Sky.small).foregroundStyle(Sky.ink2)
+                Text("Run this in Terminal, in the OpenSkyDrive folder. Until it runs, the built-in rules decide.").font(Sky.small).foregroundStyle(Sky.ink2)
             }
         }
         .task(id: Probe(server: state.deciderServer, attempt: attempt)) { await state.checkDecider() }
@@ -413,6 +431,32 @@ private struct DecisionServerRow: View {
         case .starting: return "Starting"
         case .unknown: return "Cannot check this address without https"
         case nil: return "Checking"
+        }
+    }
+}
+
+private struct DecisionModelDownload: View {
+    @ObservedObject var state: AppState
+    @ObservedObject var installer: DeciderInstaller
+
+    var body: some View {
+        if DecisionModel.startsWithCommand(state.deciderServer) {
+            switch installer.state {
+            case .missing:
+                if !state.deciderProcess.installed {
+                    Button("Download local decision model") { installer.install() }
+                }
+            case .installingTools, .downloadingModel:
+                HStack(spacing: Sky.Space.s) {
+                    ProgressView().controlSize(.small)
+                    Text("Preparing local decision model").font(Sky.small).foregroundStyle(Sky.ink2)
+                }
+            case .failed(let reason):
+                Warning(reason)
+                Button("Retry download") { installer.install() }
+            case .ready:
+                EmptyView()
+            }
         }
     }
 }
@@ -444,8 +488,8 @@ private struct SystemPane: View {
                 .frame(width: 240)
             }
             Hairline()
-            SettingRow(title: "Start the brain with OpenSky") {
-                Toggle("Start the brain with OpenSky", isOn: $state.autoStartBrain)
+            SettingRow(title: "Start the brain with OpenSkyDrive") {
+                Toggle("Start the brain with OpenSkyDrive", isOn: $state.autoStartBrain)
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()
             }
             if let note = state.brainNote { Text(note).font(Sky.small).foregroundStyle(Sky.ink2) }

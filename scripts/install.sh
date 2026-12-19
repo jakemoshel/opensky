@@ -1,10 +1,10 @@
 #!/bin/sh
-# From a fresh clone to a working OpenSky.app in one command.
+# From a fresh clone to a working OpenSkyDrive.app in one command.
 #
-#   scripts/install.sh            Python brain in .venv + OpenSky.app (release build)
+#   scripts/install.sh            Python brain in .venv + OpenSkyDrive.app (release build)
 #   scripts/install.sh --debug    faster debug build of the app
 #   scripts/install.sh --brain    only the Python brain (no Swift build)
-#   scripts/install.sh --open     open OpenSky.app when done
+#   scripts/install.sh --open     open OpenSkyDrive.app when done
 #
 # Needs macOS 14+, the Command Line Tools (Swift 6) and Python 3.11+ (or uv,
 # which fetches Python for you). Installs pinned dependencies only, into
@@ -93,7 +93,7 @@ echo "    recorded in $SUPPORT/brain.json"
 
 # ---------------------------------------------------------------- Swift app
 if [ "$APP_BUILD" = 1 ]; then
-  step "OpenSky.app (Swift)"
+  step "OpenSkyDrive.app (Swift)"
   command -v swift >/dev/null 2>&1 || fail "Swift is missing. Install the Command Line Tools: xcode-select --install"
   SWIFT_VERSION=$(swift --version 2>/dev/null | sed -n 's/.*Swift version \([0-9]*\)\..*/\1/p' | head -1)
   [ "${SWIFT_VERSION:-0}" -ge 6 ] || fail "Swift 6 or newer is needed (found: $(swift --version 2>&1 | head -1)). Update the Command Line Tools."
@@ -109,10 +109,10 @@ fi
 END=$(date +%s)
 step "Ready in $((END - START)) s"
 if [ "$APP_BUILD" = 1 ]; then
-  echo "    open app/build/OpenSky.app  the app starts its brain by itself"
+  echo "    open app/build/OpenSkyDrive.app  the app starts its brain by itself"
 fi
 echo "    make doctor                     check permissions and keys, with fixes in plain words"
 echo "    make brain                      run the brain by hand (for the CLI or another client)"
 if [ "$OPEN" = 1 ] && [ "$APP_BUILD" = 1 ]; then
-  open "$ROOT/app/build/OpenSky.app"
+  open "$ROOT/app/build/OpenSkyDrive.app"
 fi

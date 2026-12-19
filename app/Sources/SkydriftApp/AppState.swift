@@ -130,6 +130,7 @@ final class AppState: ObservableObject {
 
     /// Sample data for screenshots: nothing is saved, downloaded or asked.
     var isSample: Bool { history == nil }
+    var voiceOnDisk: Bool { !isSample && ParakeetVoiceEngine.onDisk(voice.version) }
 
     init(defaults: UserDefaults = .standard, history: HistoryStore? = .standard) {
         self.defaults = defaults
