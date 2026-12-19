@@ -21,6 +21,7 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     "anthropic": ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY"],
     "gemini": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
     "openrouter": ["OPENROUTER_API_KEY"],
+    "vercel-ai-gateway": ["AI_GATEWAY_API_KEY"],
     "deepseek": ["DEEPSEEK_API_KEY"],
     "openai-compatible": ["OPENAI_COMPATIBLE_API_KEY"],
     "deepgram": ["DEEPGRAM_API_KEY"],
@@ -35,6 +36,7 @@ DEFAULT_BASE_URLS: dict[str, str] = {
     "anthropic": "https://api.anthropic.com/v1",
     "gemini": "https://generativelanguage.googleapis.com/v1beta",
     "openrouter": "https://openrouter.ai/api/v1",
+    "vercel-ai-gateway": "https://ai-gateway.vercel.sh/v1",
     "deepseek": "https://api.deepseek.com/v1",
     "ollama": "http://localhost:11434/v1",
     "lmstudio": "http://localhost:1234/v1",
@@ -48,6 +50,7 @@ DEFAULT_BASE_URLS: dict[str, str] = {
 DEFAULT_MODELS: dict[str, str] = {
     "codex": "gpt-6.1-terra",
     "deepseek": "deepseek-flash",
+    "vercel-ai-gateway": "moonshotai/kimi-k3.1-pro",
 }
 
 CONFIG_PATHS = [
@@ -65,6 +68,8 @@ class Config:
     # built-in rules answer (docs/decision-models.md).
     decider: str = "systemone:http://127.0.0.1:8000"
     dry_run: bool = True
+    timing_gate_url: str = ""  # optional local OpenDive 23M gate
+    vision_decider: str = ""  # optional local System One endpoint for screenshot questions
 
     # capture
     max_edge: int = 1280
@@ -80,7 +85,7 @@ class Config:
     max_turns: int = 12
     max_seconds: float = 120.0
     max_tokens: int = 600
-    frames_per_turn: int = 1
+    frames_per_turn: int = 3
     app_response_timeout_s: float = 1.5
     coordinate_space: str = "auto"  # how the planner writes X Y: auto (per provider) | pixels | norm1000
 

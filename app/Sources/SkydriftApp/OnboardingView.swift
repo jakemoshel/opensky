@@ -125,16 +125,16 @@ private struct PermissionsStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.l) {
-            Heading(title: "Let Skydrift see, hear, and click.", text: "You allow each one once, and you can switch it off at any time in System Settings.")
+            Heading(title: "Let OpenSky see, hear, and click.", text: "You allow each one once, and you can switch it off at any time in System Settings.")
             HStack(spacing: Sky.Space.m) { ForEach(PermissionsModel.Kind.allCases) { PermissionCard(kind: $0, permissions: permissions) } }
                 .fixedSize(horizontal: false, vertical: true)
             if !permissions.granted.contains(.accessibility) || !permissions.granted.contains(.screen) {
-                PermissionRescueRow(permissions: permissions)
+                PermissionRescueRow()
                     .padding(.horizontal, Sky.Space.l)
                     .padding(.vertical, Sky.Space.s)
                     .skyCard()
             }
-            Text("Skydrift uses your own pointer. Move the mouse to take over, or press Esc twice to stop everything.")
+            Text("OpenSky uses your own pointer. Move the mouse to take over, or press Esc twice to stop everything.")
                 .font(Sky.small).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
         }
         .onAppear { permissions.watch() }
@@ -172,11 +172,11 @@ private struct ModelsStep: View {
         VStack(alignment: .leading, spacing: Sky.Space.l) {
             Heading(title: "Two open models run on this Mac.", text: "You download them once. After that they work offline, and what they hear and read stays on this Mac.")
             VStack(spacing: Sky.Space.m) {
-                ModelRow(symbol: "waveform", name: "Voice to text", model: "Parakeet Unified, by NVIDIA",
+                ModelRow(symbol: "waveform", name: "Voice to text", model: "Phonon Nano, by Fermion Research",
                          text: "Turns what you say into words, on this Mac.", size: voiceSize) { voiceState }
                 Hairline()
                 ModelRow(symbol: "arrow.triangle.branch", name: "Quick decisions", model: "OpenDecider nano",
-                         text: "Tells if you are talking to Skydrift, which button you mean, and how risky a step is.",
+                         text: "Tells if you are talking to OpenSky, which button you mean, and how risky a step is.",
                          size: "1.6 GB") { deciderState }
             }
             .padding(Sky.Space.l)
@@ -267,7 +267,7 @@ private struct BrainStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.l) {
-            Heading(title: "Connect the AI that does the thinking.", text: "While it works, Skydrift sends it your request and pictures of your screen.")
+            Heading(title: "Connect the AI that does the thinking.", text: "While it works, OpenSky sends it your request and pictures of your screen.")
             HStack(spacing: Sky.Space.m) {
                 ChoiceCard(title: "ChatGPT", text: "Sign in with your Plus or Pro plan", selected: choice == .chatGPT) {
                     state.select(brain: BrainCatalog.chatGPT)

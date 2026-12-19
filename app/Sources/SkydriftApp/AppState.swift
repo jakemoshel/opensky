@@ -40,14 +40,6 @@ final class AppState: ObservableObject {
             voice.mode = activation
         }
     }
-    @Published var voiceModelVersion: VoiceModelVersion {
-        didSet {
-            defaults.set(voiceModelVersion.rawValue, forKey: "voiceModelVersion")
-            guard voiceModelVersion != oldValue else { return }
-            voice.version = voiceModelVersion
-            prepareVoice()
-        }
-    }
     @Published var mouseSpeed: MouseSpeed {
         didSet {
             defaults.set(mouseSpeed.rawValue, forKey: "mouseSpeed")
@@ -101,6 +93,8 @@ final class AppState: ObservableObject {
     @Published var settingsPane = SettingsView.Pane.general
     /// Keychain accounts that hold a key; the keys themselves stay there.
     @Published var savedKeys: Set<String> = []
+    var changeShortcut: ((Shortcut) -> Void)?
+
     /// The shortcut belongs to another app.
     @Published var shortcutTaken = false
 
@@ -157,9 +151,7 @@ final class AppState: ObservableObject {
         decider = stored("decider", .standard)
         deciderServer = defaults.string(forKey: "deciderServer") ?? DecisionModel.defaultServer
         activation = stored("activation", .handsFree)
-        let version = stored("voiceModelVersion", VoiceModelVersion.unified)
-        voiceModelVersion = version
-        voice = ParakeetVoiceEngine(version: version)
+        voice = ParakeetVoiceEngine(version: ParakeetVoiceEngine.onDisk(.phononNano) ? .phononNano : .unified)
         mouseSpeed = stored("mouseSpeed", .fast)
         instructions = defaults.string(forKey: "instructions") ?? ""
         customWords = defaults.string(forKey: "customWords") ?? ""

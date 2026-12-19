@@ -26,11 +26,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let overlay = state.overlay
         overlay.pill.onToggle = { [weak self] in self?.state.toggle() }
         overlay.pill.menu = { [weak self] in self?.contextMenu() }
-        overlay.show()
+        overlay.show(hidesPillWhenIdle: true)
         overlay.add(popover.panel)
         overlay.model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.updateIcon() }.store(in: &changes)
         state.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.state.syncPill() }.store(in: &changes)
-        state.$shortcut.sink { [weak self] in self?.register($0) }.store(in: &changes)
+        state.changeShortcut = { [weak self] in self?.register($0) }
+        register(state.shortcut)
+        if state.voiceOnDisk { state.prepareVoice() }
         updateIcon()
 
         if state.onboarded { state.connect() } else { show(.onboarding) }
@@ -53,15 +55,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         icon = pill.icon
         statusItem?.button?.image = StatusIcon.image(pill.icon)
         let words: [PillState.Icon: String] = [.off: "off", .on: "on", .confirming: "waiting for your answer", .stopped: "stopped"]
-        statusItem?.button?.setAccessibilityLabel("Skydrift, \(words[pill.icon] ?? "")")
+        statusItem?.button?.setAccessibilityLabel("OpenSky, \(words[pill.icon] ?? "")")
     }
 
     private func register(_ shortcut: Shortcut) {
-        hotkey = nil  // free the old one first
-        hotkey = Hotkey(shortcut, down: { [weak self] in self?.state.shortcutDown() }, up: { [weak self] in self?.state.shortcutUp() })
-        let taken = hotkey == nil
-        if state.shortcutTaken != taken { state.shortcutTaken = taken }
-        state.overlay.pill.hint = taken ? "Turn on" : "Turn on, \(shortcut.text)"
+        if hotkey != nil, shortcut.keyCode == state.shortcut.keyCode, shortcut.modifiers == state.shortcut.modifiers {
+            state.shortcutTaken = false
+            return
+        }
+        guard let replacement = Hotkey(shortcut, down: { [weak self] in self?.state.shortcutDown() },
+                                       up: { [weak self] in self?.state.shortcutUp() }) else {
+            state.shortcutTaken = true
+            return
+        }
+        hotkey = replacement
+        if shortcut != state.shortcut { state.shortcut = shortcut }
+        state.shortcutTaken = false
+        state.overlay.pill.hint = "Turn on, \(shortcut.text)"
     }
 
     @objc private func statusItemClicked() {
@@ -90,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         state.permissions.refresh()
         if state.permissions.missing { permissions.badge = NSMenuItemBadge(string: "!") }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Skydrift", action: #selector(quit), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit OpenSky", action: #selector(quit), keyEquivalent: "q")
         menu.items.forEach { $0.target = self }
         return menu
     }
@@ -104,10 +114,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             item.submenu = menu
             bar.addItem(item)
         }
-        add("Skydrift") { m in
+        add("OpenSky") { m in
             m.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
             m.addItem(.separator())
-            m.addItem(withTitle: "Quit Skydrift", action: #selector(quit), keyEquivalent: "q").target = self
+            m.addItem(withTitle: "Quit OpenSky", action: #selector(quit), keyEquivalent: "q").target = self
         }
         add("Edit") { m in
             m.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
@@ -166,7 +176,7 @@ enum AppWindow: String {
         let view: AnyView
         let title: String
         switch self {
-        case .onboarding: (view, title) = (AnyView(OnboardingView(state: state, finish: close)), "Welcome to Skydrift")
+        case .onboarding: (view, title) = (AnyView(OnboardingView(state: state, finish: close)), "Welcome to OpenSky")
         case .settings: (view, title) = (AnyView(SettingsView(state: state, openHistory: { open(.history) })), "Settings")
         case .history: (view, title) = (AnyView(HistoryView(state: state)), "History")
         }

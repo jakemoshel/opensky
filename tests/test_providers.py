@@ -139,6 +139,21 @@ def test_gemini_stream(mock, monkeypatch):
     assert body["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "minimal"}
 
 
+def test_vercel_ai_gateway_streams_vision_with_the_gateway_key(mock, monkeypatch):
+    seen = mock(lambda r: sse([{"choices": [{"delta": {"content": "done \"Finished\"\n"}}]}]))
+    cfg = cfg_with(monkeypatch, AI_GATEWAY_API_KEY="test-gateway-key", VERCEL_TOKEN="test-account-token")
+    provider = get_provider("vercel-ai-gateway", cfg)
+
+    assert collect(provider) == ['done "Finished"\n']
+    request, = seen
+    assert str(request.url) == "https://ai-gateway.vercel.sh/v1/chat/completions"
+    assert request.headers["authorization"] == "Bearer test-gateway-key"
+    payload = json.loads(request.content)
+    assert payload["model"] == "moonshotai/kimi-k3.1-pro"
+    assert payload["stream"] is True
+    assert payload["messages"][-1]["content"][0]["type"] == "image_url"
+
+
 def test_openrouter_and_compatible(mock, monkeypatch):
     seen = mock(lambda r: sse([
         {"choices": [{"delta": {"content": "wait 5"}}]},

@@ -7,20 +7,25 @@ import Foundation
 public enum FluidVoice {
     public static let load: VoiceModelLoader = { version, folder, progress in
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let detector = try await VadManager(modelDirectory: folder)
+        let detector = try await VadManager(config: VadConfig(defaultThreshold: 0.90), modelDirectory: folder)
         let report: ProgressHandler = { p in
             // Downloading is the first half of FluidAudio's scale; compiling takes
             // a few seconds at the end.
             if case .downloading = p.phase { progress(min(0.95, p.fractionCompleted * 1.9)) }
         }
         switch version {
+        case .phononNano:
+            let worker = try await LocalSpeechWorker.load(folder.appendingPathComponent("phonon-nano.json"))
+            return VoiceModels(detector: SileroDetector(detector), transcriber: worker)
         case .unified:
             let manager = UnifiedAsrManager()
             try await manager.loadModels(to: folder, progressHandler: report)
-            return VoiceModels(detector: SileroDetector(detector), transcriber: UnifiedTranscriber(manager: manager))
+            var voice = VoiceModels(detector: SileroDetector(detector), transcriber: UnifiedTranscriber(manager: manager))
+            voice.earlybird = await LocalSpeechWorker.configured(in: folder)
+            return voice
         case .v3:
             // FluidAudio stores the files next to the folder name it is given.
-            let models = try await AsrModels.downloadAndLoad(to: folder.appendingPathComponent(version.folderName), version: .v3, progressHandler: report)
+            let models = try await AsrModels.downloadAndLoad(to: folder.appendingPathComponent(version.modelEntry), version: .v3, progressHandler: report)
             let manager = AsrManager(config: .default)
             try await manager.loadModels(models)
             return VoiceModels(detector: SileroDetector(detector), transcriber: ParakeetTranscriber(manager: manager))

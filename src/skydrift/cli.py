@@ -17,6 +17,7 @@ DEFAULT_PING_MODELS = {
     "anthropic": "anthropic:claude-opus-5-5",
     "gemini": "gemini:gemini-3.1-flash-lite",
     "openrouter": "openrouter:google/gemini-3.1-flash-lite",
+    "vercel-ai-gateway": "vercel-ai-gateway:moonshotai/kimi-k3.1-pro",
     "deepseek": "deepseek:deepseek-flash",
 }
 
@@ -136,7 +137,8 @@ async def _local_servers(cfg: Config) -> list[tuple[str, str]]:
 
 
 KEY_ENV_FOR = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "gemini": "GEMINI_API_KEY",
-               "openrouter": "OPENROUTER_API_KEY", "deepseek": "DEEPSEEK_API_KEY"}
+               "openrouter": "OPENROUTER_API_KEY", "vercel-ai-gateway": "AI_GATEWAY_API_KEY",
+               "deepseek": "DEEPSEEK_API_KEY"}
 PERM_PANES = {
     "Screen Recording": ("Privacy_ScreenCapture", "Screen & System Audio Recording",
                          "Skydrift cannot see the screen, so the model gets no frames."),
@@ -246,7 +248,7 @@ def cmd_doctor(args) -> int:
     except Exception as exc:
         print(f"\nDisplays: error {exc}")
     print("\nProvider keys (env var names only, values never printed):")
-    for vendor in ("openai", "anthropic", "gemini", "openrouter", "deepseek", "openai-compatible", "typesafe", "subq", "deepgram"):
+    for vendor in ("openai", "anthropic", "gemini", "openrouter", "vercel-ai-gateway", "deepseek", "openai-compatible", "typesafe", "subq", "deepgram"):
         src = cfg.api_key_source(vendor)
         status = f"found in ${src}" if src else "missing (" + " | ".join(cfg.key_envs.get(vendor, [])) + ")"
         print(f"  {vendor:<18} {status}")

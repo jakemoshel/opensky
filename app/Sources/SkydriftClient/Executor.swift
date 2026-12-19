@@ -83,6 +83,7 @@ public final class Executor {
     var pasteboard = NSPasteboard.general
     var screens: () -> [ScreenArea] = ScreenArea.current
     var installedApps: () -> [AppCatalog.Entry] = { AppCatalog.installed() }
+    var registeredApp: (String) -> AppCatalog.Entry? = { AppCatalog.registered($0) }
     var launchApp: (URL) -> Result<pid_t, AppCatalog.LaunchError> = AppCatalog.launch
     var openURLInApp: (URL, URL) -> Result<pid_t, AppCatalog.LaunchError> = AppCatalog.openURL(_:withAppAt:)
     var defaultBrowserURL: (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) }
@@ -319,7 +320,7 @@ public final class Executor {
         func fail(_ why: String) -> ExecOutcome { ExecOutcome(ok: false, error: why, via: "none", planned: planned, cursor: cursor) }
 
         switch cmd {
-        case .say, .done, .note, .taskAdd, .taskActivate, .taskDone, .box, .label:
+        case .say, .done, .note, .taskAdd, .taskActivate, .taskDone, .box, .circle, .label:
             return ExecOutcome(ok: true, via: "noop", postedAt: clock.now(), planned: planned)
         case .wait(let ms):
             usleep(useconds_t(max(0, ms)) * 1000)

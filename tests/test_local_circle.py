@@ -1,0 +1,109 @@
+import asyncio
+from io import BytesIO
+
+from PIL import Image
+
+from skydrift.config import Config
+from skydrift.decide.base import Answer
+from skydrift.server.session import Session
+from skydrift.types import Frame
+
+
+def test_named_circle_uses_ax_without_requesting_a_planner(monkeypatch):
+    async def run():
+        s = Session(Config(decider="local"))
+        s.ring.push(Frame(b"jpg", 640, 480, 0, meta={"display": 1}))
+        ink = []
+
+        async def emit(kind, /, **data):
+            if kind == "ink.draw":
+                ink.append(data)
+            return True
+
+        async def no_planner(*args, **kwargs):
+            raise AssertionError("exact local circle called the planner")
+
+        monkeypatch.setattr(s, "emit", emit)
+        monkeypatch.setattr(s, "start", no_planner)
+        try:
+            s._prepare_speech({"text": "circle the Search button", "app_pid": 7})
+            assert s._speech_plan is None
+            await s._process_utterance({
+                "text": "circle the Search button", "app_pid": 7, "display": 1,
+                "ax_snapshot": {"display": 1, "frame": [640, 480], "elements": [
+                    {"role": "AXButton", "title": "Search", "x": 10, "y": 20, "w": 80, "h": 30},
+                ]},
+            }, s.generation)
+            assert [(event["shape"], event["rect"]) for event in ink] == [
+                ("circleAnnotation", [10, 20, 80, 30]),
+            ]
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+def test_uncertain_circle_uses_local_vision_and_drops_stale_result(monkeypatch):
+    async def run():
+        s = Session(Config(decider="local"))
+        jpeg = BytesIO()
+        Image.new("RGB", (640, 480), "white").save(jpeg, format="JPEG")
+        f = s.ring.push(Frame(jpeg.getvalue(), 640, 480, 0, meta={"display": 1}))
+        calls = []
+
+        class Vision:
+            async def decide(self, questions, *, text, images):
+                assert images[0].seq == f.seq
+                assert images[0].jpeg != f.jpeg
+                option = questions[0].options[0]
+                assert option == "marker 1"
+                s.ring.push(Frame(b"changed", 640, 480, 1, meta={"display": 1}))
+                return [Answer("target", "choice", choice=option, probabilities={option: 1})]
+
+        async def record(*args, **kwargs):
+            calls.append(args)
+
+        monkeypatch.setattr(s, "vision_decider", Vision)
+        monkeypatch.setattr(s, "_run_direct_commands", record)
+        try:
+            snapshot = {"display": 1, "elements": [
+                {"role": "AXButton", "title": "Search", "x": 10, "y": 20, "w": 80, "h": 30},
+            ]}
+            assert not await s._circle_named_control("the blue button", snapshot, s.generation, "circle the blue button")
+            assert calls == []
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+def test_plain_language_task_uses_the_same_local_circle(monkeypatch):
+    async def run():
+        s = Session(Config(decider="local"))
+        s.ring.push(Frame(b"jpg", 640, 480, 0, meta={"display": 1}))
+        ink = []
+
+        async def snapshot():
+            return {"display": 1, "elements": [
+                {"role": "AXButton", "title": "Search", "x": 10, "y": 20, "w": 80, "h": 30},
+            ]}
+
+        async def emit(kind, /, **data):
+            if kind == "ink.draw":
+                ink.append(data["rect"])
+            return True
+
+        async def no_cloud(*args, **kwargs):
+            raise AssertionError("local annotation went to the planner")
+
+        monkeypatch.setattr(s, "_fetch_ax_snapshot", snapshot)
+        monkeypatch.setattr(s, "emit", emit)
+        monkeypatch.setattr("skydrift.server.dispatch.SessionBrain.run", no_cloud)
+        try:
+            await s.start("Circle the Search button")
+            await s.job
+            assert ink == [[10, 20, 80, 30]]
+        finally:
+            await s.close()
+
+    asyncio.run(run())

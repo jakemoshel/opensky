@@ -32,11 +32,16 @@ struct OverlayRootView: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear
-            CalloutsView(ink: model.ink.filter { screen.frame.contains(CGPoint(x: $0.rect.midX, y: $0.rect.midY)) },
-                         origin: origin, visible: screen.visible, color: model.overlayColor)
+            let ink = model.ink.filter { screen.frame.contains(CGPoint(x: $0.rect.midX, y: $0.rect.midY)) }
+            let callouts = CalloutsView(ink: ink, origin: origin, visible: screen.visible, color: model.overlayColor)
+            let circles = ink.filter { $0.shape == "circleAnnotation" }
+            let labels = callouts.captions.filter { $0.ink.shape == "label" }
+            let reply = replyPlacement
+            callouts
             MarksView(marks: model.marks.filter { screen.frame.contains(CGPoint(x: $0.shape.page.midX, y: $0.shape.page.midY)) }, origin: origin, color: model.overlayColor)
-            if let bubble = model.bubble, let pill = model.pillRect, screen.frame.contains(CGPoint(x: pill.midX, y: pill.midY)) {
-                card(bubble.text, pill: pill)
+            if !circles.isEmpty || !labels.isEmpty || reply != nil {
+                AnnotationView(circles: circles, labels: labels, reply: reply, origin: origin, color: model.overlayColor)
+                    .frame(width: screen.frame.width, height: screen.frame.height)
             }
             if model.showsCursor, screen.frame.contains(model.pose.tip) {
                 AgentCursor(pose: model.pose, origin: origin, color: model.overlayColor)
@@ -46,12 +51,11 @@ struct OverlayRootView: View {
         .allowsHitTesting(false)
     }
 
-    private func card(_ text: String, pill: CGRect) -> some View {
+    private var replyPlacement: AnnotationView.Reply? {
+        guard let bubble = model.bubble, let pill = model.pillRect,
+              screen.frame.contains(CGPoint(x: pill.midX, y: pill.midY)) else { return nil }
         let (area, below) = AnswerCard.area(pill: pill, visible: screen.visible)
-        return AnswerCard(text: text)
-            .frame(width: area.width, height: area.height, alignment: below ? .top : .bottom)
-            .offset(x: area.minX - origin.x, y: area.minY - origin.y)
-            .transition(.opacity)
+        return .init(text: bubble.text, frame: area.offsetBy(dx: -origin.x, dy: -origin.y), below: below)
     }
 }
 
@@ -75,12 +79,12 @@ public final class OverlayController {
         self.model = model
     }
 
-    public func show() {
+    public func show(hidesPillWhenIdle: Bool = false) {
         guard !shown else { return }
         shown = true
         add(pill.panel)
         rebuild()
-        pill.show()
+        pill.show(hidesWhenIdle: hidesPillWhenIdle)
         let screens = NotificationCenter.default, apps = NSWorkspace.shared.notificationCenter
         observers = [
             (screens, screens.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in

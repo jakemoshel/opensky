@@ -37,6 +37,7 @@ public enum Command: Equatable, Sendable {
     case taskActivate(id: Int)
     case taskDone(id: Int)
     case box(x: Int, y: Int, w: Int, h: Int, text: String?)
+    case circle(x: Int, y: Int, w: Int, h: Int)
     case label(x: Int, y: Int, text: String)
     case copyRegion(x: Int, y: Int, w: Int, h: Int)
     case tile(layout: String)  // a `TileLayout` raw value
@@ -67,6 +68,7 @@ public enum Command: Equatable, Sendable {
         case .note: return "note"
         case .taskAdd, .taskActivate, .taskDone: return "task"
         case .box: return "box"
+        case .circle: return "circle"
         case .label: return "label"
         case .copyRegion: return "copy_region"
         case .tile: return "tile"
@@ -89,7 +91,7 @@ public enum Command: Equatable, Sendable {
         case .move(let x, let y), .click(let x, let y, _, _), .double(let x, let y), .scroll(let x, let y, _, _):
             return (x, y)
         case .drag(let x1, let y1, _, _): return (x1, y1)
-        case .inspect(let x, let y, let w, let h), .box(let x, let y, let w, let h, _): return (x + w / 2, y + h / 2)
+        case .inspect(let x, let y, let w, let h), .box(let x, let y, let w, let h, _), .circle(let x, let y, let w, let h): return (x + w / 2, y + h / 2)
         case .label(let x, let y, _): return (x, y)
         default: return nil
         }
@@ -122,7 +124,7 @@ public enum CommandParser {
     static let verbs: Set<String> = [
         "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
         "wait", "inspect", "say", "done", "task", "note",
-        "box", "label", "copy_region", "tile", "open_app", "open_url",
+        "box", "circle", "label", "copy_region", "tile", "open_app", "open_url",
     ]
     static let verbAliases: [String: String] = [
         "doubleclick": "double", "double_click": "double", "dblclick": "double",
@@ -284,6 +286,11 @@ public enum CommandParser {
             if v[2] <= 0 || v[3] <= 0 { return bad("copy_region needs positive W H") }
             if !inBounds(v[0], v[1]) { return bad("copy_region point outside screenshot") }
             return ok(.copyRegion(x: v[0], y: v[1], w: v[2], h: v[3]))
+        case "circle":
+            guard tokens.count == 4, let v = nums(tokens, 4) else { return firstIsNum ? bad("circle needs X Y W H") : nil }
+            if v[2] <= 0 || v[3] <= 0 { return bad("circle needs positive W H") }
+            if !inBounds(v[0], v[1]) { return bad("circle point outside screenshot") }
+            return ok(.circle(x: v[0], y: v[1], w: v[2], h: v[3]))
         case "box":
             guard let (v, text) = numsThenText(rest, 4) else { return firstIsNum ? bad("box needs X Y W H") : nil }
             if v[2] <= 0 || v[3] <= 0 { return bad("box needs positive W H") }

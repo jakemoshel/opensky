@@ -5,9 +5,9 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Skydrift</string>
+	<string>OpenSky</string>
 	<key>CFBundleExecutable</key>
-	<string>Skydrift</string>
+	<string>OpenSky</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
@@ -15,7 +15,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Skydrift</string>
+	<string>OpenSky</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -33,9 +33,9 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>Skydrift looks at your screen so it can see what you ask about and check its own work.</string>
+	<string>OpenSky looks at your screen so it can see what you ask about and check its own work.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Skydrift listens locally on your Mac while switched on so you can control apps with your voice.</string>
+	<string>OpenSky listens locally on your Mac while switched on so you can control apps with your voice.</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Skydrift uses Apple Events to control apps on your Mac when you ask it to.</string>
 	<key>NSAccessibilityUsageDescription</key>

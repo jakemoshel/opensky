@@ -83,8 +83,8 @@ public final class BuddyModel: ObservableObject {
             self.text = text
         }
 
-        /// `box` and `label` teach; other shapes only flash where the agent looks.
-        var isCallout: Bool { shape == "box" || shape == "label" }
+        /// Teaching callouts follow the target app. Glance marks only flash briefly.
+        var isCallout: Bool { shape == "box" || shape == "label" || shape == "circleAnnotation" }
     }
 
     /// Words of a page the agent marked.

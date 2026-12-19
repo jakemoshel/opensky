@@ -24,7 +24,11 @@ extension AppState {
         if live {
             endLive()
         } else if voice.isOn {
-            if voice.mode == .holdToTalk { voice.keyUp() } else { voice.turnOff() }
+            if voice.mode == .holdToTalk {
+                shortcutUp()
+                return
+            }
+            voice.turnOff()
         }
         if session?.busy == true { session?.userStop() }
         syncPill()
@@ -49,6 +53,7 @@ extension AppState {
     /// Route the engine here. `ClientSession.attach` sets its own callbacks
     /// first; these add what the app does with them.
     func connectVoice() {
+        voice.endOfSpeechPause = 0.65
         voice.onLevel = { [weak self] in self?.overlay.model.setMicLevel($0) }
         voice.onError = { [weak self] in
             AppLog.shared.write("voice error: \($0)")
@@ -58,6 +63,11 @@ extension AppState {
         voice.onSpeechStarted = { [weak self] app in self?.speechStarted(app) }
         // For the eye only: what is sent, kept and acted on is the final transcript.
         voice.onPartial = { [weak self] in self?.overlay.model.partialTranscript($0) }
+        voice.onSpeechPreview = { [weak self] text, app, stable, gateOnly in
+            guard let self, !self.answering else { return }
+            self.session?.sendSpeechPreview(text, app: app, stablePrefix: stable, gateOnly: gateOnly)
+        }
+        voice.onSpeechPreviewCancelled = { [weak self] in self?.session?.cancelSpeechPreview() }
         voice.onTranscript = { [weak self] text, context, ax in self?.transcribed(text, context, ax) }
         overlay.model.onCommitSpeech = { [weak self] in self?.commitSpeech() }
     }
@@ -215,11 +225,18 @@ extension AppState {
 
     // MARK: - The pill
 
-    static func megabytes(_ version: VoiceModelVersion) -> Double { version == .v3 ? 632 : 614 }
+    static func megabytes(_ version: VoiceModelVersion) -> Double {
+        switch version {
+        case .phononNano: 9
+        case .unified: 614
+        case .v3: 632
+        }
+    }
 
     /// "381 / 614 MB" while the voice model downloads. The sizes are those of
     /// the files FluidAudio fetches for each version.
     static func downloadText(_ progress: Double, version: VoiceModelVersion) -> String? {
+        guard version != .phononNano else { return nil }
         let share = progress / 0.95  // the loader keeps the last 5% for loading
         let size = megabytes(version)
         return share < 1 ? "\(Int(share * size)) / \(Int(size)) MB" : nil

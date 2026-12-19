@@ -8,7 +8,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 OUT="build"
-APP="$OUT/Skydrift.app"
+APP="$OUT/OpenSky.app"
 DMG="$OUT/Skydrift.dmg"
 
 SKYDRIFT_STANDALONE=1 scripts/bundle.sh
@@ -16,8 +16,8 @@ SKYDRIFT_STANDALONE=1 scripts/bundle.sh
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/skydrift-dmg.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT INT TERM
 
-echo "==> Staging Skydrift.app + /Applications symlink"
-cp -R "$APP" "$STAGE/Skydrift.app"
+echo "==> Staging OpenSky.app + /Applications symlink"
+cp -R "$APP" "$STAGE/OpenSky.app"
 ln -s /Applications "$STAGE/Applications"
 
 rm -f "$DMG"

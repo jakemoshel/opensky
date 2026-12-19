@@ -53,7 +53,10 @@ class OpenAICompatibleProvider:
         return h
 
     def payload(self, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> dict:
-        return build_payload(self.model, messages, images, max_tokens)
+        payload = build_payload(self.model, messages, images, max_tokens)
+        if self.vendor == "vercel-ai-gateway":
+            payload["providerOptions"] = {"gateway": {"caching": "auto"}}
+        return payload
 
     async def stream(
         self,
@@ -85,6 +88,10 @@ class OpenAICompatibleProvider:
             usage = ev.get("usage")
             if usage:
                 self.timing.input_tokens = usage.get("prompt_tokens")
+                details = usage.get("prompt_tokens_details") or {}
+                cached = details.get("cached_tokens")
+                if type(cached) is int and cached >= 0:
+                    self.timing.cached_input_tokens = cached
                 self.timing.output_tokens = usage.get("completion_tokens")
         self.timing.mark_done()
 

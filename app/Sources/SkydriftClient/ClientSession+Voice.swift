@@ -13,6 +13,10 @@ extension ClientSession {
         voice.onSpeechStarted = { [weak self, weak voice] app in
             self?.speechStarted(app: app, deliberate: voice?.mode == .holdToTalk)
         }
+        voice.onSpeechPreview = { [weak self] text, app, stable, gateOnly in
+            self?.sendSpeechPreview(text, app: app, stablePrefix: stable, gateOnly: gateOnly)
+        }
+        voice.onSpeechPreviewCancelled = { [weak self] in self?.cancelSpeechPreview() }
         voice.onTranscript = { [weak self] text, context, ax in self?.sendTranscript(text, context: context, ax: ax) }
         stopVoice = { [weak voice] in
             if Thread.isMainThread {
@@ -34,16 +38,16 @@ extension ClientSession {
     /// so the task goes on until the brain has read the words and says
     /// "Paused". Holding the talk key is meant for us: `deliberate`.
     public func speechStarted(app: BoundApp?, deliberate: Bool) {
-        if working, !deliberate { voice.flush() } else { bargeIn(app: app) }
+        if working, !deliberate { voice.flush() } else { bargeIn(app: app, deliberate: deliberate) }
     }
 
     /// A new request: stop the running action and aim what follows at `app`.
-    public func bargeIn(app: BoundApp?) {
+    public func bargeIn(app: BoundApp?, deliberate: Bool = false) {
         halt(nack: nil)
         voice.flush()
         executor.bind(to: app?.pid)
         followDisplay(of: app?.pid)  // before `prefetchAX` maps the app's elements
-        send(EventType.inputBargeIn, [String: String]())
+        send(EventType.inputBargeIn, ["deliberate": deliberate])
     }
 
     /// Read `app`'s elements while the user is still speaking.
@@ -62,6 +66,24 @@ extension ClientSession {
                                              display: mapping.display.id))
             }
         }
+    }
+
+    public func sendSpeechPreview(_ text: String, app: BoundApp?, stablePrefix: String = "", gateOnly: Bool = false) {
+        guard supportsSpeechPreviews, connection.isOpen, !working, let app, !gateOnly || supportsSpeechGate else { return }
+        struct Preview: Encodable {
+            let text: String
+            let app_pid: pid_t
+            let stable_prefix: String?
+            let gate_only: Bool?
+        }
+        send(EventType.inputTextPreview, Preview(text: text, app_pid: app.pid,
+                                               stable_prefix: supportsSpeechGate ? stablePrefix : nil,
+                                               gate_only: supportsSpeechGate ? gateOnly : nil))
+    }
+
+    public func cancelSpeechPreview() {
+        guard supportsSpeechPreviews, connection.isOpen else { return }
+        send(EventType.inputTextPreview, ["text": ""])
     }
 
     /// Send one finished utterance. False when there is no connection.
@@ -96,7 +118,7 @@ extension ClientSession {
                               appName: context.app?.name ?? "", appPID: context.app?.pid,
                               axSnapshot: fits ? ax : nil, display: captureDisplay,
                               focusedIsAddressBar: context.focused.isAddressBar,
-                              selectedText: selected, heard: context.heard)
+                              selectedText: selected, heard: context.heard, deliberate: context.deliberate ? true : nil)
     }
 
     // MARK: - ChatGPT sign-in (the answers arrive in `events.auth`)

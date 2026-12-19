@@ -50,6 +50,7 @@ public enum BrainCatalog {
                     hint: "Get a key at platform.deepseek.com"),
         choice("gemini", name: "Gemini"),
         choice("openrouter", name: "OpenRouter"),
+        choice("vercel-ai-gateway", name: "Vercel AI Gateway"),
         choice("openai", name: "OpenAI"),
         claude,
         choice("ollama", name: "Ollama, on this Mac"),

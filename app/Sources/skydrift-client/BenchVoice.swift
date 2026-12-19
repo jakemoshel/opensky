@@ -2,7 +2,7 @@ import AVFoundation
 import SkydriftClient
 import SkydriftCore
 
-/// `skydrift-client bench-voice [--runs 5] [--version unified|v3] [--out PATH]`
+/// `skydrift-client bench-voice [--runs 5] [--version unified|v3|phononNano] [--out PATH]`
 ///
 /// Speaks three sentences into files with the Mac's own voice and times the
 /// real voice models on them. No microphone, no brain, no sound.
@@ -47,12 +47,12 @@ enum BenchVoice {
         init(_ why: String) { errorDescription = why }
     }
 
-    private static let usage = "bench-voice [--runs N] [--version unified|v3] [--out PATH]"
+    private static let usage = "bench-voice [--runs N] [--version unified|v3|phononNano] [--out PATH]"
 
     static func run(_ args: Args) {
         guard args.positional.isEmpty, args.flags.isEmpty, Set(args.options.keys).isSubset(of: ["runs", "version", "out"]) else { fail("usage: \(usage)") }
         guard let runs = Int(args.options["runs"] ?? "5"), runs > 0 else { fail("--runs needs a whole number above 0") }
-        guard let version = VoiceModelVersion(rawValue: args.options["version"] ?? "unified") else { fail("--version is unified or v3") }
+        guard let version = VoiceModelVersion(rawValue: args.options["version"] ?? "unified") else { fail("--version is unified, v3, or phononNano") }
         let out: FileHandle
         if let path = args.options["out"] {
             // Opened first: a bad path must not cost a whole run.
@@ -74,7 +74,7 @@ enum BenchVoice {
     /// False when a run failed or misheard.
     private static func bench(version: VoiceModelVersion, runs: Int, out: FileHandle) async throws -> Bool {
         let (voice, recordings) = try record(VoiceBench.clips)
-        note("loading Parakeet \(version.rawValue) from \(ParakeetVoiceEngine.defaultModelsFolder.path) (downloaded first if missing)")
+        note("loading voice model \(version.rawValue) from \(ParakeetVoiceEngine.defaultModelsFolder.path) (downloaded first if missing)")
         let began = ContinuousClock.now
         let models = try await FluidVoice.load(version, ParakeetVoiceEngine.defaultModelsFolder) { _ in }
         let loaded = VoiceBench.milliseconds(since: began)

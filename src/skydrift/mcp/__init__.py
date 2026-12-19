@@ -126,7 +126,7 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
 
     @m.tool()
     async def skydrift_observe():
-        """Return the latest JPEG, frame sequence, mode, label and task states."""
+        """See the latest screen and current action state. Call this before using pixel coordinates."""
         data = await bridge.call("observe")
         jpeg = data.pop("jpeg")
         return [
@@ -141,8 +141,8 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
         provider: str | None = None,
         decider: str | None = None,
     ) -> dict:
-        """Start a task. Poll skydrift_task_status with task_id. Without `mode` the task runs in the
-        app's current mode; with it, only this task does. Drive needs explicit app consent."""
+        """Start with plain language, e.g. "Circle the Search button". Use the returned ID with
+        skydrift_task_status. Omit model and mode overrides to use the app's settings."""
         return await bridge.call(
             "run_task", text=text, mode=mode, provider=provider, decider=decider
         )
@@ -159,7 +159,8 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
 
     @m.tool()
     async def skydrift_act(lines: list[str]) -> list[str]:
-        """Run validated command lines in order through safety in the current mode. Coordinates are JPEG pixels."""
+        """Run known commands, e.g. ["circle 100 80 180 40"]. Coordinates use the latest observed
+        JPEG. Returns one outcome per attempted command. The current mode and safety checks apply."""
         return await bridge.call("act", lines=lines)
 
     @m.tool()

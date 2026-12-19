@@ -186,7 +186,8 @@ extension Executor {
     private func openApp(_ name: String) -> ExecOutcome {
         guard AppName.isSafe(name) else { return failed("bad_app_name") }
         let apps = installedApps()
-        guard let match = AppName.match(name, in: apps.map(\.name)), let app = apps.first(where: { $0.name == match }) else {
+        let match = AppName.match(name, in: apps.map(\.name))
+        guard let app = apps.first(where: { $0.name == match }) ?? registeredApp(name) else {
             return failed("app_not_installed")
         }
         if cancelled { return cancelledOutcome([]) }
@@ -442,6 +443,22 @@ public enum AppCatalog {
             let top = list(folder)
             return top.filter(isApp) + top.filter { !isApp($0) && $0.hasDirectoryPath }.flatMap(list).filter(isApp)
         }.map(entry)
+    }
+
+    /// Resolve an explicitly named bundle outside the usual Applications folders.
+    static func registered(_ name: String) -> Entry? {
+        guard AppName.isSafe(name),
+              let path = NSWorkspace.shared.fullPath(forApplication: name) else { return nil }
+        return registered(name, at: URL(fileURLWithPath: path))
+    }
+
+    static func registered(_ name: String, at url: URL) -> Entry? {
+        guard url.pathExtension.lowercased() == "app", let bundle = Bundle(url: url),
+              let identifier = bundle.bundleIdentifier, identifier != Bundle.main.bundleIdentifier else { return nil }
+        let app = entry(url)
+        let labels = [app.name, bundle.object(forInfoDictionaryKey: "CFBundleName") as? String,
+                      bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String]
+        return labels.compactMap { $0 }.contains { $0.caseInsensitiveCompare(name) == .orderedSame } ? app : nil
     }
 
     static func isRunning(_ url: URL) -> Bool {

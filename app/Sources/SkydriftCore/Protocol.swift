@@ -19,6 +19,7 @@ public enum EventType {
     public static let axResult = "ax.result"
     /// One finished utterance, transcribed on this Mac (`InputTextFinal`).
     public static let inputTextFinal = "input.text.final"
+    public static let inputTextPreview = "input.text.preview"
     /// The user interrupts with a new request: stop what is running. Empty payload.
     public static let inputBargeIn = "input.barge_in"
     // Both ways: the client asks with an empty payload, the brain answers with the same type.
@@ -294,8 +295,9 @@ public struct InputTextFinal: Codable, Equatable, Sendable {
     /// Text currently highlighted in the focused element (capped to 400 chars; nil when empty or secure).
     public var selected_text: String?
     public var heard: HeardTiming?
+    public var deliberate: Bool?
     public init(text: String, focusedIsText: Bool, focusedRole: String, appName: String, appPID: Int32? = nil, axSnapshot: AXResult? = nil,
-                display: UInt32? = nil, focusedIsAddressBar: Bool? = nil, selectedText: String? = nil, heard: HeardTiming? = nil) {
+                display: UInt32? = nil, focusedIsAddressBar: Bool? = nil, selectedText: String? = nil, heard: HeardTiming? = nil, deliberate: Bool? = nil) {
         self.text = text
         focused_is_text = focusedIsText
         focused_role = focusedRole
@@ -306,6 +308,7 @@ public struct InputTextFinal: Codable, Equatable, Sendable {
         focused_is_address_bar = focusedIsAddressBar
         selected_text = selectedText
         self.heard = heard
+        self.deliberate = deliberate
     }
 }
 
@@ -411,6 +414,8 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     public var brain: String?
     public var provider: String?
     public var decider: String?
+    public var speech_previews: Bool?
+    public var speech_gate: Bool?
 }
 
 public enum AgentLabel: String, Codable, CaseIterable, Sendable {
@@ -505,7 +510,7 @@ public struct ConfirmRequest: Codable, Equatable, Sendable {
 }
 
 public struct InkDraw: Codable, Equatable, Sendable {
-    public var shape: String  // circle | rect | arrow | line | text | label | box | clear
+    public var shape: String  // circle | circleAnnotation | rect | arrow | line | text | label | box | clear
     public var params: JSONValue
     public var color: String?
     public var ttl_ms: Int?

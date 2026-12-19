@@ -299,10 +299,10 @@ class WireSink(Executor):
         if cmd.verb == "say":
             await s.emit("say", text=cmd.args["text"])
             s.record_say(cmd.args["text"])
-        if cmd.verb == "box":
+        if cmd.verb in ("box", "circle"):
             payload = dict(
-                kind="box",
-                shape="rect",
+                kind=cmd.verb,
+                shape="circleAnnotation" if cmd.verb == "circle" else "rect",
                 rect=[cmd.args["x"], cmd.args["y"], cmd.args["w"], cmd.args["h"]],
                 params={k: cmd.args[k] for k in ("x", "y", "w", "h")},
                 color="#4285ff",

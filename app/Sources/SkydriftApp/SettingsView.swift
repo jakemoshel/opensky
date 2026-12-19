@@ -212,12 +212,12 @@ private struct VoicePane: View {
                 SkySegments("Activation", selection: $state.activation, options: [(.handsFree, "Hands-free"), (.holdToTalk, "Hold to talk")])
             }
             Hairline()
-            SettingRow(title: "Shortcut", note: "Works in every app.") { ShortcutRecorder(shortcut: $state.shortcut) }
+            SettingRow(title: "Shortcut", note: "Works in every app.") { ShortcutRecorder(shortcut: state.shortcut) { state.changeShortcut?($0) } }
             if state.shortcutTaken { Warning("Another app uses this shortcut. Choose a different one.") }
         }
         Card {
-            SettingRow(title: "Speech model", note: state.voiceModelVersion == .unified ? "Most accurate for English." : "25 European languages.") {
-                SkySegments("Speech model", selection: $state.voiceModelVersion, options: [(.unified, "English"), (.v3, "Multilingual")])
+            SettingRow(title: "Speech model", note: "Runs locally in English.") {
+                Text("Phonon Nano")
             }
             VoiceModelView(voice: state.voice)
         }
@@ -299,7 +299,7 @@ private struct ModelsPane: View {
             }
         }
         Card {
-            SettingRow(title: "Use it from your own agent", note: "Copy a command, paste it in Terminal, then ask that agent to use Skydrift. It runs on the plan you already have.") {
+            SettingRow(title: "Use it from your own agent", note: "Copy a command, paste it in Terminal, then ask that agent to use OpenSky. It runs on the plan you already have.") {
                 HStack(spacing: Sky.Space.s) {
                     ForEach(BrainLaunch.Agent.allCases, id: \.self) { agent in
                         let command = BrainLaunch.mcpCommand(for: agent, install: install)
@@ -337,7 +337,7 @@ private struct OverlayPane: View {
                 .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.quiet) }
         }
         Card {
-            SettingRow(title: "Decision model", note: "Checks that each step is safe, helps choose what to click, and filters out speech that is not for Skydrift.") {
+            SettingRow(title: "Decision model", note: "Checks that each step is safe, helps choose what to click, and filters out speech that is not for OpenSky.") {
                 SkyMenu("Decision model", selection: Binding(get: { state.decider }, set: {
                     state.decider = $0
                     state.restartBrain()
@@ -392,7 +392,7 @@ private struct DecisionServerRow: View {
             }
             if state.deciderHealth == .notRunning, DecisionModel.startsWithCommand(state.deciderServer) {
                 CommandRow(command: DecisionModel.serverCommand)
-                Text("Run this in Terminal, in the Skydrift folder. Until it runs, the built-in rules decide.").font(Sky.small).foregroundStyle(Sky.ink2)
+                Text("Run this in Terminal, in the OpenSky folder. Until it runs, the built-in rules decide.").font(Sky.small).foregroundStyle(Sky.ink2)
             }
         }
         .task(id: Probe(server: state.deciderServer, attempt: attempt)) { await state.checkDecider() }
@@ -429,7 +429,7 @@ private struct SystemPane: View {
             }
             if !state.permissions.granted.contains(.accessibility) || !state.permissions.granted.contains(.screen) {
                 Hairline()
-                PermissionRescueRow(permissions: state.permissions)
+                PermissionRescueRow()
             }
         }
         Card {
@@ -444,8 +444,8 @@ private struct SystemPane: View {
                 .frame(width: 240)
             }
             Hairline()
-            SettingRow(title: "Start the brain with Skydrift") {
-                Toggle("Start the brain with Skydrift", isOn: $state.autoStartBrain)
+            SettingRow(title: "Start the brain with OpenSky") {
+                Toggle("Start the brain with OpenSky", isOn: $state.autoStartBrain)
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()
             }
             if let note = state.brainNote { Text(note).font(Sky.small).foregroundStyle(Sky.ink2) }

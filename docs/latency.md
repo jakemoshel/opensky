@@ -112,3 +112,18 @@ ollama pull qwen3-vl:2b
 
 - Each run saves every sample as JSON lines with the machine, commit, and load average.
 - Failed runs stay in the file and appear in the sample count (e.g., `2/3`), and exit with status 1.
+
+## Acting while hold-to-talk is active
+
+Phonon supplies a shared prefix from two successive partial transcripts. The OpenDive 23M model decides whether the prefix is ready. An early action can only draw an overlay around a confirmed on-screen rectangle or Accessibility target. The final transcript does not repeat an accepted drawing. An altered target or stale frame leaves the current screen untouched until it can be resolved.
+
+The regression checks below use synthetic partials and fake acknowledgements. They verify that dispatch precedes the final transcript and that the final transcript cannot repeat the first clause.
+
+```bash
+PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_speech_gate.py tests/test_speech_preview.py tests/test_local_circle.py
+swift test --package-path app --filter VoicePartialTests
+```
+
+## Rolling screen frames
+
+OpenSky continuously captures the local display at up to four frames per second. A planner turn samples up to three distinct recent views from the same display and capture geometry. It sends them in chronological order, with the newest as the coordinate reference. Identical heartbeat frames are collapsed and older views expire after 1.5 seconds. Hold-to-talk can avoid a speculative cloud request during screen motion when that single-frame request cannot be reused.
