@@ -1,4 +1,4 @@
-# OpenSkyDrive annotation overlay
+# OpenSkyDiver annotation overlay
 
 Jake chose the hand-drawn direction for rings, arrows, and underlines. Rings draw in over 240 ms, and label arrows and captions fade in over 150 ms. Explicit box annotations use an unfilled outline with the same fade. With Reduce Motion on, annotations appear immediately. Marks leave the target visible. The overlay remains click-through.
 
@@ -14,4 +14,4 @@ The command panel leads with the input and a labeled Speak or Stop button. Show 
 
 Group Activity by session and request. Show calls in chronological order with location, state and duration. Keep older ungrouped entries separate. Use call metadata only. Preserve keyboard navigation, stronger hairlines with Increase Contrast, immediate stop feedback and reduced motion.
 
-The OpenSkyDrive mark uses an open annotation ring with a rising arrow. The app icon pairs sky blue and white on a dark field. The menu bar uses the same silhouette as a template image.
+The OpenSkyDiver mark shows a goggled skydiver under a parachute. The app icon uses sky blue and white on a dark field. The menu bar and command panel use a simpler monochrome silhouette, with an outline canopy when the microphone is off and a filled canopy when it is on.

@@ -2,7 +2,7 @@
 # Put a Python of its own, with the brain and its pinned packages, into an app
 # bundle, so a copy from the .dmg needs nothing else on the Mac.
 #
-#   scripts/embed-python.sh build/Skydrift.app
+#   scripts/embed-python.sh build/OpenSkyDiver.app
 #
 # Called by bundle.sh when SKYDRIFT_STANDALONE=1, before the app is signed.
 set -eu

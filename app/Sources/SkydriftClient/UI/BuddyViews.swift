@@ -67,7 +67,7 @@ struct PillView: View {
     @ViewBuilder private func content(_ pill: PillState) -> some View {
         switch pill {
         case .idle:
-            mark(.resting, Sky.live).asSwitch("Skydrift, off", toggle: onToggle)
+            mark(.resting, Sky.live).asSwitch("OpenSkyDiver, off", toggle: onToggle)
         case .confirm(let prompt):
             if let confirm = model.confirm { ConfirmView(prompt: prompt, confirm: confirm, model: model) }
         case .acting(let text):
@@ -91,7 +91,7 @@ struct PillView: View {
                 mark(.listening, Sky.live)
                 label(pill.text)
             }
-            .asSwitch("Skydrift, listening", toggle: onToggle)
+            .asSwitch("OpenSkyDiver, listening", toggle: onToggle)
         case .hearing(let text):
             HStack(spacing: PillState.Layout.gap) {
                 mark(.listening, Sky.live)
@@ -110,15 +110,15 @@ struct PillView: View {
             }
             .padding(.leading, PillState.Layout.padding)
             .padding(.trailing, PillState.Layout.stopMargin)
-            .asSwitch("Skydrift, listening", toggle: onToggle)  // the words change too fast to be read out
+            .asSwitch("OpenSkyDiver, listening", toggle: onToggle)  // the words change too fast to be read out
         case .heard(let text):
             HStack(spacing: PillState.Layout.gap) {
                 mark(.flying, Sky.live)
                 label(text, cut: .head)
             }
-            .padding(.horizontal, PillState.Layout.padding).asSwitch("Skydrift, heard \(text)", toggle: onToggle)
+            .padding(.horizontal, PillState.Layout.padding).asSwitch("OpenSkyDiver, heard \(text)", toggle: onToggle)
         case .preparing, .stopped, .control:
-            label(pill.text).padding(.horizontal, PillState.Layout.padding).asSwitch("Skydrift, \(pill.text)", toggle: onToggle)
+            label(pill.text).padding(.horizontal, PillState.Layout.padding).asSwitch("OpenSkyDiver, \(pill.text)", toggle: onToggle)
         }
     }
 

@@ -34,14 +34,15 @@ struct PopoverView: View {
         .buttonStyle(SkyButton())
         .fixedSize(horizontal: false, vertical: true)
         .task(id: state.brainID) {
-            if state.brainChoice == BrainCatalog.local { state.detectOllama() }
+            if state.brainChoice.id == "ollama" { state.detectOllama() }
         }
     }
 
     private var header: some View {
         HStack(spacing: 8) {
-            OverlayMark(size: 18, motion: state.canStop ? .look : .steady)
-            Text("OpenSkyDrive")
+            Image(nsImage: StatusIcon.image(.on))
+                .accessibilityHidden(true)
+            Text("OpenSkyDiver")
                 .font(Sky.strong)
                 .foregroundStyle(Sky.ink)
             Spacer(minLength: 0)
@@ -122,12 +123,12 @@ struct PopoverView: View {
             return Problem(text: a.installed ? "Sign in with ChatGPT to use your plan." : "ChatGPT needs the Codex tool.", action: "Set up") { openSettings(.models) }
         }
         if !state.permissions.granted.contains(.accessibility) {
-            return Problem(text: "Without Accessibility, OpenSkyDrive clicks nothing.", action: "Allow") { state.permissions.allow(.accessibility) }
+            return Problem(text: "Without Accessibility, OpenSkyDiver clicks nothing.", action: "Allow") { state.permissions.allow(.accessibility) }
         }
         if !state.permissions.granted.contains(.screen) {
-            return Problem(text: "Without Screen Recording, OpenSkyDrive sees nothing.", action: "Allow") { state.permissions.allow(.screen) }
+            return Problem(text: "Without Screen Recording, OpenSkyDiver sees nothing.", action: "Allow") { state.permissions.allow(.screen) }
         }
-        if state.brainChoice == BrainCatalog.local, state.checkedOllama, !state.offlineModelReady {
+        if state.brainChoice.id == "ollama", state.checkedOllama, !state.offlineModelReady {
             return Problem(text: "Set up a vision model for offline screen requests.", action: "Set up") { openSettings(.models) }
         }
         if case .failed(let why) = state.voice.modelState {
@@ -167,7 +168,7 @@ struct PopoverView: View {
                 backgroundWaits = false
             }, dismissed: { backgroundWaits = false })
                 .frame(width: 112)
-                .help(backgroundWaits ? "Choose an app to work in" : "Where OpenSkyDrive acts")
+                .help(backgroundWaits ? "Choose an app to work in" : "Where OpenSkyDiver acts")
             Spacer(minLength: 0)
             liveVideo
             brain

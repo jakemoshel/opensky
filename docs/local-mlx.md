@@ -17,7 +17,7 @@ HF_HUB_CACHE="$PWD/.local-models/hub" PYTHONPATH=.local-models/opendive \
 
 Run `.local-models/opendive/.venv/bin/python scripts/check_local_models.py`. Review the reported latency and probability changes. The check fails on different choices or timing decisions. Stop both test servers with Control-C.
 
-For the local OpenSkyDrive install, the decider venv must be accessible through `~/.skydrift/decider-venv`. Install the wrapper after any package reinstall. Use the original launcher's single-line Python shebang with a space-free path.
+For the local OpenSkyDiver install, the decider venv must be accessible through `~/.skydrift/decider-venv`. Install the wrapper after any package reinstall. Use the original launcher's single-line Python shebang with a space-free path.
 
 ```sh
 bin=.local-models/decider-venv/bin

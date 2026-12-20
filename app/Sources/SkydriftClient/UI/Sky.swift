@@ -18,7 +18,7 @@ extension NSColor {
     }
 }
 
-/// OpenSkyDrive's shared native interface and overlay tokens, styled after Overlay (overlay.works).
+/// OpenSkyDiver's shared native interface and overlay tokens, styled after Overlay (overlay.works).
 ///
 /// Crisp neutral monochrome surfaces (`#F5F5F5`/`#FFFFFF` in light, `#0C0C0E`/`#121214` in dark),
 /// 1 px zinc hairlines (`#E4E4E7`/`#27272A`), high-contrast ink buttons, and semantic green/amber/red

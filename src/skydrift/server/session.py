@@ -28,7 +28,7 @@ from ..config import split_spec
 from ..decide import Question, get_decider
 from ..decide import base as dq
 from ..decide.logged import LoggedDecider
-from ..fastpath import ARXIV_ID_RE, FastPath, POLITE_PREFIX_RE, ROLE_SUFFIX_RE, open_url_command, paper_pick, strip_utterance
+from ..fastpath import APP_ALIASES, ARXIV_ID_RE, FastPath, POLITE_PREFIX_RE, ROLE_SUFFIX_RE, WELL_KNOWN_SITES, open_url_command, paper_pick, strip_utterance
 from ..live.resolve import (
     BUTTON_ROLES,
     EXACT_INTERACTIVE_ROLES,
@@ -1296,6 +1296,13 @@ class Session:
 
     def _gate_speech(self, data, text, pid, frame):
         stable = data.get("stable_prefix")
+        previous_clause = self._timing_clause
+        self._timing_clause = None
+        if self._speech_plan and (
+            self._speech_plan[:2] != (self._as_meant(text), pid)
+            or not self._speech_plan[2].same_view(frame)
+        ):
+            self._cancel_speech_plan()
         url = self.cfg.timing_gate_url
         if (
             not is_loopback(url) or self._early_action is not None or not self._deliberate_preview
@@ -1310,10 +1317,26 @@ class Session:
         if len(clause.split()) < 2:
             return False
         annotation = self._annotation_request(clause)
+        navigation = re.fullmatch(r"(?:please\s+)?(?:open|go\s+to)(?:\s+(.*))?", clause, re.I)
+        if annotation is None and navigation is None and re.search(r"\b(?:open|go\s+to)\b", clause, re.I):
+            return True
+        if previous_clause != clause and self._timing_probe is not None:
+            self._timing_probe.cancel()
+            self._timing_probe = None
         self._timing_clause = clause
+        if navigation:
+            target = navigation[1] or ""
+            target = re.sub(r"^(?:my|the)(?:\s+|$)", "", target, flags=re.I)
+            if split or not target or stable != text:
+                self._timing_clause = None
+                return True
+            if self._speech_plan:
+                return True
         self._cancel_speech_plan()
         if self._timing_probe is None or self._timing_probe.done():
-            if annotation is not None:
+            if navigation:
+                probe = self._prepare_navigation(url, pid, clause, target, frame, self.generation)
+            elif annotation is not None:
                 probe = self._draw_when_ready(url, pid, clause, annotation, frame, self.generation)
             else:
                 probe = self._route_when_ready(url, pid, clause, data, self.generation)
@@ -1331,6 +1354,43 @@ class Session:
         except Exception as exc:
             self.log("speech_gate_error", error=type(exc).__name__)
             return False
+
+    async def _prepare_navigation(self, url, pid, clause, target, frame, gen):
+        app = self.current_app()
+        try:
+            snapshot = await asyncio.wait_for(self._fetch_ax_snapshot(), 0.2)
+        except TimeoutError:
+            snapshot = None
+        elements = snapshot.get("elements", []) if isinstance(snapshot, dict) and self._on_screen(snapshot) else []
+        matches = [
+            label for el in elements if isinstance(el, dict)
+            and (label := _sanitize_text(el.get("label") or el.get("title"), 100))
+            and label.casefold().startswith(target.casefold())
+        ]
+        if matches:
+            if len(matches) != 1 or matches[0].casefold() != target.casefold():
+                return
+            label = matches[0]
+        elif target.casefold() in APP_ALIASES:
+            label = APP_ALIASES[target.casefold()]
+        elif target.casefold() in WELL_KNOWN_SITES:
+            label = target
+        elif re.fullmatch(r"(?:https?://)?[\w-]+(?:\.[\w-]+)+[^\s]*", target, re.I):
+            if self.fastpath._parse_open_url(f"open {target.casefold()}") is None:
+                return
+            label = target
+        else:
+            return
+        if not await self._timing_ready(url, clause, [label, "Carry out the spoken request"], app):
+            return
+        newest = self.ring.newest()
+        if (
+            gen != self.generation or not self._deliberate_preview or self.guard_tripped()
+            or self._timing_clause != clause or self.current_app() != app
+            or newest is None or not frame.same_view(newest)
+        ):
+            return
+        self._start_speech_plan(self._as_meant(clause), pid, frame)
 
     async def _route_when_ready(self, url, pid, clause, context, gen):
         app = self.current_app()
@@ -1728,7 +1788,7 @@ class Session:
         ):
             return
         if (
-            self._gate_speech(data, text, pid, frame) or data.get("gate_only") is True
+            self._gate_speech(data, text, pid, frame) or data.get("gate_only") is True or split_spec(self.cfg.provider)[0] == "none"
             or self._early_action is not None or (self._deliberate_preview and is_loopback(self.cfg.timing_gate_url))
         ):
             return
@@ -1747,6 +1807,10 @@ class Session:
             if previous == text or now - started < 0.45:
                 return
             self._cancel_speech_plan()
+        self._start_speech_plan(text, pid, frame)
+
+    def _start_speech_plan(self, text, pid, frame):
+        now = self.clock.now()
         chunks: asyncio.Queue[str | None] = asyncio.Queue()
         self.log("speech_preview_started", frame_seq=frame.seq)
         task = asyncio.create_task(self._plan_speech(text, frame, chunks))
@@ -1926,6 +1990,8 @@ class Session:
         front = str(self.state.get("frontmost_app") or "")
         if front.strip().lower() in OWN_APPS:
             return
+        self._cancel_speech_plan()
+        self._timing_clause = None
         self.opened_app = ""
         self.focused_is_address_bar = False
         if front != self.last_ax_app:

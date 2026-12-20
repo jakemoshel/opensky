@@ -178,3 +178,101 @@ def test_model_call_records_only_metadata():
     assert end[1]["location"] == "cloud" and end[1]["cached_input_tokens"] == 4
     assert end[1]["images"] == 1
     assert not {"text", "context", "screenshot", "headers", "key"} & end[1].keys()
+
+
+def test_navigation_possessive_prepares_only_resolved_target_and_cancels_on_repair(monkeypatch):
+    async def run():
+        cfg = Config(provider="ollama:test", decider="local", timing_gate_url="http://127.0.0.1:8001")
+        s = session.Session(cfg)
+        s.ring.push(dark_frame())
+        decisions, plans, finals = [], [], []
+
+        async def snapshot():
+            return {"elements": [{"label": "Google Calendar"}, {"label": "Google Drive"}]}
+
+        async def ready(url, text, labels, app):
+            decisions.append((text, labels))
+            return True
+
+        async def plan(text, frame, chunks):
+            plans.append(text)
+            await asyncio.Event().wait()
+
+        async def preview(text, stable=None):
+            return await s.receive(json.dumps({
+                "type": "input.text.preview",
+                "data": {"text": text, "stable_prefix": stable or text, "app_pid": 7, "gate_only": True},
+            }))
+
+        monkeypatch.setattr(s, "_fetch_ax_snapshot", snapshot)
+        monkeypatch.setattr(s, "_timing_ready", ready)
+        monkeypatch.setattr(s, "_plan_speech", plan)
+        monkeypatch.setattr(s, "_hear", finals.append)
+        try:
+            await s.receive('{"type":"input.barge_in","data":{"deliberate":true}}')
+            for text in ("open my", "go to my", "go to my Google"):
+                await preview(text)
+                if s._timing_probe:
+                    await s._timing_probe
+            assert decisions == [] and not s._speech_plan
+
+            text = "go to my Google Calendar"
+            await preview(text)
+            await s._timing_probe
+            assert decisions == [(text, ["Google Calendar", "Carry out the spoken request"])]
+            assert plans == [text] and not finals and s._early_action is None
+            old_plan = s._speech_plan[-1]
+
+            await preview(text + ", actually Drive", stable=text)
+            await asyncio.gather(old_plan, return_exceptions=True)
+            assert old_plan.cancelled() and s._speech_plan is None
+
+            await s.receive(json.dumps({
+                "type": "input.text.final",
+                "data": {"text": "go to my Google Drive", "app_pid": 7, "deliberate": True},
+            }))
+            assert [item["text"] for item in finals] == ["go to my Google Drive"]
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+def test_prepared_navigation_dispatches_once_from_final(monkeypatch):
+    async def run():
+        cfg = Config(provider="ollama:test", decider="local", timing_gate_url="http://127.0.0.1:8001")
+        s = session.Session(cfg)
+        s.mode = "background"
+        s.ring.push(dark_frame())
+        commands = []
+        dispatched = asyncio.Event()
+
+        async def ready(*args):
+            return True
+
+        async def plan(text, frame, chunks):
+            chunks.put_nowait("done")
+
+        async def execute(items, generation, *, request, **kwargs):
+            commands.extend(item.raw for item in items)
+            dispatched.set()
+            return [f"{item.raw} (ok)" for item in items]
+
+        async def event(kind, **data):
+            await s.receive(json.dumps({"type": kind, "data": data}))
+
+        monkeypatch.setattr(s, "_timing_ready", ready)
+        monkeypatch.setattr(s, "_plan_speech", plan)
+        monkeypatch.setattr(s, "_run_direct_commands", execute)
+        try:
+            await event("input.barge_in", deliberate=True)
+            await event("input.text.preview", text="open Safari", stable_prefix="open Safari", app_pid=7, gate_only=True)
+            await s._timing_probe
+            assert s._speech_plan is not None and not commands
+            await event("input.text.final", text="open Safari", app_pid=7, deliberate=True)
+            await asyncio.wait_for(dispatched.wait(), 2)
+            assert commands == ['open_app "Safari"']
+        finally:
+            await s.close()
+
+    asyncio.run(run())

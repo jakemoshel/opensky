@@ -37,7 +37,7 @@ def export(source, destination):
             raise ValueError("No compatible linear weights found")
         destination.parent.mkdir(parents=True, exist_ok=True)
         save_file(tensors, destination, metadata={
-            "modification": "OpenSkyDrive converted eligible language linear weights to affine INT4, group size 64.",
+            "modification": "OpenSkyDiver converted eligible language linear weights to affine INT4, group size 64.",
             "group_size": str(GROUP),
         })
         print(destination, count, source.stat().st_size, destination.stat().st_size)

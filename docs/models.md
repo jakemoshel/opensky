@@ -23,7 +23,7 @@ The planner must accept images. LM Studio, vLLM, and any OpenAI-compatible serve
 
 ## Your own agent
 
-Claude Code, Codex, and Antigravity can each use Skydrift as a tool over MCP (the Model Context Protocol, a standard way to give an agent tools). The agent plans on your plan, and Skydrift sees the screen and acts. You stay signed in to the agent, and Skydrift never sees that login.
+Claude Code, Codex, and Antigravity can each use OpenSkyDiver as a tool over MCP (the Model Context Protocol, a standard way to give an agent tools). The agent plans on your plan, and OpenSkyDiver sees the screen and acts. You stay signed in to the agent, and OpenSkyDiver never sees that login.
 
 `make app` installs the `skydrift` command inside this folder, so give the agent the full path. Run the line for your agent from this folder, or copy it from **Settings > Model**:
 
@@ -39,11 +39,11 @@ codex mcp add skydrift -- "$PWD/.venv/bin/skydrift" mcp
 agy mcp add skydrift "$PWD/.venv/bin/skydrift" mcp
 ```
 
-On its own, the MCP server only plans: it stays in dry run and sends no input. When `Skydrift.app` is running, `skydrift mcp` automatically finds the app's active local control socket (`~/.skydrift/control-active.sock`) even when the app uses a random port, and the app's mode, safety gate, and confirmations still apply. A task runs in the app's current mode unless the call names another one. If you run a brain manually on a fixed port, pass `-e SKYDRIFT_PORT=<port>`.
+On its own, the MCP server only plans: it stays in dry run and sends no input. When `OpenSkyDiver.app` is running, `skydrift mcp` automatically finds the app's active local control socket (`~/.skydrift/control-active.sock`) even when the app uses a random port, and the app's mode, safety gate, and confirmations still apply. A task runs in the app's current mode unless the call names another one. If you run a brain manually on a fixed port, pass `-e SKYDRIFT_PORT=<port>`.
 
 ## Why there is no "sign in with Claude" or "sign in with Google" button
 
-Anthropic and Google don't allow another app to run on a personal Claude or Antigravity login, and Google has suspended accounts for it. With the commands above, the vendor's own program uses your login, and Skydrift is only a tool it calls.
+Anthropic and Google don't allow another app to run on a personal Claude or Antigravity login, and Google has suspended accounts for it. With the commands above, the vendor's own program uses your login, and OpenSkyDiver is only a tool it calls.
 
 To use Claude or Gemini inside the app, add an API key in **Settings > Model**.
 

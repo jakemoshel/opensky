@@ -7,7 +7,9 @@ from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
+import math
 import os
+import re
 from threading import Lock
 
 from PIL import Image
@@ -63,7 +65,7 @@ def decode_image(url):
         return image.convert("RGB")
 
 
-def timing_model(checkpoint):
+def timing_model(checkpoint, navigation_checkpoint=None, navigation_threshold=None):
     from fastcu.live.brain import BiencWhen
     from fastcu.live.policy_whenbig import load_settings
     from fastcu.schema import Candidate, Context
@@ -71,6 +73,7 @@ def timing_model(checkpoint):
 
     model = BiencWhen(checkpoint, device="cpu", k=16).load()
     threshold = load_settings().theta
+    navigation = BiencWhen(navigation_checkpoint, device="cpu", k=16).load() if navigation_checkpoint else None
 
     def score(request):
         text = request["text"]
@@ -85,6 +88,8 @@ def timing_model(checkpoint):
             Candidate(f"el:{i}", "element", label, app=app, tier="look")
             for i, label in enumerate(labels)
         ])
+        if navigation and re.match(r"^(?:please\s+)?(?:open|go\s+to)\b", text.strip(), re.I):
+            return gate_pass(navigation.score(ctx, text), navigation_threshold)
         return gate_pass(model.score(ctx, text), threshold)
 
     score({"text": "circle the search button", "candidates": ["Search button"]})
@@ -97,7 +102,14 @@ def main():
     parser.add_argument("--adapter", help="Path to an OpenDive Kinglet adapter")
     parser.add_argument("--timing-gate", help="Path to the OpenDive 23M timing checkpoint")
     parser.add_argument("--mlx", action="store_true", help="Use 4-bit MLX decoder layers")
+    parser.add_argument("--navigation-gate", help="Optional candidate used for navigation timing")
+    parser.add_argument("--navigation-threshold", type=float, help="Calibrated navigation wait margin")
     args = parser.parse_args()
+    if args.navigation_gate or args.navigation_threshold is not None:
+        if not args.timing_gate or not args.navigation_gate or args.navigation_threshold is None:
+            parser.error("navigation timing requires --timing-gate, --navigation-gate and --navigation-threshold")
+        if not math.isfinite(args.navigation_threshold):
+            parser.error("--navigation-threshold must be finite")
     # Keep large Metal tensors out of PyTorch's default 1 GiB heaps.
     os.environ.setdefault("PYTORCH_ALLOC_CONF", "mps_large_alloc_threshold_mb:10")
     os.environ["HF_HUB_OFFLINE"] = "1"
@@ -120,7 +132,10 @@ def main():
             gc.collect()
             torch.mps.empty_cache()
         server.model = picker.model
-        server.timing = timing_model(args.timing_gate) if args.timing_gate else None
+        server.timing = (
+            timing_model(args.timing_gate, args.navigation_gate, args.navigation_threshold)
+            if args.timing_gate else None
+        )
         # Warm the vision path before advertising readiness.
         server.model.system_one("Warmup", {"ready": {"type": "noul", "instructions": "Is this an image?"}},
                                 [Image.new("RGB", (320, 240))])

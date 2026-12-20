@@ -30,7 +30,7 @@ jobs:
           sw_vers
           swift --version
           python3 --version
-      - name: One-command install (brain + Skydrift.app, debug build)
+      - name: One-command install (brain + OpenSkyDiver.app, debug build)
         env:
           SKYDRIFT_SIGN_ID: "-"  # ad hoc: making a certificate asks for a password, and nobody is here to type it
         run: scripts/install.sh --debug

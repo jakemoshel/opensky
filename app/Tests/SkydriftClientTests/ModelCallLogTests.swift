@@ -21,6 +21,7 @@ struct ModelCallLogTests {
         let rows = try ModelCallLog.recent(in: directory)
 
         #expect(rows.map(\.model) == ["opendive-23m", "kimi"])
+        #expect(rows.map(\.modelTitle) == ["Local Gate Model", "kimi"])
         #expect(rows.map(\.location) == [.local, .cloud])
         #expect(rows[0].groupID == "ungrouped")
         #expect(rows[1].groupID == "s_a/task-7")

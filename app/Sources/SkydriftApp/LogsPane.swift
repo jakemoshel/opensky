@@ -32,7 +32,7 @@ struct LogsPane: View {
                 }
             }
             if failed {
-                message("Model logs are unavailable", "OpenSkyDrive will retry while this view is open.", "exclamationmark.circle")
+                message("Model logs are unavailable", "OpenSkyDiver will retry while this view is open.", "exclamationmark.circle")
             } else if !loaded {
                 ProgressView().controlSize(.small).accessibilityLabel("Loading activity")
             } else if visible.isEmpty {
@@ -138,8 +138,8 @@ private struct ModelCallRow: View {
             HStack(spacing: Sky.Space.s) {
                 Image(systemName: status.icon).foregroundStyle(status.color)
                     .frame(width: 16).accessibilityHidden(true)
-                Text(entry.model).font(Sky.strong).foregroundStyle(Sky.ink).lineLimit(1)
-                    .truncationMode(.middle).help(entry.model)
+                Text(entry.modelTitle).font(Sky.strong).foregroundStyle(Sky.ink).lineLimit(1)
+                    .truncationMode(.middle).help(entry.modelTitle)
                 Spacer(minLength: Sky.Space.xs)
                 Label(entry.location.title, systemImage: entry.location == .local ? "desktopcomputer" : "cloud")
                     .font(Sky.small).foregroundStyle(Sky.ink2).fixedSize()

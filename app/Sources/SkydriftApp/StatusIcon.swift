@@ -1,7 +1,7 @@
 import AppKit
 import SkydriftClient
 
-/// The OpenSkyDrive mark as a template image that macOS tints.
+/// The OpenSkyDiver mark as a template image that macOS tints.
 enum StatusIcon {
     static let size = CGSize(width: 22, height: 18)
 
@@ -15,15 +15,23 @@ enum StatusIcon {
 
             switch icon {
             case .off, .on:
-                path.appendArc(withCenter: CGPoint(x: 10.5, y: 9.5), radius: 5.7,
-                               startAngle: 7, endAngle: 272, clockwise: false)
-                if icon == .on {
-                    path.move(to: CGPoint(x: 10, y: 10))
-                    path.line(to: CGPoint(x: 15.6, y: 4.4))
-                    path.move(to: CGPoint(x: 13.1, y: 4.4))
-                    path.line(to: CGPoint(x: 15.6, y: 4.4))
-                    path.line(to: CGPoint(x: 15.6, y: 7.6))
-                }
+                let canopy = NSBezierPath()
+                canopy.lineWidth = 1.2
+                canopy.move(to: CGPoint(x: 4, y: 7))
+                canopy.curve(to: CGPoint(x: 18, y: 7),
+                             controlPoint1: CGPoint(x: 5, y: 0.5), controlPoint2: CGPoint(x: 17, y: 0.5))
+                canopy.close()
+                if icon == .on { canopy.fill() } else { canopy.stroke() }
+
+                NSBezierPath(ovalIn: CGRect(x: 9.5, y: 8, width: 3, height: 3)).fill()
+                path.move(to: CGPoint(x: 5.5, y: 7))
+                path.line(to: CGPoint(x: 8, y: 11.5))
+                path.line(to: CGPoint(x: 11, y: 13))
+                path.line(to: CGPoint(x: 14, y: 11.5))
+                path.line(to: CGPoint(x: 16.5, y: 7))
+                path.move(to: CGPoint(x: 9, y: 16))
+                path.line(to: CGPoint(x: 11, y: 13))
+                path.line(to: CGPoint(x: 13.5, y: 16))
                 path.stroke()
             case .confirming:
                 for x in [6.0, 10.0, 14.0] {

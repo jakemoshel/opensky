@@ -54,7 +54,7 @@ struct OnboardingView: View {
             if step == 0 {
                 main("Continue") { state.onboardingStep = 1 }
             } else {
-                main(state.brainChoice == BrainCatalog.local && !state.offlineModelReady ? "Set up later" : "Get started") {
+                main(state.brainChoice.id == "ollama" && !state.offlineModelReady ? "Set up later" : "Get started") {
                     state.onboarded = true
                     state.onboardingStep = 0
                     finish()
@@ -82,7 +82,7 @@ private struct PermissionsStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) {
             Text(state.permissions.missing
-                 ? "Choose Allow, then turn on OpenSkyDrive in macOS if prompted. You can change access later in Settings."
+                 ? "Choose Allow, then turn on OpenSkyDiver in macOS if prompted. You can change access later in Settings."
                  : "All permissions are on. You can change them in System Settings under Privacy & Security.")
                 .font(Sky.body).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
             VStack(spacing: Sky.Space.s) {

@@ -89,7 +89,7 @@ final class AppState: ObservableObject {
     @Published private(set) var ollamaDownloadError: String?
 
     var offlineModelReady: Bool {
-        ollamaModels?.contains { $0.name == model(for: BrainCatalog.local) && $0.readsImages } == true
+        ollamaModels?.contains { $0.name == model(for: BrainCatalog.choice(id: "ollama")) && $0.readsImages } == true
     }
     /// What the local decision server answered; nil while asking.
     @Published var deciderHealth: DecisionHealth?
@@ -162,7 +162,7 @@ final class AppState: ObservableObject {
         decider = savedDecider == .builtIn ? .builtIn : .standard
         deciderServer = localDecider ? savedDeciderServer : DecisionModel.defaultServer
         activation = stored("activation", .handsFree)
-        voice = ParakeetVoiceEngine(version: ParakeetVoiceEngine.onDisk(.phononNano) ? .phononNano : .unified)
+        voice = ParakeetVoiceEngine(version: .phononNano)
         mouseSpeed = stored("mouseSpeed", .fast)
         instructions = defaults.string(forKey: "instructions") ?? ""
         customWords = defaults.string(forKey: "customWords") ?? ""
@@ -239,7 +239,8 @@ final class AppState: ObservableObject {
     /// model and Live video use, as environment variables of that process.
     func brainEnvironment() -> [String: String] {
         let accounts = [brainChoice.keyAccount, decider.keyAccount, Self.liveKey].compactMap { $0 }
-        var out = [DecisionModel.variable: decider.spec(server: deciderServer),
+        let safety = brainChoice == BrainCatalog.local ? DecisionModel.builtIn : decider
+        var out = [DecisionModel.variable: safety.spec(server: deciderServer),
                    "SKYDRIFT_LOG_SESSIONS": "1", "SKYDRIFT_RUNS_DIR": AppLog.folder.path]
         for account in accounts { out[account] = KeychainStore.read(account: account) }
         return out
@@ -296,7 +297,7 @@ final class AppState: ObservableObject {
         guard !isSample, ollamaModels != nil, !offlineModelReady, !downloadingOllamaModel else { return }
         downloadingOllamaModel = true
         ollamaDownloadError = nil
-        let model = BrainCatalog.local.defaultModel
+        let model = BrainCatalog.choice(id: "ollama").defaultModel
         Task {
             defer { downloadingOllamaModel = false }
             var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/pull")!)
@@ -325,7 +326,7 @@ final class AppState: ObservableObject {
     /// stop the one this app started when it will not.
     func syncDecider() {
         guard !isSample else { return }
-        deciderProcess.sync(wanted: decider == .server && DecisionModel.startsWithCommand(deciderServer)
+        deciderProcess.sync(wanted: brainChoice != BrainCatalog.local && decider == .server && DecisionModel.startsWithCommand(deciderServer)
                             && BrainLaunch.localEndpoint(brainURL) != nil)
     }
 

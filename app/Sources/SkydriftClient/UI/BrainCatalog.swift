@@ -44,7 +44,8 @@ public enum BrainCatalog {
     /// API key. Max, Ultra and Team plans include monthly credits for it.
     public static let claude = choice("anthropic", name: "Claude")
 
-    public static let local = choice("ollama", name: "On this Mac")
+    public static let local = BrainChoice(id: "none", name: "Kinglet", keyAccount: nil, defaultModel: "",
+                                          hint: "Uses local speech, timing, and screen decisions.")
 
     /// Everything else: keys, free tiers and demo.
     public static let others: [BrainChoice] = [
@@ -55,7 +56,7 @@ public enum BrainCatalog {
         choice("vercel-ai-gateway", name: "Vercel AI Gateway"),
         choice("openai", name: "OpenAI API"),
         claude,
-        local,
+        choice("ollama", name: "Ollama"),
         choice("fake", name: "Demo"),
     ]
 

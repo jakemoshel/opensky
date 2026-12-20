@@ -84,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         icon = pill.icon
         statusItem?.button?.image = StatusIcon.image(pill.icon)
         let words: [PillState.Icon: String] = [.off: "off", .on: "on", .confirming: "waiting for your answer", .stopped: "stopped"]
-        statusItem?.button?.setAccessibilityLabel("OpenSkyDrive, \(words[pill.icon] ?? "")")
+        statusItem?.button?.setAccessibilityLabel("OpenSkyDiver, \(words[pill.icon] ?? "")")
     }
 
     private func register(_ shortcut: Shortcut) {
@@ -130,7 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         state.permissions.refresh()
         if state.permissions.missing { permissions.badge = NSMenuItemBadge(string: "!") }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit OpenSkyDrive", action: #selector(quit), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit OpenSkyDiver", action: #selector(quit), keyEquivalent: "q")
         menu.items.forEach { $0.target = self }
         return menu
     }
@@ -144,11 +144,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             item.submenu = menu
             bar.addItem(item)
         }
-        add("OpenSkyDrive") { m in
+        add("OpenSkyDiver") { m in
             m.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
             m.addItem(withTitle: "Model Logs…", action: #selector(openModelLogs), keyEquivalent: "").target = self
             m.addItem(.separator())
-            m.addItem(withTitle: "Quit OpenSkyDrive", action: #selector(quit), keyEquivalent: "q").target = self
+            m.addItem(withTitle: "Quit OpenSkyDiver", action: #selector(quit), keyEquivalent: "q").target = self
         }
         add("Edit") { m in
             m.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
@@ -211,7 +211,7 @@ enum AppWindow: String {
         let view: AnyView
         let title: String
         switch self {
-        case .onboarding: (view, title) = (AnyView(OnboardingView(state: state, finish: close)), "Welcome to OpenSkyDrive")
+        case .onboarding: (view, title) = (AnyView(OnboardingView(state: state, finish: close)), "Welcome to OpenSkyDiver")
         case .settings: (view, title) = (AnyView(SettingsView(state: state, openHistory: { open(.history) })), "Settings")
         case .history: (view, title) = (AnyView(HistoryView(state: state)), "History")
         }

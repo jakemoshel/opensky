@@ -482,10 +482,10 @@ public final class ParakeetVoiceEngine: ObservableObject {
         refreshState()
     }
 
-    /// Show what was said so far, unless the model is busy or the utterance is
-    /// too long to keep up with. Failures are silent: the final one reports them.
+    /// Decode provisional speech for the display or the timing gate when subscribed.
     private func transcribePartial() {
-        guard onPartial != nil, partial == nil, transcribing == 0, let models,
+        guard onPartial != nil || onSpeechPreview != nil,
+              partial == nil, transcribing == 0, let models,
               let u = utterance, u.samples.count <= Self.maxPartialSamples else { return }
         let usesNano = version == .phononNano
         let step = usesNano ? VoiceAudio.chunk : models.earlybird == nil ? Self.partialStep : Self.earlybirdStep

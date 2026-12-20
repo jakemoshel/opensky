@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fail when a signed app lacks a permission its entitlements file grants.
 #
-#   scripts/check-entitlements.sh build/Skydrift.app Resources/Skydrift.entitlements
+#   scripts/check-entitlements.sh build/OpenSkyDiver.app Resources/Skydrift.entitlements
 #
 # macOS refuses such a permission without asking, and never lists the app in
 # System Settings, so this is found here and not by the person installing it.

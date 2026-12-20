@@ -237,6 +237,8 @@ struct BrainSetup: View {
                 KeyField(state: state, account: account, hint: brain.hint)
             } else if brain.id == "ollama" {
                 ollama
+            } else if brain == BrainCatalog.local {
+                Text(brain.hint).font(Sky.small).foregroundStyle(Sky.ink2)
             } else {
                 Text("Plans with a fixed script. It clicks nothing.").font(Sky.small).foregroundStyle(Sky.ink2)
             }

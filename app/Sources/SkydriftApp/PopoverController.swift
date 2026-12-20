@@ -28,7 +28,7 @@ final class PopoverController {
         let view = PopoverView(state: state, buddy: state.overlay.model, field: field, open: open)
         panel.contentView = FirstClickHostingView(rootView: view.background(SizeReader { [weak self] in self?.resize($0) }))
         panel.onCancel = { [weak self] in self?.close() }
-        panel.setAccessibilityLabel("Skydrift")
+        panel.setAccessibilityLabel("OpenSkyDiver")
         state.lendKeys = { [weak self] in self?.lendKeys() }
         state.returnKeys = { [weak self] in self?.returnKeys() }
     }

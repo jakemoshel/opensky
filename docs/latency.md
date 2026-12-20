@@ -115,7 +115,7 @@ ollama pull qwen3-vl:2b
 
 ## Acting while hold-to-talk is active
 
-Phonon supplies a shared prefix from two successive partial transcripts. The OpenDive 23M model decides whether the stable request or completed first clause is ready. A known screen annotation uses the overlay. Other ready requests enter the same local rules and planner that handle final speech, including the desktop safety checks. Planner requests keep the newest screenshot, selected text, and recent task exchanges. An identical final transcript acknowledges the existing task. Follow-up clauses wait for the first step, and a changed request stops the in-flight task before asking for the remainder.
+Phonon supplies a shared prefix from two successive partial transcripts. The Local Gate Model decides whether the stable request or completed first clause is ready. A known screen annotation uses the overlay. Other ready requests enter the same local rules and planner that handle final speech, including the desktop safety checks. Planner requests keep the newest screenshot, selected text, and recent task exchanges. An identical final transcript acknowledges the existing task. Follow-up clauses wait for the first step, and a changed request stops the in-flight task before asking for the remainder.
 
 The regression checks below use synthetic partials and fake acknowledgements. They verify that dispatch precedes the final transcript and that the final transcript cannot repeat the first clause.
 
@@ -126,11 +126,11 @@ swift test --package-path app --filter VoicePartialTests
 
 ## Rolling screen frames
 
-OpenSkyDrive continuously captures the local display at up to four frames per second. A planner turn sends the newest screenshot by default. Set `frames_per_turn = 3` in the brain configuration for motion-sensitive work that needs a short sequence. That mode sends up to three distinct recent views from the same display and capture geometry, newest last. Identical heartbeat frames are collapsed and older views expire after 1.5 seconds. Hold-to-talk can avoid a speculative cloud request during screen motion when that single-frame request cannot be reused.
+OpenSkyDiver continuously captures the local display at up to four frames per second. A planner turn sends the newest screenshot by default. Set `frames_per_turn = 3` in the brain configuration for motion-sensitive work that needs a short sequence. That mode sends up to three distinct recent views from the same display and capture geometry, newest last. Identical heartbeat frames are collapsed and older views expire after 1.5 seconds. Hold-to-talk can avoid a speculative cloud request during screen motion when that single-frame request cannot be reused.
 
 ## Local model-call records
 
-OpenSkyDrive writes call metadata to the private session JSONL files in `~/Library/Logs/Skydrift/sessions/`. Filter for `model_call_started` and `model_call` to see matched requests, model names, local/cloud location, elapsed time, and outcome. Planner calls include the number of submitted screenshots and the token or cache counters when the provider supplies them. Live video uses one connection record rather than a record for every frame.
+OpenSkyDiver writes call metadata to the private session JSONL files in `~/Library/Logs/Skydrift/sessions/`. Filter for `model_call_started` and `model_call` to see matched requests, model names, local/cloud location, elapsed time, and outcome. Planner calls include the number of submitted screenshots and the token or cache counters when the provider supplies them. Live video uses one connection record rather than a record for every frame.
 
 The model-call records contain no audio, screenshot, prompt, or API key. The surrounding diagnostic session file can include transcripts and planner context, so share only the filtered records if you need to report a model issue.
 

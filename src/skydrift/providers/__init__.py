@@ -55,6 +55,8 @@ def instantiate(module: Any, suffix: str, rest: str, config: Config, **extra: An
 def get_provider(spec: str, config: Config | None = None) -> Provider:
     config = config or Config()
     vendor, model = split_spec(spec)
+    if vendor == "none":
+        return DisabledPlanner()
     model = model or DEFAULT_MODELS.get(vendor, "")
     mod_name = VENDORS.get(vendor)
     if mod_name is None:
@@ -67,3 +69,14 @@ def get_provider(spec: str, config: Config | None = None) -> Provider:
         raise ValueError(f"provider {vendor!r} is not available in this build ({exc.name})") from exc
     extra = {"vendor": vendor} if mod_name == "openai_compatible" else {}
     return instantiate(module, "Provider", model, config, **extra)
+
+
+class DisabledPlanner:
+    """Keep local command handling available without invoking a planner."""
+
+    name = "none"
+    supports_images = False
+    supports_audio_in = False
+
+    async def stream(self, messages, *, images=(), tools=(), max_tokens=800):
+        yield 'done "Kinglet could not handle that request locally."\n'

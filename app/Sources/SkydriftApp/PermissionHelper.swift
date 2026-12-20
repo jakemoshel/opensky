@@ -10,10 +10,10 @@ struct PermissionRescueRow: View {
                 Button("Show in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
                 }
-                .help("Find the installed OpenSkyDrive app to add in System Settings")
+                .help("Find the installed OpenSkyDiver app to add in System Settings")
                 Spacer(minLength: 0)
-                Button("Reopen OpenSkyDrive") { PermissionsModel.relaunch() }
-                    .help("Restart OpenSkyDrive so it can read the current macOS permissions")
+                Button("Reopen OpenSkyDiver") { PermissionsModel.relaunch() }
+                    .help("Restart OpenSkyDiver so it can read the current macOS permissions")
             }
         }
     }
@@ -138,11 +138,11 @@ private struct PermissionHelperView: View {
                 .accessibilityLabel("Close permission helper")
             }
             if !allowed {
-                Text("Turn on OpenSkyDrive in the list. If it’s missing, use + to add the app from Finder.")
+                Text("Turn on OpenSkyDiver in the list. If it’s missing, use + to add the app from Finder.")
                     .font(Sky.body).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
                 PermissionRescueRow()
             } else {
-                Text("OpenSkyDrive is ready to use \(kind.rawValue).").font(Sky.small).foregroundStyle(Sky.ink2)
+                Text("OpenSkyDiver is ready to use \(kind.rawValue).").font(Sky.small).foregroundStyle(Sky.ink2)
             }
         }
         .padding(Sky.Space.m)

@@ -19,7 +19,7 @@ from .dispatch import DryRunOnly
 from .session import Session
 
 
-# Skydrift.app sets this to "1" and holds the write end of our stdin. When the
+# OpenSkyDiver.app sets this to "1" and holds the write end of our stdin. When the
 # app dies, even by `kill -9`, the kernel closes that pipe and stdin reads end of file.
 EXIT_WITH_PARENT = "SKYDRIFT_EXIT_WITH_PARENT"
 

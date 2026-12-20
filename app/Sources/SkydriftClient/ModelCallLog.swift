@@ -19,6 +19,7 @@ public enum ModelCallLog {
         public let date: Date?
         public let location: Location
         public let model: String
+        public var modelTitle: String { model == "opendive-23m" ? "Local Gate Model" : model }
         public let operation: String
         public let outcome: String?
         public let milliseconds: Double?

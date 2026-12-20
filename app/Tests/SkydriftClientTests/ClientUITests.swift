@@ -137,7 +137,7 @@ import Testing
     // MARK: Brains
 
     @Test func brainsHaveWorkingSpecs() {
-        #expect(BrainCatalog.choice(id: nil).spec(model: "") == "ollama:qwen3-vl:2b")
+        #expect(BrainCatalog.choice(id: nil).spec(model: "") == "none:")
         #expect(BrainCatalog.choice(id: "gone") == BrainCatalog.local)
         #expect(BrainCatalog.chatGPT.spec(model: "") == "codex:gpt-6.1-terra")
         #expect(BrainCatalog.choice(id: "deepseek").spec(model: " ") == "deepseek:deepseek-flash")
@@ -227,9 +227,9 @@ import Testing
         body(AppState(defaults: defaults, history: nil))
     }
 
-    @Test func aFreshInstallUsesLocalVisionAndStartsAtPermissions() {
+    @Test func aFreshInstallUsesKingletAndStartsAtPermissions() {
         withState { s in
-            #expect(s.providerSpec == "ollama:qwen3-vl:2b")
+            #expect(s.providerSpec == "none:")
             #expect(!s.onboarded)
             #expect(s.onboardingStep == 0)
         }
@@ -244,10 +244,10 @@ import Testing
             defaults.set("openAI", forKey: "decider")
 
             let relaunched = AppState(defaults: defaults, history: nil)
-            #expect(relaunched.providerSpec == "ollama:qwen3-vl:2b")
+            #expect(relaunched.providerSpec == "none:")
             #expect(relaunched.model(for: BrainCatalog.choice(id: "openai")) == "configured-cloud-model")
             #expect(!relaunched.liveVideo)
-            #expect(relaunched.decider == .standard)
+            #expect(relaunched.brainEnvironment()[DecisionModel.variable] == "local")
         }
     }
 

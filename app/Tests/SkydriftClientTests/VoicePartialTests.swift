@@ -75,7 +75,7 @@ import Testing
         #expect(previews == finals)
     }
 
-    @Test func nanoSendsTheStableClauseWhileTheRemainderChanges() async {
+    @Test func nanoSendsTheStableClauseWithoutADisplayListener() async {
         struct ClauseTranscriber: SpeechTranscribing {
             func transcribe(_ samples: [Float]) async -> String {
                 samples.count <= 2 * VoiceAudio.chunk ? "Open Notes and then" : "Open Notes and then find my note"
@@ -86,7 +86,6 @@ import Testing
         })
         e.version = .phononNano
         e.mode = .holdToTalk
-        e.onPartial = { _ in }
         var sent: [(String, String, Bool)] = []
         var final: String?
         e.onSpeechPreview = { text, _, stable, gateOnly, _ in sent.append((text, stable, gateOnly)) }
