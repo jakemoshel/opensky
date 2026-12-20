@@ -38,7 +38,7 @@ vision_decider = "systemone:http://127.0.0.1:8001?images=1"
 timing_gate_url = "http://127.0.0.1:8001"
 ```
 
-Open OpenSkyDrive. In Settings → Models select **OpenDecider nano (local)** at `http://127.0.0.1:8000`. Restart the service if it was already running when you edited the file. Use a visible target and try “Circle the search button.” A direct Accessibility match can bypass model inference. Check Model Logs for the route.
+Open OpenSkyDrive. In Settings → Safety → Advanced model settings select **OpenDecider nano (local)** at `http://127.0.0.1:8000`. Restart the service if it was already running when you edited the file. Use a visible target and try “Circle the search button.” A direct Accessibility match can bypass model inference. Check Model Logs for the route.
 
 To stop both servers, press Control-C in their terminal. To revert, restore your previous decision model and configuration, then reopen the app. No original weights are overwritten.
 
