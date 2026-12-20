@@ -20,6 +20,10 @@ enum Shots {
                                 "settings", "settings-voice", "settings-models", "settings-keys", "settings-overlay", "settings-server", "settings-system", "settings-logs",
                                 "onboarding", "onboarding-chatgpt", "onboarding-claude", "history"]
     private static let domain = "dev.skydrift.shots"
+    private static let modelConfiguration = (try? JSONDecoder().decode(SessionCreated.self, from: Data("""
+    {"session":"fixture","model_configuration":{"planner":"non_loopback","text_decider":"loopback",
+     "timing":"not_configured","vision":"loopback"}}
+    """.utf8)))?.modelConfiguration
 
     static func run(name: String, argv: [String]) {
         func option(_ flag: String) -> String? { argv.firstIndex(of: flag).flatMap { $0 + 1 < argv.count ? argv[$0 + 1] : nil } }
@@ -112,19 +116,32 @@ enum Shots {
             return bare(VStack(spacing: Sky.Space.l) { ForEach(OverlayColor.allCases) { CalloutSample(color: $0) } }
                 .padding(Sky.Space.xl).background(Sky.panel))
         case "settings-voice": state.settingsPane = .voice
-        case "settings-models": state.settingsPane = .models
+        case "settings-models":
+            state.settingsPane = .models
+            state.brainURL = "ws://brain.example.invalid:8765"
+            state.brainID = "ollama"
+            state.ollamaModels = [OllamaModel(name: state.brainChoice.defaultModel, capabilities: ["completion", "vision"])]
+            state.modelConfiguration = modelConfiguration
         case "settings-keys":
             (state.settingsPane, state.brainID, state.savedKeys) = (.models, "deepseek", [])
         case "settings-overlay": state.settingsPane = .overlay
         case "settings-server": (state.settingsPane, state.decider, state.deciderHealth) = (.overlay, .server, .notRunning)
-        case "settings-system": state.settingsPane = .system
+        case "settings-system":
+            state.settingsPane = .system
+            state.modelConfiguration = modelConfiguration
         case "settings-logs": state.settingsPane = .logs
         case "onboarding-chatgpt": state.onboardingStep = 1
         case "onboarding-claude": (state.brainID, state.onboardingStep) = ("anthropic", 1)
         default: break
         }
         let kind = AppWindow(rawValue: name.split(separator: "-").first.map(String.init) ?? "") ?? .settings
-        return kind.make(state: state, open: { _ in }, close: {})
+        let w = kind.make(state: state, open: { _ in }, close: {})
+        // Keep the ordinary settings above the diagnostics in frame. PNG rendering
+        // caches the whole window, so this does not depend on the display height.
+        if name == "settings-system" || name == "settings-models" {
+            w.setContentSize(NSSize(width: SettingsView.size.width, height: name == "settings-system" ? 1000 : 700))
+        }
+        return w
     }
 
     private static func bare(_ view: some View) -> NSWindow {

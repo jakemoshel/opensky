@@ -118,8 +118,8 @@ struct PopoverView: View {
     private var problem: Problem? {
         if case .unreachable(let why) = state.status { return Problem(text: why, action: "Try again") { state.connect() } }
         if let missing = state.missingKey { return Problem(text: missing, action: "Add key") { openSettings(.models) } }
-        if let a = state.account, state.brainChoice == BrainCatalog.chatGPT, !a.signedIn {
-            return Problem(text: a.installed ? "Sign in with ChatGPT to use your plan." : "ChatGPT needs the Codex tool.", action: "Set up") { openSettings(.models) }
+        if let setup = state.missingChatGPTSetup {
+            return Problem(text: setup, action: "Set up") { openSettings(.models) }
         }
         if !state.permissions.granted.contains(.accessibility) {
             return Problem(text: "Without Accessibility, OpenSkyDrive clicks nothing.", action: "Allow") { state.permissions.allow(.accessibility) }

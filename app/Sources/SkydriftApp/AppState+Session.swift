@@ -23,7 +23,8 @@ extension AppState {
                 self.brainNote = nil
                 self.openSession()
             case .alreadyRunning:
-                self.brainNote = self.brain.running ? nil : "Using the brain already running at \(self.brainURL)"
+                self.reusedExistingBrain = true
+                self.brainNote = "Using a brain already running outside OpenSkyDrive."
                 self.openSession()
             case .failed(let why): self.lostConnection(why)
             }
@@ -60,6 +61,8 @@ extension AppState {
             history?.save(tasks)
         }
         session = nil
+        reusedExistingBrain = false
+        modelConfiguration = nil
         signingIn = false  // the answer would come to the closed session
         liveStatus = live ? "Connecting" : nil
         syncPill()
@@ -122,7 +125,7 @@ extension AppState {
                 f(self, value)
             }
         }
-        s.events.connected = current { me, _ in me.connected() }
+        s.events.connected = current { me, payload in me.connected(payload) }
         s.events.disconnected = current { me, why in me.lostConnection("Disconnected: \(why)") }
         s.events.liveState = current { me, l in
             if l.on {
@@ -148,7 +151,8 @@ extension AppState {
         }
     }
 
-    private func connected() {
+    private func connected(_ payload: SessionCreated) {
+        modelConfiguration = payload.modelConfiguration
         status = .connected
         let queued = pendingText
         pendingText = []

@@ -69,6 +69,18 @@ public final class ClientSession {
     public private(set) var sessionID: String?
     var supportsSpeechPreviews = false
     var supportsSpeechGate = false
+    public private(set) var supportsWakeShortcutPreview = false
+    public private(set) var supportsHeldShortcutPreview = false
+    var supportsStopBarrier = false
+    var supportsVoiceCorrectionShortcut = false
+    var stopBarrier = StopBarrier()
+    private var queuedAfterStop: DeferredAfterStop?
+    private var queuedAfterStopID: UUID?
+    private enum DeferredAfterStop {
+        case text(String, BoundApp?)
+        case voice(String, VoiceContext)
+        case correction(UUID)
+    }
     public private(set) var busy = false
     public private(set) var stopped = false
     var capturer: ScreenCapturer?
@@ -86,7 +98,15 @@ public final class ClientSession {
     /// The brain answers well within this; a later "Paused" has another cause.
     static let judgingTime = 4.0
     /// A task or a command runs, or waits for an answer.
-    public var working: Bool { busy || !Self.isIdle(label) }
+    public var working: Bool { !stopped && (busy || !Self.isIdle(label)) }
+    /// A deliberate interruption can pause the brain before a partial says "stop".
+    var voiceInterruptedRun = false
+    var deliberateSpeech: (id: Int, app: BoundApp)?
+    var spokenCorrection: ProtectedSpokenCorrection?
+    var voicePreviewDispatched = false
+    public var hasVoiceInterruptibleWork: Bool {
+        !stopped && (working || voiceInterruptedRun || voicePreviewDispatched || overlay?.model.confirm != nil)
+    }
     private static func isIdle(_ label: String?) -> Bool {
         label == nil || label == AgentLabel.listening.rawValue || label == AgentLabel.paused.rawValue
     }
@@ -125,6 +145,9 @@ public final class ClientSession {
             lastState = nil
         }
     }
+    private var captureSends = LatestCaptureQueue<CapturedFrame>()
+    private var captureSendEpoch = UUID()
+
     var stateTimer: Timer?
 
     public init(config: SessionConfig, overlay: OverlayController? = nil) {
@@ -180,13 +203,26 @@ public final class ClientSession {
         connection.connect()
         overlay?.model.onStop = { [weak self] in self?.userStop() }
         overlay?.model.onConfirm = { [weak self] id, ok in
-            self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok))
+            guard let self else { return }
+            self.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: self.canApproveConfirmation(ok)))
         }
         installCrashRelease()
     }
 
+    func canApproveConfirmation(_ approved: Bool) -> Bool {
+        approved && !stopped && stopBarrier.pendingID == nil
+    }
+
     public func close() {
+        let droppedCorrection = spokenCorrection != nil
+        spokenCorrection = nil
+        deliberateSpeech = nil
+        if droppedCorrection { stopVoice?() }
         stopped = true
+        queuedAfterStop = nil
+        queuedAfterStopID = nil
+        captureSends.reset()
+        captureSendEpoch = UUID()
         connection.onEvent = nil
         connection.onOpen = nil
         connection.onClose = nil
@@ -201,6 +237,7 @@ public final class ClientSession {
         stateTimer?.invalidate()
         connection.close()
         overlay?.model.endActivity()
+        if droppedCorrection { overlay?.model.showError("Stopped. Repeat the new request.") }
     }
 
     /// Our own controls are how the user talks to the agent: typing in the
@@ -220,9 +257,24 @@ public final class ClientSession {
         }
     }
 
+    // Only this native sender promises the ordered image and metadata pair.
+    // Keep the generic SessionCreate contract compatible with other clients.
+    static let sessionCapabilities = Skydrift.capabilities + ["paired_frame_meta"]
+
     func opened() {
+        spokenCorrection = nil
+        deliberateSpeech = nil
+        // The action-generation namespace belongs to one brain connection.
+        stopBarrier = StopBarrier()
+        queuedAfterStop = nil
+        queuedAfterStopID = nil
+        supportsStopBarrier = false
+        supportsVoiceCorrectionShortcut = false
+        captureSends.reset()
+        captureSendEpoch = UUID()
         let displays = Displays.all().map(Displays.info)
-        let create = SessionCreate(displays: displays, mode: config.mode, inputBackend: executor.inputBackend, targetApp: config.targetApp)
+        let create = SessionCreate(displays: displays, mode: config.mode, inputBackend: executor.inputBackend,
+                                   targetApp: config.targetApp, capabilities: Self.sessionCapabilities)
         var data = (try? JSONValue.from(create)) ?? [:]
         if case .object(var o) = data {
             o["drive_consent"] = .bool(config.driveConsent)
@@ -301,8 +353,19 @@ public final class ClientSession {
                 followDisplay(of: nil)
             } else if let id = out.observed["display"].flatMap(UInt32.init) {
                 capturer?.follow(id)
+                if Self.prefersFreshCapture(command, out) { capturer?.requestFreshFrame(on: id) }
             }
         default: break
+        }
+    }
+
+    static func prefersFreshCapture(_ command: Command, _ outcome: ExecOutcome) -> Bool {
+        guard outcome.ok, outcome.via == "workspace", outcome.observed["window_visible"] == "true" else {
+            return false
+        }
+        switch command {
+        case .openApp, .openURL: return true
+        default: return false
         }
     }
 
@@ -332,7 +395,11 @@ public final class ClientSession {
     }
 
     func activated(_ pid: pid_t) {
+        if let correction = spokenCorrection, correction.app.pid != pid {
+            rejectSpokenCorrection()
+        }
         guard pid != executor.ownPID else { return }
+        publishState()
         activation?.cancel()
         let follow = DispatchWorkItem { [weak self] in
             guard let self, Self.followsActivation(mode: self.config.mode, label: self.label) else { return }
@@ -392,6 +459,7 @@ public final class ClientSession {
     }
 
     public func resumeInput() {
+        guard stopBarrier.pendingID == nil, spokenCorrection == nil else { return }
         stopped = false
         tap?.resetKillSwitch()
     }
@@ -400,6 +468,14 @@ public final class ClientSession {
     public func sendText(_ text: String) { sendText(text, app: utteranceApp()) }
 
     func sendText(_ text: String, app: BoundApp?) {
+        if spokenCorrection != nil {
+            rejectSpokenCorrection()
+            return
+        }
+        if let stopID = stopBarrier.pendingID {
+            holdAfterStop(.text(text, app), stopID: stopID)
+            return
+        }
         // What is left of the last request must not land in `app`.
         if busy {
             bargeIn(app: app)
@@ -428,11 +504,15 @@ public final class ClientSession {
 
     public func endAudio() { connection.send(Envelope(type: EventType.inputAudioEnd, session: sessionID, ts: clock.now(), data: [:])) }
 
-    public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
+    public func taskAction(_ type: String, id: String) {
+        if spokenCorrection != nil { return rejectSpokenCorrection() }
+        send(type, ["task_id": id])
+    }
 
     /// Start the always-on live session (voice + screen). Audio then goes to
     /// the live model continuously via `sendAudio`; no `endAudio` needed.
     public func startLive(provider: String? = nil) {
+        if spokenCorrection != nil { return rejectSpokenCorrection() }
         stopped = false
         tap?.resetKillSwitch()
         send(EventType.liveStart, LiveStart(provider: provider))
@@ -444,6 +524,8 @@ public final class ClientSession {
     }
 
     func answerAX(_ q: AXQuery) {
+        guard !stopped else { return }
+        let ticket = generation
         // A session with a target app answers about that target only (the
         // process the capture is bound to); the query's own `app` is ignored.
         let target = config.targetApp ?? q.app
@@ -456,13 +538,16 @@ public final class ClientSession {
                 let result = AXResult(queryID: q.query_id, app: app?.localizedName, elements: [],
                                       focused: want == "focus" ? app.flatMap { AXSearch.focusedField(pid: $0.processIdentifier) } : nil,
                                       text: want.hasPrefix("text") ? app.flatMap { AXSearch.pageText(pid: $0.processIdentifier, beside: want == "text_beside") } : nil)
-                DispatchQueue.main.async { self?.send(EventType.axResult, result) }
+                DispatchQueue.main.async {
+                    guard let self, !self.stopped, self.generation == ticket else { return }
+                    self.send(EventType.axResult, result)
+                }
                 return
             }
             let snap = AXSearch.snapshot(of: app, mapping: mapping)
             let wins = AXSearch.windowRects(of: app, mapping: mapping)
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, !self.stopped, self.generation == ticket else { return }
                 self.send(EventType.axResult, AXResult(queryID: q.query_id, app: snap.app, elements: snap.elements, windows: wins,
                                                           frame: mapping.map { [$0.shotW, $0.shotH] }, truncated: snap.truncated,
                                                           display: mapping?.display.id))
@@ -472,10 +557,32 @@ public final class ClientSession {
     }
 
     func sendFrame(_ captured: CapturedFrame) {
-        guard connection.isOpen else { return }
-        let f = numbered(captured)
-        connection.send(media: MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg))
-        send(EventType.mediaFrameMeta, f.meta)
+        guard connection.isOpen, let ready = captureSends.offer(captured) else { return }
+        sendCapturePair(ready)
+    }
+
+    private func sendCapturePair(_ ready: LatestCaptureQueue<CapturedFrame>.Ready) {
+        let epoch = captureSendEpoch
+        var f = numbered(ready.frame)
+        // changedRect refers to the immediately preceding capture, not
+        // necessarily the preceding delivery. Never claim it is a heartbeat
+        // or that only a small region moved when an intermediate image was dropped.
+        if ready.coalesced { f.changedRect = nil }
+        guard let data = try? JSONValue.from(f.meta) else {
+            captureSends.reset()
+            return
+        }
+        let frame = MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg)
+        let meta = Envelope(type: EventType.mediaFrameMeta, session: sessionID, ts: clock.now(), data: data)
+        let accepted = connection.sendCapture(frame, metadata: meta) { [weak self] sent in
+            guard let self, self.captureSendEpoch == epoch else { return }
+            guard sent, self.connection.isOpen else {
+                self.captureSends.reset()
+                return
+            }
+            if let next = self.captureSends.completed() { self.sendCapturePair(next) }
+        }
+        guard accepted else { captureSends.reset(); return }
         remember(f)
         events.frame(f)
     }
@@ -504,20 +611,22 @@ public final class ClientSession {
         return name
     }
 
-    func publishState() {
+    func publishState(force: Bool = false) {
         let front = Apps.frontmost
         let p = Displays.pointer
-        guard !busy else { return }
+        guard force || !busy else { return }
         let targetPID = config.targetApp.flatMap { t in capturer?.bound?.pid ?? ScreenCapturer.targetProcess(t)?.processIdentifier }
         let frontName = Self.reportedFrontmost(name: front?.localizedName, pid: front?.processIdentifier,
                                                hasTarget: config.targetApp != nil, targetPID: targetPID)
         let words: [String: String]? = !_customWords.isEmpty ? _customWords : (clearedCustomWords ? [:] : nil)
+        let frontPID = supportsVoiceCorrectionShortcut && frontName != nil
+            ? front.map { Int($0.processIdentifier) } : nil
         let s = ClientState(held: executor.held.names, frontmostApp: frontName, pointerX: p.x.rounded(), pointerY: p.y.rounded(),
-                            customWords: words)
+                            customWords: words, frontmostPID: frontPID)
         // Only on change, and the pointer only coarsely, to keep traffic low.
         var coarse = s
         coarse.pointer = .init(x: (p.x / 50).rounded() * 50, y: (p.y / 50).rounded() * 50)
-        guard coarse != lastState else { return }
+        guard force || coarse != lastState else { return }
         lastState = coarse
         connection.send(Envelope(type: EventType.clientState, session: sessionID, ts: clock.now(), data: statePayload(s)))
     }
@@ -525,6 +634,7 @@ public final class ClientSession {
     func statePayload(_ s: ClientState) -> JSONValue {
         guard case .object(var o)? = try? JSONValue.from(s) else { return [:] }
         o["drive_consent"] = .bool(config.driveConsent)
+        if supportsVoiceCorrectionShortcut && s.frontmost_pid == nil { o["frontmost_pid"] = .null }
         if !customInstructions.isEmpty { o["custom_instructions"] = .string(customInstructions) }
         if s.custom_words == nil {
             if !_customWords.isEmpty {
@@ -545,9 +655,16 @@ public final class ClientSession {
                 sessionID = c.session
                 supportsSpeechPreviews = c.speech_previews == true
                 supportsSpeechGate = c.speech_gate == true
+                supportsWakeShortcutPreview = c.wake_shortcut_preview == true
+                supportsHeldShortcutPreview = c.held_shortcut_preview == true
+                supportsStopBarrier = c.stop_barrier == true
+                supportsVoiceCorrectionShortcut = supportsStopBarrier && c.voice_correction_shortcut == true
                 events.connected(c)
             }
+        case EventType.stopAck:
+            if let ack = try? env.payload(StopAck.self) { acknowledgeStop(ack) }
         case EventType.labelUpdated:
+            guard !stopped, stopBarrier.pendingID == nil else { return }
             if let l = try? env.payload(LabelUpdated.self) {
                 if l.label == "Paused" || l.label == "Listening" {
                     let next = l.label == "Paused" ? nextApp : nil
@@ -563,44 +680,65 @@ public final class ClientSession {
             }
         case EventType.commands:
             if let c = try? env.payload(CommandsEvent.self) {
+                if stopped || !stopBarrier.acceptsAction(env.data["action_generation"]) {
+                    let error = stopped ? "stopped" : "stale_action"
+                    send(EventType.commandResults, CommandResults(results: c.cmds.map {
+                        CommandResult(cmdID: $0.cmd_id, ok: false, at: clock.now(), error: error)
+                    }))
+                    return
+                }
                 queue += c.cmds.map { var w = $0; if w.frame_seq == nil { w.frame_seq = c.frame_seq }; return w }
                 pump()
             }
         case EventType.safetyStarted, EventType.safetyFinished:
+            guard !stopped, stopBarrier.pendingID == nil else { return }
             if let s = try? env.payload(SafetyEvent.self) {
                 events.safety(s, env.type == EventType.safetyFinished)
                 if s.outcome == "block" { overlay?.model.showError(s.reason.map { String($0.prefix(40)) } ?? "Blocked for safety") }
             }
         case EventType.confirmRequest:
-            if let r = try? env.payload(ConfirmRequest.self) { confirm(r) }
+            if let r = try? env.payload(ConfirmRequest.self) {
+                if stopped || !stopBarrier.acceptsAction(env.data["action_generation"]) {
+                    send(EventType.confirmReply, ConfirmReply(confirmID: r.confirm_id, approved: false))
+                } else {
+                    confirm(r)
+                }
+            }
         case EventType.inkDraw:
+            guard !stopped, stopBarrier.pendingID == nil else { return }
             if let i = try? env.payload(InkDraw.self) { ink(Self.taught(i, kind: env.data["kind"]?.string)) }
         case EventType.say:
+            guard !stopped, stopBarrier.pendingID == nil else { return }
             if let s = try? env.payload(SayEvent.self) {
                 overlay?.model.say(s.text)
                 events.say(s.text)
             }
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
-                if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
+                if !stopped, stopBarrier.pendingID == nil, t.state == "done", overlay?.model.state != .error {
+                    overlay?.model.set(state: .done)
+                }
                 events.task(t)
             }
         case EventType.axQuery:
             if let q = try? env.payload(AXQuery.self) { answerAX(q) }
         case EventType.liveState:
             if let l = try? env.payload(LiveState.self) {
+                if stopped && l.on { return }
                 live = l.on ? l : nil
                 if !l.on { voice.flush() }
-                overlay?.model.set(state: l.on ? .listening : .idle)
+                if !stopped { overlay?.model.set(state: l.on ? .listening : .idle) }
                 if let e = l.error { overlay?.model.showError(e) }
                 events.liveState(l)
             }
         case EventType.liveTranscript:
+            guard !stopped else { return }
             if let t = try? env.payload(LiveTranscript.self) {
                 if t.role == "user" { overlay?.model.transcript(t.text) } else { overlay?.model.say(t.text) }
                 events.liveTranscript(t)
             }
         case EventType.liveActivity:
+            guard !stopped else { return }
             if let a = try? env.payload(LiveActivity.self) {
                 if a.interrupted == true { voice.flush() }
                 if a.who == "user", a.active, !busy { overlay?.model.set(state: .listening) }
@@ -698,6 +836,7 @@ public final class ClientSession {
             return
         }
         let ticket = generation
+        let requiredPID = cmd.required_foreground_pid
         var mapping = cmd.frame_seq.flatMap { frames[$0] } ?? latest
         let parsed: ParsedLine?
         if let verb = cmd.verb, let structured = Command.parse(verb: verb, args: cmd.args ?? [:]) {
@@ -717,15 +856,25 @@ public final class ClientSession {
             // Aimed now, at the window itself: the frame the line was written
             // for may show another display, and a playing video makes every
             // frame look stale. Without a window the line's own point stands.
-            if let at = executor.scrollTarget(maxEdge: config.capture.maxEdge) {
+            if let at = executor.scrollTarget(maxEdge: config.capture.maxEdge, requiredPID: requiredPID),
+               requiredPID == nil || at.mapping.display.id == captureDisplay {
                 command = .scroll(x: at.x, y: at.y, dx: dx, dy: dy)
                 mapping = at.mapping
+            } else if requiredPID != nil {
+                finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+                return
             }
         } else if let pt = command.point {
             // A callout is drawn on the display it was meant for; anything
             // else must not act on a display that is no longer watched.
-            let elsewhere = callout == nil && mapping?.display.id != latest?.display.id
-            if elsewhere || history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt) {
+            let pending = captureSends.pending
+            let watching = pending?.frame.mapping ?? latest
+            let elsewhere = callout == nil && mapping?.display.id != watching?.display.id
+            let unobserved = pending.map {
+                FrameHistory.Entry(seq: frameSeq &+ 1, ts: $0.frame.ts,
+                                   changedRect: $0.coalesced ? nil : $0.frame.changedRect)
+            }
+            if elsewhere || history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt, pending: unobserved) {
                 finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
                 return
             }
@@ -746,7 +895,7 @@ public final class ClientSession {
         // A halt() from here on bumps the epoch, and the command does nothing.
         let epoch = backend.epoch
         work.async { [weak self, command, mapping] in
-            let out = backend.execute(command, mapping: mapping, epoch: epoch)
+            let out = backend.execute(command, mapping: mapping, epoch: epoch, requiredForegroundPID: requiredPID)
             DispatchQueue.main.async {
                 guard let self, self.generation == ticket else { return }
                 self.overlay?.model.finished(command, out)
@@ -778,6 +927,11 @@ public final class ClientSession {
         guard inFlight?.cmd_id == cmd.cmd_id else { return }  // NACKed meanwhile
         inFlight = nil
         busy = !queue.isEmpty
+        // The brain can release a verified launch handoff from this event
+        // instead of waiting for the next half-second state tick.
+        if config.mode != .dryRun, out.ok, Self.canRefreshLaunchContext(cmd) {
+            publishState(force: true)
+        }
         send(EventType.commandResults, CommandResults(results: [commandResult(cmd, out)]))
         // The local note may name another app: log and show it, never send it.
         if let note = out.localNote {
@@ -788,6 +942,11 @@ public final class ClientSession {
         if !queue.isEmpty {
             DispatchQueue.main.async { [weak self] in self?.pump() }
         }
+    }
+
+    static func canRefreshLaunchContext(_ cmd: WireCommand) -> Bool {
+        let verb = cmd.verb ?? cmd.line.split(whereSeparator: \.isWhitespace).first.map(String.init)
+        return verb == "open_app" || verb == "open_url" || verb == "open_beside"
     }
 
     // MARK: - Stop paths
@@ -806,12 +965,103 @@ public final class ClientSession {
     /// Esc twice or Stop: nothing runs, nothing is held, the microphone is
     /// off and every callout is gone.
     public func userStop() {
+        spokenCorrection = nil
+        deliberateSpeech = nil
+        hardStop(keepMicrophone: false)
+    }
+
+    func hardStop(keepMicrophone: Bool) {
+        queuedAfterStop = nil
+        queuedAfterStopID = nil
+        if supportsStopBarrier && connection.isOpen { stopBarrier.begin() }
         stopped = true
         label = nil
+        voiceInterruptedRun = false
+        voicePreviewDispatched = false
         halt(nack: .escape)
-        stopVoice?()
+        if !keepMicrophone { stopVoice?() }
         overlay?.model.stopAll()
         events.stopped()
+    }
+
+    /// A held key is an explicit redirect. Freeze old brain actions now,
+    /// but keep the microphone open to capture the replacement.
+    func beginSteeringBarrier() -> String? {
+        // A newer deliberate request supersedes a buffered replacement.
+        queuedAfterStop = nil
+        queuedAfterStopID = nil
+        guard supportsStopBarrier, connection.isOpen, !stopped,
+              working || stopBarrier.pendingID != nil else { return nil }
+        stopBarrier.begin()
+        label = nil
+        overlay?.model.setLabel("Paused")
+        return stopBarrier.pendingID
+    }
+
+    /// Preserve only the newest explicit request briefly. If the brain never
+    /// acknowledges the stop, fail closed instead of replaying it later.
+    private func holdAfterStop(_ request: DeferredAfterStop, stopID: String) {
+        let requestID = UUID()
+        queuedAfterStop = request
+        queuedAfterStopID = requestID
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+            guard let self, self.stopBarrier.pendingID == stopID, self.queuedAfterStopID == requestID else { return }
+            if case .correction? = self.queuedAfterStop {
+                self.rejectSpokenCorrection()
+            } else {
+                self.queuedAfterStop = nil
+                self.queuedAfterStopID = nil
+                self.overlay?.model.showError("Stopped. Wait before retrying.")
+            }
+        }
+    }
+
+    func holdSpokenCorrection(_ id: UUID, stopID: String) {
+        holdAfterStop(.correction(id), stopID: stopID)
+    }
+
+    func clearHeldSpokenCorrection() {
+        guard case .correction? = queuedAfterStop else { return }
+        queuedAfterStop = nil
+        queuedAfterStopID = nil
+    }
+
+    @discardableResult func holdTranscriptIfStopping(_ text: String, _ context: VoiceContext) -> Bool {
+        guard let stopID = stopBarrier.pendingID else { return false }
+        // A general hands-free utterance near a stop must not become a queued
+        // request. Typed text and a deliberate hold are explicitly addressed.
+        if context.deliberate { holdAfterStop(.voice(text, context), stopID: stopID) }
+        return true
+    }
+
+    private func acknowledgeStop(_ ack: StopAck) {
+        guard supportsStopBarrier, stopBarrier.acknowledge(ack) else { return }
+        if spokenCorrection?.stopID == ack.stop_id {
+            spokenCorrection?.acknowledged = true
+        }
+        let next = queuedAfterStop
+        queuedAfterStop = nil
+        queuedAfterStopID = nil
+        switch next {
+        case .text(let text, let app):
+            guard let app, app.pid == utteranceApp()?.pid else {
+                overlay?.model.showError("App changed. Try the request again.")
+                return
+            }
+            sendText(text, app: app)
+        case .voice(let text, let context):
+            guard let app = context.app, app.pid == utteranceApp()?.pid else {
+                overlay?.model.showError("App changed. Try the request again.")
+                return
+            }
+            executor.bind(to: app.pid)
+            followDisplay(of: app.pid)
+            _ = sendTranscript(text, context: context, ax: nil)
+        case .correction(let id):
+            resolveSpokenCorrection(id)
+        case nil:
+            break
+        }
     }
 
     private let follower = MarkFollower()
@@ -837,7 +1087,8 @@ public final class ClientSession {
         let released = executor.releaseAll()
         guard let scope else { return }
         if !ids.isEmpty || scope == .escape || scope == .userInput || !released.isEmpty {
-            send(EventType.inputNack, InputNack(scope: scope, cmdIDs: ids, released: released))
+            send(EventType.inputNack, InputNack(scope: scope, cmdIDs: ids, released: released,
+                                                stopID: scope == .escape ? stopBarrier.pendingID : nil))
             events.log("nack \(scope.rawValue) cmds=\(ids) released=\(released)")
         }
     }

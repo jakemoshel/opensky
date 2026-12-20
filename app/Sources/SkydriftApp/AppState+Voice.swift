@@ -60,11 +60,24 @@ extension AppState {
         }
         voice.onNote = { AppLog.shared.write($0) }
         voice.onSpeechStarted = { [weak self] app in self?.speechStarted(app) }
-        // For the eye only: what is sent, kept and acted on is the final transcript.
-        voice.onPartial = { [weak self] in self?.overlay.model.partialTranscript($0) }
+        // Local control is handled by the attached session before display.
+        voice.onPartial = { [weak self] text in self?.overlay.model.partialTranscript(text) }
         voice.onSpeechPreview = { [weak self] text, app, stable, gateOnly, focus in
             guard let self, !self.answering else { return }
             self.session?.sendSpeechPreview(text, app: app, stablePrefix: stable, gateOnly: gateOnly, focus: focus)
+        }
+        voice.wakeShortcutsAvailable = { [weak self] in self?.session?.supportsWakeShortcutPreview == true }
+        voice.heldShortcutsAvailable = { [weak self] in self?.session?.supportsHeldShortcutPreview == true }
+        voice.onHeldShortcutPreview = { [weak self] text, app, focus, id in
+            guard let self, !self.answering else { return false }
+            return self.session?.sendWakeShortcutPreview(text, app: app, focus: focus, utteranceID: id, deliberate: true) == true
+        }
+        voice.onShortcutPreviewInvalidated = { [weak self] id, deliberate, app in
+            self?.session?.invalidateShortcutPreview(utteranceID: id, deliberate: deliberate, app: app)
+        }
+        voice.onWakeShortcutPreview = { [weak self] text, app, focus, id in
+            guard let self, !self.answering else { return false }
+            return self.session?.sendWakeShortcutPreview(text, app: app, focus: focus, utteranceID: id) == true
         }
         voice.onSpeechPreviewCancelled = { [weak self] in self?.session?.cancelSpeechPreview() }
         voice.onTranscript = { [weak self] text, context, ax in self?.transcribed(text, context, ax) }
@@ -74,6 +87,7 @@ extension AppState {
     /// Esc while speaking: cancel the current utterance without turning off the mic.
     func discardSpeech() {
         guard voice.state == .hearing else { return }
+        session?.discardPendingSpokenCorrection()
         voice.discardCurrentUtterance()
         overlay.model.clearHearing()
         syncPill()
@@ -138,12 +152,14 @@ extension AppState {
         // asking until the words turn out to be meant for it.
         let deliberate = voice.mode == .holdToTalk
         if deliberate || session?.working != true { overlay.model.answerConfirm(false) }
-        session?.speechStarted(app: app, deliberate: deliberate)
+        session?.speechStarted(app: app, deliberate: deliberate, utteranceID: voice.activeUtteranceID)
     }
 
     private func transcribed(_ text: String, _ context: VoiceContext, _ ax: AXResult?) {
         let refused = answering && ConfirmPrompt.isRefusal(text)
         answering = false
+        if session?.finishSpokenCorrection(text, context: context) == true { return }
+        if session?.consumeSpokenStop(text) == true { return }
         guard !refused else {
             AppLog.shared.write("a spoken no answered the question")
             overlay.model.answerConfirm(false)
@@ -256,6 +272,7 @@ extension AppState {
     private var waitingFor: String? {
         if live { return status == .connected && mic.running ? nil : "Connecting" }
         guard voice.state == .preparing else { return nil }
+        if voice.awaitingMicrophonePermission { return "Waiting for microphone access" }
         if case .downloading(let p) = voice.modelState, let text = Self.downloadText(p, version: voice.version) { return "Voice model \(text)" }
         return "Preparing the voice model"
     }

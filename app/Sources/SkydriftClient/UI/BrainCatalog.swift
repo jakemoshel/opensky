@@ -27,12 +27,16 @@ public struct OllamaModel: Equatable, Sendable {
     public let name: String
     /// The brain sends screenshots, so a model without this cannot work.
     public let readsImages: Bool
+    /// Nil means the server did not declare this model's capabilities.
+    public let reportsImageSupport: Bool?
 
     /// Ollama lists what each model can do; older versions leave that out, and
     /// then the name has to tell.
     public init(name: String, capabilities: [String]? = nil) {
         self.name = name
-        readsImages = capabilities.map { $0.contains("vision") && $0.contains("completion") } ?? BrainCatalog.readsImages(name)
+        let declaration = capabilities.map { $0.contains("vision") && $0.contains("completion") }
+        reportsImageSupport = declaration
+        readsImages = declaration ?? BrainCatalog.readsImages(name)
     }
 }
 
