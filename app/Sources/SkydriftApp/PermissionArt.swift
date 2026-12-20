@@ -9,6 +9,8 @@ struct PermissionArt: View {
     /// The moment that says the most, for Reduce Motion.
     private static let still = 0.62
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         TimelineView(.animation(minimumInterval: Sky.Motion.waveformInterval, paused: reduceMotion)) { timeline in
@@ -21,9 +23,13 @@ struct PermissionArt: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 112)
-        .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.quiet) }
+        .frame(height: 104)
+        .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.composer) }
         .clipShape(RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous)
+                .strokeBorder(Sky.hairline(increasedContrast: contrast == .increased), lineWidth: 1 / displayScale)
+        }
         .accessibilityHidden(true)
     }
 }
@@ -37,22 +43,24 @@ private func ease(_ t: Double, _ from: Double, _ to: Double) -> Double {
 /// A small window of some other app.
 private struct MiniWindow<Content: View>: View {
     @ViewBuilder let content: Content
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 3) { ForEach(0..<3, id: \.self) { _ in Circle().fill(Sky.ink2.opacity(0.35)).frame(width: 4, height: 4) } }
+            HStack(spacing: 3) { ForEach(0..<3, id: \.self) { _ in Circle().fill(Sky.faint.opacity(0.65)).frame(width: 4, height: 4) } }
                 .padding(6)
             content
         }
         .frame(width: 132, height: 80, alignment: .topLeading)
         .background { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Sky.raised) }
-        .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Sky.ink2.opacity(0.3)) }
+        .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Sky.hairline(increasedContrast: contrast == .increased), lineWidth: 1 / displayScale) }
     }
 }
 
 private struct TextLine: View {
     let width: CGFloat
-    var body: some View { Capsule().fill(Sky.ink2.opacity(0.28)).frame(width: width, height: 4) }
+    var body: some View { Capsule().fill(Sky.faint.opacity(0.32)).frame(width: width, height: 4) }
 }
 
 /// The pointer travels to a button, the brackets close in, and it is pressed.
@@ -69,7 +77,7 @@ private struct ClickArt: View {
                 }
                 .padding(.horizontal, 10)
             }
-            RoundedRectangle(cornerRadius: 4, style: .continuous).fill(pressed ? Sky.live : Sky.wave.opacity(0.35))
+            RoundedRectangle(cornerRadius: 4, style: .continuous).fill(pressed ? Sky.live : Sky.selected)
                 .frame(width: 40, height: 16)
                 .overlay { Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Sky.onFill).opacity(pressed ? 1 : 0) }
                 .overlay {
@@ -94,8 +102,8 @@ private struct SeeArt: View {
         let seen = ease(t, 0.1, 0.55), fade = 1 - ease(t, 0.92, 1)
         MiniWindow {
             HStack(alignment: .top, spacing: 8) {
-                RoundedRectangle(cornerRadius: 3).fill(Sky.wave.opacity(0.35)).frame(width: 36, height: 36)
-                    .overlay { Image(systemName: "photo").font(.system(size: 13)).foregroundStyle(Sky.live.opacity(0.7)) }
+                RoundedRectangle(cornerRadius: 3).fill(Sky.quiet).frame(width: 36, height: 36)
+                    .overlay { Image(systemName: "photo").font(.system(size: 13)).foregroundStyle(Sky.ink2) }
                 VStack(alignment: .leading, spacing: 6) {
                     TextLine(width: 62)
                     TextLine(width: 50)
@@ -108,7 +116,7 @@ private struct SeeArt: View {
         }
         .overlay(alignment: .top) {
             Rectangle()
-                .fill(LinearGradient(colors: [Sky.wave.opacity(0), Sky.wave.opacity(0.35)], startPoint: .top, endPoint: .bottom))
+                .fill(LinearGradient(colors: [Sky.live.opacity(0), Sky.live.opacity(0.12)], startPoint: .top, endPoint: .bottom))
                 .frame(height: 26)
                 .overlay(alignment: .bottom) { Rectangle().fill(Sky.live).frame(height: Sky.lineWidth) }
                 .offset(y: -26 + 106 * seen)
@@ -117,7 +125,7 @@ private struct SeeArt: View {
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay {
             CornerBrackets(spread: 5 + 6 * (1 - ease(t, 0.5, 0.6)))
-                .stroke(Sky.live, lineWidth: Sky.lineWidth).opacity(ease(t, 0.5, 0.58) * fade)
+                .stroke(Sky.running, lineWidth: Sky.lineWidth).opacity(ease(t, 0.5, 0.58) * fade)
         }
         .frame(maxHeight: .infinity)
     }

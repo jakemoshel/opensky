@@ -3,16 +3,21 @@ import SkydriftClient
 import SwiftUI
 
 /// Recovery actions that preserve the app's existing macOS grants.
+@MainActor
 struct PermissionRescueRow: View {
+    var visible = PermissionsModel.canRelaunch
+    var reveal: @MainActor () -> Void = { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
+    var reopen: @MainActor () -> Void = { PermissionsModel.relaunch() }
+
     var body: some View {
-        if PermissionsModel.canRelaunch {
+        if visible {
             HStack(spacing: Sky.Space.s) {
-                Button("Show in Finder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
-                }
-                .help("Find the installed OpenSkyDrive app to add in System Settings")
+                Button("Show in Finder") { reveal() }
+                    .buttonStyle(SkyButton(pill: true))
+                    .help("Find the installed OpenSkyDrive app to add in System Settings")
                 Spacer(minLength: 0)
-                Button("Reopen OpenSkyDrive") { PermissionsModel.relaunch() }
+                Button("Reopen OpenSkyDrive") { reopen() }
+                    .buttonStyle(SkyButton(pill: true))
                     .help("Restart OpenSkyDrive so it can read the current macOS permissions")
             }
         }
@@ -34,9 +39,9 @@ final class PermissionHelperController {
         self.kind = kind
         self.permissions = permissions
         self.dismissAt = nil
-        let view = PermissionHelperView(kind: kind, permissions: permissions, close: { [weak self] in self?.hide() })
+        let view = LivePermissionHelperView(kind: kind, permissions: permissions, close: { [weak self] in self?.hide() })
         let host = NSHostingView(rootView: view)
-        let size = CGSize(width: 376, height: PermissionsModel.canRelaunch ? 150 : 104)
+        let size = PermissionHelperView.size(showRescue: PermissionsModel.canRelaunch)
         host.frame = CGRect(origin: .zero, size: size)
 
         let p: NSPanel
@@ -116,39 +121,68 @@ final class PermissionHelperController {
     }
 }
 
-private struct PermissionHelperView: View {
+@MainActor
+private struct LivePermissionHelperView: View {
     let kind: PermissionsModel.Kind
     @ObservedObject var permissions: PermissionsModel
     let close: () -> Void
 
-    private var allowed: Bool { permissions.granted.contains(kind) }
+    var body: some View {
+        PermissionHelperView(kind: kind, allowed: permissions.granted.contains(kind),
+                             rescue: PermissionRescueRow(), close: close)
+    }
+}
+
+@MainActor
+struct PermissionHelperView: View {
+    let kind: PermissionsModel.Kind
+    let allowed: Bool
+    let rescue: PermissionRescueRow
+    let close: () -> Void
+
+    static func size(showRescue: Bool) -> CGSize {
+        CGSize(width: 376, height: showRescue ? 150 : 104)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.s) {
             HStack(spacing: Sky.Space.s) {
-                Text(allowed ? "\(kind.rawValue) allowed" : "Enable \(kind.rawValue)").font(Sky.strong).foregroundStyle(Sky.ink)
+                OverlayMark(size: 20)
+                    .accessibilityHidden(true)
+                Text(allowed ? "\(kind.rawValue) allowed" : "Enable \(kind.rawValue)")
+                    .font(Sky.strong)
+                    .foregroundStyle(Sky.ink)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 if allowed {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Sky.live)
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Sky.running)
+                        .accessibilityHidden(true)
                 }
                 Button(action: close) {
-                    Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Sky.ink2)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Sky.ink2)
+                        .frame(width: 24, height: 24)
+                        .background { Circle().fill(Sky.quiet) }
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(Pressable())
                 .accessibilityLabel("Close permission helper")
+                .help("Close permission helper")
             }
-            if !allowed {
+            if allowed {
+                Text("OpenSkyDrive is ready to use \(kind.rawValue).")
+                    .font(Sky.small).foregroundStyle(Sky.ink2)
+            } else {
                 Text("Turn on OpenSkyDrive in the list. If it’s missing, use + to add the app from Finder.")
                     .font(Sky.body).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
-                PermissionRescueRow()
-            } else {
-                Text("OpenSkyDrive is ready to use \(kind.rawValue).").font(Sky.small).foregroundStyle(Sky.ink2)
+                rescue
             }
         }
         .padding(Sky.Space.m)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background { RoundedRectangle(cornerRadius: Sky.Radius.panel, style: .continuous).fill(Sky.panel) }
-        .overlay { RoundedRectangle(cornerRadius: Sky.Radius.panel, style: .continuous).strokeBorder(Sky.hairline(increasedContrast: false), lineWidth: 1) }
+        .overlayPanel()
         .buttonStyle(SkyButton())
     }
 }
