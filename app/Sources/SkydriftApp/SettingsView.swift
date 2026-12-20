@@ -220,6 +220,12 @@ private struct GeneralPane: View {
 private struct VoicePane: View {
     @ObservedObject var state: AppState
 
+    private var speech: SpeechModelReadiness {
+        SpeechModelReadiness(version: state.voice.version, state: state.voice.modelState, filesFound: state.voiceOnDisk)
+    }
+
+    private var canDownloadSpeech: Bool { state.voice.modelState == .idle && !state.voiceOnDisk }
+
     var body: some View {
         Card {
             SettingRow(title: "Activation", note: state.activation == .handsFree ? "Tap once to talk, again to turn it off."
@@ -231,11 +237,11 @@ private struct VoicePane: View {
             if state.shortcutTaken { Warning("Another app uses this shortcut. Choose a different one.") }
         }
         Card {
-            SettingRow(title: "Speech model", note: "Runs locally in English.") {
-                if state.voice.modelState == .idle, !state.voiceOnDisk {
+            SettingRow(title: "Speech model", note: "\(speech.model) · \(canDownloadSpeech ? speech.status : "Runs on this Mac")") {
+                if canDownloadSpeech {
                     Button("Download") { state.prepareVoice() }
                 } else {
-                    Text("Phonon Nano")
+                    Text(speech.status).foregroundStyle(Sky.ink2)
                 }
             }
             VoiceModelView(voice: state.voice)
@@ -495,8 +501,55 @@ private struct SystemPane: View {
             if let note = state.brainNote { Text(note).font(Sky.small).foregroundStyle(Sky.ink2) }
         }
         .onAppear { brainURL = state.brainURL }
+        VoiceFastPathsCard(state: state)
         Card {
             SettingRow(title: "Version") { Text(Skydrift.version).font(Sky.data).foregroundStyle(Sky.ink2).textSelection(.enabled) }
+        }
+    }
+}
+
+private struct VoiceFastPathsCard: View {
+    @ObservedObject var state: AppState
+
+    private var speech: SpeechModelReadiness {
+        SpeechModelReadiness(version: state.voice.version, state: state.voice.modelState, filesFound: state.voiceOnDisk)
+    }
+
+    private var connected: Bool { state.status == .connected }
+
+    private func shortcutRow(_ title: String, trigger: VoiceShortcutEligibility.Trigger, supported: Bool) -> some View {
+        let config = state.session?.config
+        let eligibility = VoiceShortcutEligibility(
+            trigger: trigger, liveVideo: state.liveVideo, handsFree: state.activation == .handsFree,
+            microphoneAllowed: state.permissions.granted.contains(.microphone),
+            screenAllowed: state.permissions.granted.contains(.screen),
+            connected: connected, negotiated: connected && supported,
+            drive: config?.mode == .drive && config?.driveConsent == true && config?.targetApp == nil,
+            modelLoaded: state.voice.modelState == .ready,
+            listening: state.voice.state == .listening || state.voice.state == .hearing
+        )
+        let support = connected ? (supported ? "Supported by the connected brain" : "The connected brain did not advertise support")
+            : "Brain support not checked"
+        return SettingRow(title: title, note: support) {
+            Text(eligibility.rawValue).foregroundStyle(Sky.ink2)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
+    var body: some View {
+        Card {
+            Text("Voice fast paths").font(Sky.strong).foregroundStyle(Sky.ink)
+                .accessibilityAddTraits(.isHeader)
+            SettingRow(title: "Local speech", note: speech.model) {
+                Text(speech.status).foregroundStyle(Sky.ink2)
+            }
+            Hairline()
+            shortcutRow("Wake shortcuts", trigger: .wakePhrase, supported: state.session?.supportsWakeShortcutPreview == true)
+            Hairline()
+            shortcutRow("Hold to Talk shortcuts", trigger: .holdToTalk, supported: state.session?.supportsHeldShortcutPreview == true)
+            Hairline()
+            RowLabel(title: "OpenDive timing and Kinglet vision",
+                     note: "Optional services. This view can’t verify their configuration or availability. Check Model Logs → Local for actual calls. Exact spoken shortcuts need neither model.")
         }
     }
 }
