@@ -536,6 +536,28 @@ private struct VoiceFastPathsCard: View {
         }
     }
 
+    private func modelRow(_ title: String, note: String, status: ModelRoutingConfiguration.Status) -> some View {
+        SettingRow(title: title, note: note) {
+            Text(Self.modelStatus(status))
+                .foregroundStyle(Sky.ink2)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
+    private static func modelStatus(_ status: ModelRoutingConfiguration.Status) -> String {
+        switch status {
+        case .loopback: return "Loopback configured"
+        case .nonLoopback: return "Network endpoint configured"
+        case .notConfigured: return "Not configured"
+        case .nonLoopbackUnsupported: return "Requires a loopback endpoint"
+        case .imagesDisabled: return "Image input not enabled"
+        case .unsupported: return "Unsupported configuration"
+        case .builtIn: return "Built-in rules"
+        case .scripted: return "Scripted"
+        case .unknown: return "Not reported"
+        }
+    }
+
     var body: some View {
         Card {
             Text("Voice fast paths").font(Sky.strong).foregroundStyle(Sky.ink)
@@ -548,8 +570,23 @@ private struct VoiceFastPathsCard: View {
             Hairline()
             shortcutRow("Hold to Talk shortcuts", trigger: .holdToTalk, supported: state.session?.supportsHeldShortcutPreview == true)
             Hairline()
-            RowLabel(title: "OpenDive timing and Kinglet vision",
-                     note: "Optional services. This view can’t verify their configuration or availability. Check Model Logs → Local for actual calls. Exact spoken shortcuts need neither model.")
+            if connected, let models = state.modelConfiguration {
+                modelRow("OpenDive speech timing", note: "Optional readiness check for Hold to Talk.", status: models.timing)
+                Hairline()
+                modelRow("Vision decision", note: "Optional screenshot questions for a loopback server.", status: models.vision)
+                Hairline()
+                modelRow("Text decisions", note: "Small routing and risk questions.", status: models.textDecider)
+                Hairline()
+                modelRow("Planner", note: "Used when a task needs a generated plan.", status: models.planner)
+                Hairline()
+                Text("Configuration only. Loopback means on the brain’s host, not proof of offline inference. See Model Logs for actual calls. Exact shortcuts may need no model.")
+                    .font(Sky.small).foregroundStyle(Sky.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                RowLabel(title: "Model configuration",
+                         note: connected ? "The connected brain didn’t report configuration details. See Model Logs for actual calls."
+                                         : "Connect to a brain to see its configuration.")
+            }
         }
     }
 }

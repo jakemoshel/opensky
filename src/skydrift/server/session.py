@@ -69,6 +69,8 @@ from .dispatch import (
     wait_for_launch_view,
 )
 
+from .model_configuration import describe_model_configuration
+
 HEADER = struct.Struct(">BdI")
 MODES = {"dry-run", "background", "drive"}
 STOP_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -555,6 +557,7 @@ class Session:
             speech_gate=True,
             wake_shortcut_preview=True,
             held_shortcut_preview=True,
+            model_configuration=describe_model_configuration(self.cfg),
             **({"stop_barrier": True} if self.stop_barrier_enabled else {}),
         )
         await self.emit("computer.label.updated", label=self.status)

@@ -60,6 +60,7 @@ extension AppState {
             history?.save(tasks)
         }
         session = nil
+        modelConfiguration = nil
         signingIn = false  // the answer would come to the closed session
         liveStatus = live ? "Connecting" : nil
         syncPill()
@@ -122,7 +123,7 @@ extension AppState {
                 f(self, value)
             }
         }
-        s.events.connected = current { me, _ in me.connected() }
+        s.events.connected = current { me, payload in me.connected(payload) }
         s.events.disconnected = current { me, why in me.lostConnection("Disconnected: \(why)") }
         s.events.liveState = current { me, l in
             if l.on {
@@ -148,7 +149,8 @@ extension AppState {
         }
     }
 
-    private func connected() {
+    private func connected(_ payload: SessionCreated) {
+        modelConfiguration = payload.modelConfiguration
         status = .connected
         let queued = pendingText
         pendingText = []

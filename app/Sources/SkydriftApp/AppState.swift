@@ -75,6 +75,8 @@ final class AppState: ObservableObject {
     // MARK: What is happening
 
     @Published var status: ConnectionStatus = .off
+    /// Configuration reported by the current connection, never a health check.
+    @Published var modelConfiguration: ModelRoutingConfiguration?
     /// One line about the brain: that it starts, or what went wrong, in plain words.
     @Published var brainNote: String?
     @Published var live = false

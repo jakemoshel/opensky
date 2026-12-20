@@ -436,6 +436,44 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     public var wake_shortcut_preview: Bool?
     public var held_shortcut_preview: Bool?
     public var stop_barrier: Bool?
+    public var model_configuration: JSONValue?
+
+    public var modelConfiguration: ModelRoutingConfiguration? {
+        guard let fields = model_configuration?.object else { return nil }
+        return ModelRoutingConfiguration(fields)
+    }
+}
+
+/// What the connected brain configured, not confirmation of availability or use.
+/// Unknown or malformed fields never block the rest of the session handshake.
+public struct ModelRoutingConfiguration: Equatable, Sendable {
+    public enum Status: String, Equatable, Sendable {
+        case loopback
+        case nonLoopback = "non_loopback"
+        case notConfigured = "not_configured"
+        case nonLoopbackUnsupported = "non_loopback_unsupported"
+        case imagesDisabled = "images_disabled"
+        case unsupported
+        case builtIn = "built_in"
+        case scripted
+        case unknown
+    }
+
+    public let planner: Status
+    public let textDecider: Status
+    public let timing: Status
+    public let vision: Status
+
+    init(_ fields: [String: JSONValue]) {
+        func status(_ key: String) -> Status {
+            guard let raw = fields[key]?.string else { return .unknown }
+            return Status(rawValue: raw) ?? .unknown
+        }
+        planner = status("planner")
+        textDecider = status("text_decider")
+        timing = status("timing")
+        vision = status("vision")
+    }
 }
 
 public enum AgentLabel: String, Codable, CaseIterable, Sendable {

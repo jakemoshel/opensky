@@ -18,6 +18,23 @@ import Testing
         #expect(p.mode == "background")
     }
 
+    @Test func sessionConfigurationIsOptionalAndLimitedToKnownCategories() throws {
+        let old = try Envelope.decode(#"{"type":"session.created","id":"e","ts":0,"data":{"session":"s_1","speech_previews":true}}"#)
+        let oldSession = try old.payload(SessionCreated.self)
+        #expect(oldSession.speech_previews == true && oldSession.modelConfiguration == nil)
+
+        let current = try Envelope.decode(#"{"type":"session.created","id":"e","ts":0,"data":{"session":"s_1","model_configuration":{"planner":"non_loopback","text_decider":"loopback","timing":false,"vision":"unknown-provider-secret"}}}"#)
+        let config = try #require(try current.payload(SessionCreated.self).modelConfiguration)
+        #expect(config.planner == .nonLoopback)
+        #expect(config.textDecider == .loopback)
+        #expect(config.timing == .unknown)
+        #expect(config.vision == .unknown)
+
+        let malformed = try Envelope.decode(#"{"type":"session.created","id":"e","ts":0,"data":{"session":"s_1","model_configuration":42,"stop_barrier":true}}"#)
+        let malformedSession = try malformed.payload(SessionCreated.self)
+        #expect(malformedSession.modelConfiguration == nil && malformedSession.stop_barrier == true)
+    }
+
     @Test func decodeBrainCommands() throws {
         let text = """
         {"type":"computer.commands","id":"evt_1","session":"s_1","ts":12.5,
