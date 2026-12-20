@@ -191,6 +191,18 @@ class EarlySpeechAction:
 
 
 @dataclass(frozen=True)
+class VoiceCorrection:
+    text: str
+    target: str | None
+    app: str
+    pid: int
+    display: int
+    seq: int
+    foreground_since: float
+    frame: Frame
+
+
+@dataclass(frozen=True)
 class ShortcutSpeech:
     utterance_id: int
     pid: int
@@ -330,6 +342,7 @@ class Session:
         self._shortcut_wire_checks: dict[str, Callable[[], bool]] = {}
         self._pending_action_generations: dict[str, int] = {}
         self._stop_acks: dict[str, int | None] = {}
+        self._voice_correction_ack: tuple[str, int] | None = None
         self.audio = bytearray()
         self.job = None
         self._voice_stream_retirement = PlannerStreamRetirement()
@@ -492,7 +505,8 @@ class Session:
         cancelled = {"ok": False, "error": "cancelled"} if kind == "computer.commands" else None
         if action and source_generation != self.generation:
             return cancelled
-        if kind == "computer.commands" and (check := self._shortcut_wire_checks.get(key)) is not None and not check():
+        context_key = data.get("cmd_id") if kind == "confirm.request" else key
+        if kind in ("computer.commands", "confirm.request") and (check := self._shortcut_wire_checks.get(context_key)) is not None and not check():
             raise ShortcutNotSent
         if action:
             data["action_generation"] = source_generation
@@ -559,7 +573,7 @@ class Session:
             wake_shortcut_preview=True,
             held_shortcut_preview=True,
             model_configuration=describe_model_configuration(self.cfg),
-            **({"stop_barrier": True} if self.stop_barrier_enabled else {}),
+            **({"stop_barrier": True, "voice_correction_shortcut": True} if self.stop_barrier_enabled else {}),
         )
         await self.emit("computer.label.updated", label=self.status)
         self._maybe_prewarm_codex()
@@ -738,6 +752,8 @@ class Session:
                     self._cancel_early_action()
                 else:
                     self._prepare_speech(d)
+            case "input.speech.correct":
+                self._enqueue_voice_correction(d)
             case "input.text.append":
                 self._cancel_speech_plan()
                 if self._early_action is not None and self._early_action.shortcut_utterance_id is not None:
@@ -820,9 +836,11 @@ class Session:
                     cleaned_words = self.fastpath.set_custom_words(raw_words)
                     d = {**d, "custom_words": cleaned_words}
                 before = self.state.get("frontmost_app")
+                before_pid = self.state.get("frontmost_pid")
                 self.state.update(d)
-                if self.state.get("frontmost_app") != before:
+                if self.state.get("frontmost_app") != before or self.state.get("frontmost_pid") != before_pid:
                     self.frontmost_since = self.clock.now()
+                if self.state.get("frontmost_app") != before:
                     self.log("frontmost", app=self.state.get("frontmost_app"))
                     self._frontmost_changed()
                     self.ring.notify()  # a visible launch can be waiting for activation, not a new image
@@ -891,7 +909,7 @@ class Session:
             if source < generation and (future := self.pending.get(key)) is not None and not future.done():
                 future.cancel()
 
-    async def _publish_stop_ack(self, stop_id, generation, started):
+    async def _publish_stop_ack(self, stop_id, generation, started, *, correction=False):
         if stop_id is None:
             return
         self._stop_acks[stop_id] = generation
@@ -900,7 +918,9 @@ class Session:
             if oldest_completed is not None:
                 self._stop_acks.pop(oldest_completed)
         self.log("stop_barrier_drained", ms=(self.clock.now() - started) * 1000)
-        await self.emit("computer.stop.ack", stop_id=stop_id, generation=generation)
+        sent = await self.emit("computer.stop.ack", stop_id=stop_id, generation=generation)
+        if correction and sent and generation == self.generation:
+            self._voice_correction_ack = stop_id, generation
 
     async def _stop_from_input(self, data):
         scope = data.get("scope")
@@ -923,7 +943,7 @@ class Session:
             if stop_id is not None:
                 self._stop_acks.pop(stop_id, None)
             raise
-        await self._publish_stop_ack(stop_id, generation, started)
+        await self._publish_stop_ack(stop_id, generation, started, correction=scope == "escape")
 
     async def _barge_in(self, data):
         deliberate = data.get("deliberate") is True
@@ -1304,7 +1324,79 @@ class Session:
         if decision.addressed:
             self._enqueue_utterance({**data, "addressed": True}, explicit=False)
 
-    def _enqueue_utterance(self, data, *, explicit: bool):
+    def _correction_context(self, correction: VoiceCorrection, generation: int) -> bool:
+        frame = self.ring.newest()
+        front_pid = self.state.get("frontmost_pid")
+        return (
+            self.stop_barrier_enabled and self.generation == generation
+            and self.mode == "drive" and self.mode in self.modes and self.consent and not self.target_app
+            and not self.stopping and not self.guard_tripped() and self.live is None
+            and not self._task_running() and self.current is None and not self._routing and self._early_action is None
+            and not scripted(self.cfg.provider) and not scripted(self.cfg.decider)
+            and self.state.get("frontmost_app") == correction.app
+            and type(front_pid) is int and front_pid == correction.pid
+            and self.frontmost_since == correction.foreground_since
+            and self.want_display in (None, correction.display)
+            and frame is not None and frame.seq >= max(correction.seq, correction.frame.seq)
+            and display_id(frame.meta.get("display")) == correction.display
+            and 0 <= self.clock.now() - frame.t <= 1.5
+            and correction.frame.same_view(frame)
+        )
+
+    def _enqueue_voice_correction(self, data: dict) -> None:
+        stop_id = self._barrier_stop_id(data.get("stop_id"))
+        if stop_id is None or self._voice_correction_ack != (stop_id, self.generation):
+            return
+        text = data.get("text")
+        if not isinstance(text, str):
+            return
+        target = _EARLY_OPEN_APPS.get(text[5:].casefold()) if text.startswith("open ") else None
+        if text not in ("scroll up", "scroll down") and (target is None or text != f"open {target}"):
+            return
+
+        app, pid, seq = data.get("app_name"), data.get("app_pid"), data.get("frame_seq")
+        display = display_id(data.get("display"))
+        frame = self.ring.newest()
+        if (
+            not isinstance(app, str) or not app or app != app.strip() or len(app) > 256
+            or not app.isprintable() or app.casefold() in OWN_APPS
+            or type(pid) is not int or not 0 < pid <= 2**31 - 1
+            or type(seq) is not int or not 0 <= seq <= 2**64 - 1
+            or display is None or frame is None
+            or self._queued_utterance is not None or self._judging
+            or (self._active_utterance_step is not None and not self._active_utterance_step.done())
+        ):
+            return
+        correction = VoiceCorrection(text, target, app, pid, display, seq, self.frontmost_since,
+                                     replace(frame, meta=dict(frame.meta)))
+        if not self._correction_context(correction, self.generation):
+            return
+        # Reserving a new generation consumes this ACK for correction purposes,
+        # but leaves stop retry deduplication and its original ACK unchanged.
+        self._enqueue_utterance({}, explicit=True, voice_correction=correction)
+
+    async def _run_voice_correction(self, correction: VoiceCorrection, generation: int) -> None:
+        def still_current():
+            return self._correction_context(correction, generation)
+
+        if not still_current():
+            return
+        self.bound_app, self.bound_pid = correction.app, correction.pid
+        self.focused_is_address_bar = False
+        if correction.target is not None:
+            command = parse_line(f'open_app "{correction.target}"')
+        else:
+            x, y = correction.frame.width // 2, correction.frame.height // 2
+            dy = -360 if correction.text == "scroll up" else 360
+            command = Command("scroll", {"x": x, "y": y, "dx": 0, "dy": dy},
+                              raw=f"scroll {x} {y} 0 {dy}", app=correction.app, anchor="window")
+        outcomes = await self._run_direct_commands(
+            [command], generation, request=correction.text, still_current=still_current, protect_confirmation=True,
+        )
+        if generation == self.generation and outcomes and outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})"):
+            await self._command_failed(command, APP_NOT_INSTALLED)
+
+    def _enqueue_utterance(self, data, *, explicit: bool, voice_correction: VoiceCorrection | None = None):
         """Non-blocking enqueue for utterances (coalesces older queued items)."""
         self.generation += 1
         self._queued_utterance = {
@@ -1312,6 +1404,7 @@ class Session:
             "generation": self.generation,
             "explicit": explicit,
             "_confirmed_voice": not explicit,
+            "_voice_correction": voice_correction,
             "arrived_at": self.clock.now(),
         }
         if self._active_utterance_step and not self._active_utterance_step.done():
@@ -1357,7 +1450,7 @@ class Session:
 
     async def _run_direct_commands(
         self, commands: list[Command], gen: int, *, handled: frozenset[str] = frozenset(),
-        request: str = "", still_current: Callable[[], bool] | None = None,
+        request: str = "", still_current: Callable[[], bool] | None = None, protect_confirmation: bool = False,
     ) -> list[str]:
         """Run Tier 0 / Tier 1 / dictation commands through SafetyGate + WireSink.
         Errors in `handled` are left to the caller; the user is told about the others."""
@@ -1378,18 +1471,20 @@ class Session:
                 self.serial += 1
                 self.cmd_id = f"c_{self.serial:012d}"
                 await self.emit("computer.safety.started", cmd_id=self.cmd_id)
-                verdict = await gate.check(cmd, frame=frame)
-                if gen != self.generation or (still_current is not None and not still_current()):
-                    break
-                if verdict.action == "deny":
-                    outcomes.append(f"{cmd.raw} (denied: {verdict.reason})")
-                    if not verdict.reason.endswith("(not confirmed)"):
-                        await self._command_failed(cmd, f"blocked for safety ({verdict.reason})")
-                    break
                 cmd_id = self.cmd_id
-                if still_current is not None:
+                if protect_confirmation and still_current is not None:
                     self._shortcut_wire_checks[cmd_id] = still_current
                 try:
+                    verdict = await gate.check(cmd, frame=frame)
+                    if gen != self.generation or (still_current is not None and not still_current()):
+                        break
+                    if verdict.action == "deny":
+                        outcomes.append(f"{cmd.raw} (denied: {verdict.reason})")
+                        if not verdict.reason.endswith("(not confirmed)"):
+                            await self._command_failed(cmd, f"blocked for safety ({verdict.reason})")
+                        break
+                    if still_current is not None:
+                        self._shortcut_wire_checks[cmd_id] = still_current
                     res = await sink.execute(cmd, frame)
                 except ShortcutNotSent:
                     break
@@ -1909,6 +2004,9 @@ class Session:
         return None
 
     async def _process_utterance(self, item: dict, gen: int):
+        if isinstance(correction := item.get("_voice_correction"), VoiceCorrection):
+            await self._run_voice_correction(correction, gen)
+            return
         text = item.get("text", "")
         explicit = bool(item.get("explicit", False))
         retire_voice_stream = not explicit and item.get("_confirmed_voice") is True
