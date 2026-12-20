@@ -158,6 +158,7 @@ class Brain:
         self._done_summary: str | None = None
         self._asked: str | None = None
         self._last_dispatch_t: float | None = None
+        self._settled_dispatch_t: float | None = None
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
         self._turn_mutated = False
@@ -726,9 +727,18 @@ class Brain:
         return rect[2] * rect[3] < self.cfg.replan_min_area * f.width * f.height
 
     async def _settle(self) -> None:
-        """Wait (bounded) until the screen shows a reaction to our last action."""
-        if not self.cfg.dry_run and self._last_dispatch_t is not None:
-            await self.ring.wait_change_after(self._last_dispatch_t, self.cfg.app_response_timeout_s)
+        """Give each action one observation budget, measured from dispatch.
+
+        A long native acknowledgement or a later "done" turn must not
+        start a second full wait for the same screen reaction.
+        """
+        posted = self._last_dispatch_t
+        if self.cfg.dry_run or posted is None or posted == self._settled_dispatch_t:
+            return
+        remaining = self.cfg.app_response_timeout_s - max(0.0, self.clock.now() - posted)
+        if remaining > 0:
+            await self.ring.wait_change_after(posted, remaining)
+        self._settled_dispatch_t = posted
 
     async def _early_done(self) -> float | None:
         """step_done about the whole task on the settled frame."""
@@ -826,6 +836,12 @@ class Brain:
                     turn_task.cancel()
                     await asyncio.gather(turn_task, return_exceptions=True)
                     raise
+                if self.killswitch.stopped:
+                    turn_task.cancel()
+                    await asyncio.gather(turn_task, return_exceptions=True)
+                    self._hold = None
+                    result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
+                    break
                 if p is not None and p >= self.cfg.early_done_threshold:
                     turn_task.cancel()
                     await asyncio.gather(turn_task, return_exceptions=True)
@@ -852,6 +868,9 @@ class Brain:
             if self._done_summary is not None:
                 summary = self._done_summary
                 p = await self._verify_done(summary) if self.cfg.verify_done else None
+                if self.killswitch.stopped:
+                    result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
+                    break
                 result.verified_p = p
                 if p is not None and p < self.cfg.done_threshold:
                     if not self.cfg.dry_run and turn < self.cfg.max_turns:

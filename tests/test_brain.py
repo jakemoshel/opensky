@@ -202,3 +202,61 @@ def test_done_with_low_step_done_keeps_going_in_live_mode():
     assert len(provider.calls) == 2
     assert "not done yet" in provider.calls[1]["messages"][1].content
     assert result.status == "unverified" and "no turns left" in result.error
+
+
+def test_one_app_response_budget_per_dispatch(monkeypatch):
+    brain, _, _, _ = make(['done "ok"\n'], dry_run=False, app_response_timeout_s=1.5)
+    # One second has already elapsed by the time the native action returns.
+    monkeypatch.setattr(brain.clock, "now", lambda: 12.0)
+    brain._last_dispatch_t = 11.0
+    waited = []
+
+    async def wait(t, timeout):
+        waited.append((t, timeout))
+        return None
+
+    monkeypatch.setattr(brain.ring, "wait_change_after", wait)
+
+    async def go():
+        await brain._settle()
+        await brain._settle()  # verification of the same action
+        brain._last_dispatch_t = 9.0
+        await brain._settle()  # no extra wait when the budget already ran out
+        brain._last_dispatch_t = 12.0
+        await brain._settle()
+
+    asyncio.run(go())
+    assert waited == [(11.0, 0.5), (12.0, 1.5)]
+
+
+def test_stop_beats_a_completion_result_received_late(monkeypatch):
+    brain, _, _, _ = make(['done "finished"\n'], dry_run=False)
+
+    async def delayed_result(_):
+        brain.killswitch.trigger("voice stop")
+        return 0.99
+
+    monkeypatch.setattr(brain, "_verify_done", delayed_result)
+    result = asyncio.run(brain.run("test"))
+    assert result.status == "stopped"
+    assert result.summary == "voice stop"
+    assert result.verified_p is None
+
+
+def test_stop_during_early_check_discards_held_next_turn(monkeypatch):
+    brain, _, backend, _ = make(
+        ["click 10 10\n", 'click 20 20\ndone "finished"\n'],
+        dry_run=False,
+        app_response_timeout_s=0.01,
+    )
+
+    async def late_early_done():
+        await asyncio.sleep(0)
+        brain.killswitch.trigger("voice stop")
+        return 0.99
+
+    monkeypatch.setattr(brain, "_early_done", late_early_done)
+    result = asyncio.run(brain.run("test"))
+    assert result.status == "stopped"
+    assert result.verified_p is None
+    assert len(clicks(backend)) == 1
