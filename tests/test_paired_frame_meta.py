@@ -153,9 +153,16 @@ def test_guard_rejects_pair_before_ring_or_display_changes(monkeypatch):
             tripped = False
             unknown = False
             def __call__(self, jpeg):
+                self.tripped = True
                 return False
+        stopped = asyncio.Event()
+        async def stop():
+            stopped.set()
+        monkeypatch.setattr(s, "stop_for_guard", stop)
         s.frame_guard = Guard()
         s.media(binary(1))
+        await asyncio.wait_for(stopped.wait(), 0.2)
+        assert s.frame_guard.tripped and s._paired_image is None
         await meta(s, 1)
         assert s.ring.newest() is None and s.display == 1 and s._paired_image is None
         assert not s._paired_metadata
@@ -172,5 +179,26 @@ def test_legacy_still_pushes_jpeg_and_updates_existing_frame(monkeypatch):
         assert first.meta["display"] == 1
         await s.receive(json.dumps({"type": "media.frame.meta", "data": {"seq": 1, "display": 3}}))
         assert s.ring.newest() is first and first.meta["display"] == s.display == 3
+        await s.close()
+    asyncio.run(run())
+
+
+
+def test_new_privacy_guard_checks_an_already_buffered_jpeg(monkeypatch):
+    async def run():
+        s, _ = await session(monkeypatch)
+        s.media(binary(1))
+        seen = []
+
+        class Guard:
+            tripped = False
+            unknown = False
+            def __call__(self, jpeg):
+                seen.append(jpeg)
+                return False
+
+        s.frame_guard = Guard()
+        await meta(s, 1)
+        assert len(seen) == 1 and s.ring.newest() is None
         await s.close()
     asyncio.run(run())

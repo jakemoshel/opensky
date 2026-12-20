@@ -361,6 +361,7 @@ class Session:
         self.transcription = None
         self.display = 0  # display of the newest frame
         self._paired_image: Frame | None = None
+        self._paired_checked_guard = None
         self._paired_image_seq = -1
         self._paired_metadata: dict[int, tuple[int, int, dict]] = {}
         self.want_display = None  # display the client is switching to, until a frame shows it
@@ -660,6 +661,7 @@ class Session:
             # decode/guard fails. Never let a late metadata packet revive it.
             self._paired_image_seq = seq
             self._paired_image = None
+            self._paired_checked_guard = None
             self._paired_metadata = {k: v for k, v in self._paired_metadata.items() if k >= seq}
         arrived = self.clock.now()
         if prev is not None and payload == prev.jpeg:
@@ -676,11 +678,16 @@ class Session:
                 im.load()
                 w, h = im.size
             changed = True
-        if paired:
-            self._paired_image = Frame(payload, w, h, arrived, seq=seq, changed=changed, meta={"client_ts": ts})
-            self._publish_paired_frame()
-            return
         if not self._frame_allowed(payload):
+            if paired:
+                self._paired_metadata.pop(seq, None)
+            return
+        if paired:
+            # A privacy guard still trips immediately on the JPEG, even when
+            # a disconnected client never sends its metadata half.
+            self._paired_image = Frame(payload, w, h, arrived, seq=seq, changed=changed, meta={"client_ts": ts})
+            self._paired_checked_guard = self.frame_guard
+            self._publish_paired_frame()
             return
         self.ring.push(
             Frame(payload, w, h, self.clock.now(), changed=changed, meta={"client_ts": ts, "display": self.display}),
@@ -756,10 +763,13 @@ class Session:
         if frame is None or (pair := self._paired_metadata.pop(frame.seq, None)) is None:
             return
         self._paired_image = None
+        guard_at_image = self._paired_checked_guard
+        self._paired_checked_guard = None
         w, h, meta = pair
         if (w, h) != (frame.width, frame.height):
             raise ValueError("frame metadata does not match JPEG dimensions")
-        if not self._frame_allowed(frame.jpeg):
+        if ((self.frame_guard is not guard_at_image or self.guard_tripped())
+                and not self._frame_allowed(frame.jpeg)):
             return
 
         # Only now can the ring, AX/launch waiters, and the display hint see
@@ -2817,6 +2827,7 @@ class Session:
 
     async def close(self):
         self._paired_image = None
+        self._paired_checked_guard = None
         self._paired_metadata.clear()
         self._queued_utterance = None
         for future in list(self.pending.values()):
