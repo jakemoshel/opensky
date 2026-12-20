@@ -6,8 +6,11 @@ from io import BytesIO
 import pytest
 from PIL import Image
 
+from skydrift.config import Config
 from skydrift.decide.base import Answer
 from skydrift.live.resolve import NONE_OF_THESE, choose_element
+from skydrift.server import session
+from skydrift.telemetry import read_run
 from skydrift.types import Frame
 
 
@@ -91,3 +94,35 @@ def test_skipped_vision_does_not_create_a_model_call():
     records = []
     assert asyncio.run(choose_element(vision, TARGET, [ELEMENT] * 13, timeout_s=.1, frame=frame(), log=log_to(records))) is None
     assert not records and vision.calls == 0
+
+
+def test_session_circle_emits_local_vision_fallback_in_model_history(tmp_path, monkeypatch):
+    async def run():
+        spec = "systemone:http://127.0.0.1:8001?images=1"
+        cfg = Config(decider="local", vision_decider=spec, log_sessions=True, runs_dir=str(tmp_path))
+        s = session.Session(cfg)
+        vision = Vision(Answer("target", "choice", choice="marker 1", confidence=.45))
+        vision.supports_images = True
+        get_decider = session.get_decider
+        monkeypatch.setattr(session, "get_decider",
+                            lambda model, config: vision if model == spec else get_decider(model, config))
+        screenshot = frame()
+        screenshot.meta["display"] = 1
+        s.ring.push(screenshot)
+        snapshot = {"display": 1, "frame": [96, 96], "elements": [{**ELEMENT, "label": "Search"}]}
+        try:
+            assert await s._circle_named_control(TARGET, snapshot, s.generation, "circle " + TARGET) is None
+            assert vision.calls == 1
+            records = [row for row in read_run(s.telemetry.path) if row.get("operation") == "screen_target"]
+            assert [row["type"] for row in records] == ["model_call_started", "model_call"]
+            assert len({row["call_id"] for row in records}) == 1
+            result = records[-1]
+            assert (result["location"], result["images"], result["outcome"], result["reason"]) == (
+                "local", 1, "fallback", "low_confidence",
+            )
+            encoded = json.dumps(records)
+            assert TARGET not in encoded and PRIVATE_ENDPOINT not in encoded and PRIVATE_FAILURE not in encoded
+        finally:
+            await s.close()
+
+    asyncio.run(run())

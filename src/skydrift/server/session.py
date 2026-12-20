@@ -1702,7 +1702,8 @@ class Session:
                 element = await choose_element(decider, target, elements, timeout_s=0.35)
                 source = "local text"
         if element is None and gen == self.generation and (vision := self.vision_decider()) is not None:
-            element = await choose_element(vision, target, elements, timeout_s=1.5, frame=frame)
+            element = await choose_element(vision, target, elements, timeout_s=1.5, frame=frame,
+                                           log=self.log if self.telemetry else None)
             source = "local vision"
         newest = self.ring.newest()
         if (
