@@ -158,6 +158,8 @@ struct CaptionView: View {
     let place: CalloutLayout.Caption
     let color: OverlayColor
     private static let dot: CGFloat = 5
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
@@ -177,6 +179,8 @@ struct CaptionView: View {
                 .shadow(color: .black.opacity(0.24), radius: 6, y: 2)
                 .position(x: place.frame.midX, y: place.frame.midY)
         }
+        .opacity(shown || reduceMotion ? 1 : 0)
+        .onAppear { withAnimation(.easeOut(duration: 0.15)) { shown = true } }
     }
 
     private var leader: Path {

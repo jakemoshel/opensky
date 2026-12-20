@@ -106,7 +106,7 @@ enum Shots {
         case "settings-server": (state.settingsPane, state.decider, state.deciderHealth) = (.overlay, .server, .notRunning)
         case "settings-system": state.settingsPane = .system
         case "settings-logs": state.settingsPane = .logs
-        case "onboarding-chatgpt": state.onboardingStep = 1
+        case "onboarding-chatgpt": (state.brainID, state.onboardingStep) = (BrainCatalog.chatGPT.id, 1)
         case "onboarding-claude": (state.brainID, state.onboardingStep) = ("anthropic", 1)
         default: break
         }

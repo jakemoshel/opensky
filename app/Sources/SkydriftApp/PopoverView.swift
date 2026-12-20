@@ -15,7 +15,6 @@ struct PopoverView: View {
     @State private var expanded = false
     @State private var pickingApp = false
     @State private var backgroundWaits = false
-    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         VStack(spacing: 8) {
@@ -34,6 +33,9 @@ struct PopoverView: View {
         .frame(width: Self.width)
         .buttonStyle(SkyButton())
         .fixedSize(horizontal: false, vertical: true)
+        .task(id: state.brainID) {
+            if state.brainChoice == BrainCatalog.local { state.detectOllama() }
+        }
     }
 
     private var header: some View {
@@ -42,16 +44,8 @@ struct PopoverView: View {
             Text("OpenSkyDrive")
                 .font(Sky.strong)
                 .foregroundStyle(Sky.ink)
-            Image(systemName: "chevron.right")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(Sky.faint)
-            statusBadge
             Spacer(minLength: 0)
-            HStack(spacing: 2) {
-                HeaderAction(symbol: "clock.arrow.circlepath", label: "Tasks") { open(.history) }
-                HeaderAction(symbol: "list.bullet.rectangle", label: "Activity") { openSettings(.logs) }
-                HeaderAction(symbol: "gearshape", label: "Settings") { open(.settings) }
-            }
+            statusBadge
         }
         .padding(.horizontal, 4)
         .frame(height: 26)
@@ -59,12 +53,18 @@ struct PopoverView: View {
 
     @ViewBuilder
     private var statusBadge: some View {
-        if state.canStop {
+        if case .unreachable = state.status {
+            OverlayStatusBadge("Disconnected", tone: .danger)
+        } else if state.session?.working == true || state.voice.state == .transcribing {
             OverlayStatusBadge("Working", tone: .active)
-        } else if case .unreachable = state.status {
-            OverlayStatusBadge("Offline", tone: .danger)
+        } else if state.isOn {
+            OverlayStatusBadge("Listening", tone: .active)
         } else if state.status == .connected {
-            OverlayStatusBadge("Ready", tone: .active)
+            if problem?.action.isEmpty == false {
+                OverlayStatusBadge("Setup needed", tone: .warning)
+            } else {
+                OverlayStatusBadge("Ready", tone: .active)
+            }
         } else {
             OverlayStatusBadge("Connecting", tone: .neutral)
         }
@@ -126,6 +126,9 @@ struct PopoverView: View {
         }
         if !state.permissions.granted.contains(.screen) {
             return Problem(text: "Without Screen Recording, OpenSkyDrive sees nothing.", action: "Allow") { state.permissions.allow(.screen) }
+        }
+        if state.brainChoice == BrainCatalog.local, state.checkedOllama, !state.offlineModelReady {
+            return Problem(text: "Set up a vision model for offline screen requests.", action: "Set up") { openSettings(.models) }
         }
         if case .failed(let why) = state.voice.modelState {
             return Problem(text: "Voice model: \(why)", action: "Retry") { state.voice.prepareModels() }
@@ -206,28 +209,6 @@ struct PopoverView: View {
         .buttonStyle(Pressable())
         .help(quota.map { ["\($0.percent) of your allowance left", $0.resetText()].compactMap { $0 }.joined(separator: ". ") }
               ?? state.model(for: state.brainChoice))
-    }
-}
-
-private struct HeaderAction: View {
-    let symbol: String
-    let label: String
-    let action: () -> Void
-    @State private var hovers = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(hovers ? Sky.ink : Sky.ink2)
-                .frame(width: 26, height: 26)
-                .background(hovers ? Sky.selected : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-        }
-        .buttonStyle(Pressable())
-        .onHover { hovers = $0 }
-        .accessibilityLabel(label)
-        .help(label)
     }
 }
 

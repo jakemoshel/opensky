@@ -94,16 +94,6 @@ struct CommandBar: View {
                     RoundButton(symbol: "arrow.up", tint: Sky.onFill, fill: Sky.live, action: send)
                         .accessibilityLabel("Send")
                         .help("Send, Return")
-                } else {
-                    Circle()
-                        .fill(Sky.selected)
-                        .frame(width: Self.button, height: Self.button)
-                        .overlay {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Sky.faint)
-                        }
-                        .accessibilityHidden(true)
                 }
             }
         }

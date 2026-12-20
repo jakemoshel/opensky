@@ -84,6 +84,7 @@ final class AppState: ObservableObject {
     @Published var signInError: String?
     /// Models Ollama has on this Mac; nil when Ollama does not answer.
     @Published var ollamaModels: [OllamaModel]?
+    @Published private(set) var checkedOllama = false
     @Published private(set) var downloadingOllamaModel = false
     @Published private(set) var ollamaDownloadError: String?
 
@@ -281,6 +282,7 @@ final class AppState: ObservableObject {
         Task {
             let reply = try? await URLSession.shared.data(for: request)
             ollamaModels = reply.map { BrainCatalog.ollamaModels($0.0) }
+            checkedOllama = true
             // The default model is rarely the one that is installed.
             if let found = ollamaModels, let ollama = BrainCatalog.all.first(where: { $0.id == "ollama" }),
                let better = BrainCatalog.ollamaReplacement(for: model(for: ollama), installed: found) {
