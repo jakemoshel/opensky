@@ -6,7 +6,7 @@ from skydrift.safety.gate import Verdict
 from skydrift.server.dispatch import WireGate
 from skydrift.types import Frame
 
-from test_stop_barrier import connected, nack
+from test_stop_barrier import barge, connected, nack
 from test_wake_shortcuts import event
 
 
@@ -208,4 +208,28 @@ def test_denial_or_app_not_installed_never_falls_back_or_replays(monkeypatch, ou
             assert s.generation == 2
         finally:
             await s.close()
+    asyncio.run(run())
+
+
+
+def test_only_a_hard_stop_can_authorize_one_current_explained_correction(monkeypatch):
+    async def run():
+        s, sent = await setup(monkeypatch)
+        try:
+            capture(s)
+            await barge(s, "redirect")
+            await submit(s, stop_id="redirect")
+            assert not any(kind == "error" or kind == "computer.commands" for kind, _ in sent)
+
+            await nack(s, "hard")
+            capture(s, age=2)
+            await submit(s, stop_id="hard")
+            capture(s, seq=11)
+            await submit(s, stop_id="hard")  # cannot retry after the stale view clears
+            errors = [row for kind, row in sent if kind == "error"]
+            assert [row["code"] for row in errors] == ["correction_not_current"]
+            assert all(kind != "computer.commands" for kind, _ in sent)
+        finally:
+            await s.close()
+
     asyncio.run(run())

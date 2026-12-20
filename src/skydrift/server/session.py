@@ -753,7 +753,7 @@ class Session:
                 else:
                     self._prepare_speech(d)
             case "input.speech.correct":
-                self._enqueue_voice_correction(d)
+                await self._enqueue_voice_correction(d)
             case "input.text.append":
                 self._cancel_speech_plan()
                 if self._early_action is not None and self._early_action.shortcut_utterance_id is not None:
@@ -1343,7 +1343,7 @@ class Session:
             and correction.frame.same_view(frame)
         )
 
-    def _enqueue_voice_correction(self, data: dict) -> None:
+    async def _enqueue_voice_correction(self, data: dict) -> None:
         stop_id = self._barrier_stop_id(data.get("stop_id"))
         if stop_id is None or self._voice_correction_ack != (stop_id, self.generation):
             return
@@ -1370,16 +1370,26 @@ class Session:
         correction = VoiceCorrection(text, target, app, pid, display, seq, self.frontmost_since,
                                      replace(frame, meta=dict(frame.meta)))
         if not self._correction_context(correction, self.generation):
+            # This is a well-formed response to the current Stop, not a late
+            # packet. Report the failed handoff once, without replaying it
+            # after the app or display comes back.
+            self._voice_correction_ack = None
+            await self._correction_not_current()
             return
         # Reserving a new generation consumes this ACK for correction purposes,
         # but leaves stop retry deduplication and its original ACK unchanged.
         self._enqueue_utterance({}, explicit=True, voice_correction=correction)
+
+    async def _correction_not_current(self):
+        await self.emit("error", code="correction_not_current", message="Stopped. Repeat the new request.")
 
     async def _run_voice_correction(self, correction: VoiceCorrection, generation: int) -> None:
         def still_current():
             return self._correction_context(correction, generation)
 
         if not still_current():
+            if generation == self.generation:
+                await self._correction_not_current()
             return
         self.bound_app, self.bound_pid = correction.app, correction.pid
         self.focused_is_address_bar = False
@@ -1394,7 +1404,11 @@ class Session:
             [command], generation, request=correction.text, still_current=still_current, protect_confirmation=True,
             foreground_pid=correction.pid,
         )
-        if generation == self.generation and outcomes and outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})"):
+        if generation != self.generation:
+            return
+        if not outcomes:
+            await self._correction_not_current()
+        elif outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})"):
             await self._command_failed(command, APP_NOT_INSTALLED)
 
     def _enqueue_utterance(self, data, *, explicit: bool, voice_correction: VoiceCorrection | None = None):
