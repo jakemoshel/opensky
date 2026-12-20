@@ -141,7 +141,7 @@ import Testing
         #expect(BrainCatalog.choice(id: "gone") == BrainCatalog.local)
         #expect(BrainCatalog.chatGPT.spec(model: "") == "codex:gpt-6.1-terra")
         #expect(BrainCatalog.choice(id: "deepseek").spec(model: " ") == "deepseek:deepseek-flash")
-        #expect(BrainCatalog.choice(id: "ollama").spec(model: "gemma:4b") == "ollama:gemma:4b")
+        #expect(BrainCatalog.choice(id: "ollama") == BrainCatalog.local)
         #expect(Set(BrainCatalog.all.map(\.id)).count == BrainCatalog.all.count)
         let gateway = BrainCatalog.choice(id: "vercel-ai-gateway")
         #expect(gateway.spec(model: "") == "vercel-ai-gateway:moonshotai/kimi-k3.1-pro")
@@ -149,30 +149,6 @@ import Testing
         #expect(BrainCatalog.keyAccounts.contains("TYPESAFE_API_KEY") && BrainCatalog.keyAccounts.contains("SUBQ_API_KEY") && BrainCatalog.keyAccounts.contains("DEEPSEEK_API_KEY"))
         #expect(BrainCatalog.effectiveMode(.drive, brain: BrainCatalog.choice(id: "fake")) == .dryRun)
         #expect(BrainCatalog.effectiveMode(.drive, brain: BrainCatalog.chatGPT) == .drive)
-        #expect(BrainCatalog.ollamaModels(Data(#"{"models":[{"name":"a:1"},{"name":"b"}]}"#.utf8)).map(\.name) == ["a:1", "b"])
-        #expect(BrainCatalog.ollamaModels(Data("<html>".utf8)).isEmpty)
-    }
-
-    @Test func onlyOllamaModelsThatReadImagesArePicked() {
-        for m in ["qwen3-vl:2b", "qwen2.5vl:7b", "LLaVA:13b", "llama3.2-vision", "minicpm-v:8b", "pixtral", "moondream", "gemma3:4b", "hf.co/org/Qwen3-VL-GGUF"] {
-            #expect(BrainCatalog.readsImages(m), "\(m)")
-        }
-        for m in ["llama3.2", "llama3.2:3b", "qwen2.5:7b", "gemma3:1b", "vlad/mistral", ""] { #expect(!BrainCatalog.readsImages(m), "\(m)") }
-        // What Ollama itself says about a model wins over its name.
-        let tags = #"""
-        {"models": [{"name": "embeddinggemma-2", "capabilities": ["vision", "embedding"]}, {"name": "qwen2.5vl-text", "capabilities": ["completion"]},
-                    {"name": "qwen3.5:9b", "capabilities": ["completion", "vision"]}, {"name": "gemma4", "capabilities": ["vision", "completion"]},
-                    {"name": "llava:7b"}, {"name": "llama3.2"}]}
-        """#
-        #expect(BrainCatalog.ollamaModels(Data(tags.utf8)).map(\.readsImages) == [false, false, true, true, true, false])
-        let missing = BrainCatalog.choice(id: "ollama").defaultModel
-        func installed(_ names: String...) -> [OllamaModel] { names.map { OllamaModel(name: $0) } }
-        let cloud = #"{"models":[{"name":"qwen3-vl:cloud"},{"name":"vision:8b","remote_host":"https://ollama.com"},{"name":"qwen3-vl:2b"}]}"#
-        #expect(BrainCatalog.ollamaModels(Data(cloud.utf8)).map(\.name) == [missing])
-        #expect(missing == "qwen3-vl:2b")
-        #expect(BrainCatalog.ollamaReplacement(for: missing, installed: installed("llama3.2", "llava:7b")) == "llava:7b")
-        #expect(BrainCatalog.ollamaReplacement(for: missing, installed: installed("llama3.2", "qwen2.5:7b")) == nil)
-        #expect(BrainCatalog.ollamaReplacement(for: missing, installed: installed("llava:7b", missing)) == nil)
     }
 
     // MARK: Overlay color by voice
@@ -235,6 +211,15 @@ import Testing
         }
     }
 
+    @Test func selectedCloudBackupSurvivesRelaunch() {
+        withState { state in
+            let gateway = BrainCatalog.choice(id: "vercel-ai-gateway")
+            state.select(brain: gateway)
+            let relaunched = AppState(defaults: state.defaults, history: nil)
+            #expect(relaunched.brainChoice == gateway)
+        }
+    }
+
     @Test func relaunchStartsLocalWithCloudModelsAlreadyConfigured() {
         withState { previous in
             let defaults = previous.defaults
@@ -254,7 +239,8 @@ import Testing
     @Test func claudeStartsWithOpusAndNeedsAKey() {
         withState { s in
             s.brainID = BrainCatalog.claude.id
-            #expect(s.providerSpec == "anthropic:claude-opus-5-5")
+            #expect(s.model(for: BrainCatalog.claude) == "claude-opus-5-5")
+            #expect(s.providerSpec == "none:")
             #expect(s.missingKey == "Claude needs an API key.")
         }
     }

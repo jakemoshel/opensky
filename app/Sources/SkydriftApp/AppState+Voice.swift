@@ -60,9 +60,9 @@ extension AppState {
         }
         voice.onNote = { AppLog.shared.write($0) }
         voice.onSpeechStarted = { [weak self] app in self?.speechStarted(app) }
-        voice.onSpeechPreview = { [weak self] text, app, stable, gateOnly, focus in
+        voice.onSpeechPreview = { [weak self] text, app, stable, _, focus in
             guard let self, !self.answering else { return }
-            self.session?.sendSpeechPreview(text, app: app, stablePrefix: stable, gateOnly: gateOnly, focus: focus)
+            self.session?.sendSpeechPreview(text, app: app, stablePrefix: stable, gateOnly: true, focus: focus)
         }
         voice.onSpeechPreviewCancelled = { [weak self] in self?.session?.cancelSpeechPreview() }
         voice.onTranscript = { [weak self] text, context, ax in self?.transcribed(text, context, ax) }

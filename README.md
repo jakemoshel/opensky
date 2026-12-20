@@ -73,7 +73,7 @@ Reopen OpenSkyDiver, use the English speech model, and select **Hold to talk**. 
 
 ## Run offline
 
-OpenSkyDiver starts in **Kinglet** mode. Set up Phonon Nano and the local Kinglet server using the [local model setup](docs/decision-models.md#kinglet-2b-on-apple-silicon). The Local Gate Model decides when a supported request is ready, Kinglet handles bounded screen decisions, and built-in rules check actions. Requests outside those capabilities end with a message.
+OpenSkyDiver starts in **Kinglet** mode. Set up Phonon Nano and the local Kinglet server using the [local model setup](docs/decision-models.md#kinglet-2b-on-apple-silicon). The Local Gate Model decides when a supported request is ready, Kinglet handles bounded screen decisions, and built-in rules check actions. An optional cloud backup can handle finalized requests that need more than the local actions can do.
 
 ## Use the plan you have
 
@@ -84,7 +84,7 @@ OpenSkyDiver starts in **Kinglet** mode. Set up Phonon Nano and the local Kingle
 | Claude Max, Ultra, or Team | Your monthly API credits, with an API key |
 | Google Antigravity | The Antigravity CLI uses Skydrift as its tool. One command |
 | An API key | OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, or Vercel AI Gateway |
-| None of these | A local model through [Ollama](https://ollama.com/). Nothing leaves your Mac |
+| Kinglet | Supported local actions without a cloud backup |
 
 To connect your own agent, run its line from this folder:
 

@@ -43,7 +43,7 @@ def test_doctor_all_good(monkeypatch):
 def test_doctor_explains_missing_permissions_and_keys(monkeypatch):
     _clear_keys(monkeypatch)
     perms = [("Screen Recording", "MISSING", ""), ("Accessibility", "ok", ""), ("Microphone", "DENIED", "")]
-    fixes = doctor_fixes(perms, set(), set(), Config(), host_app="Terminal")
+    fixes = doctor_fixes(perms, set(), set(), Config(provider="openrouter:example"), host_app="Terminal")
     text = "\n".join(fixes)
     assert len(fixes) == 3
     assert "Screen Recording is off" in text and "turn on Terminal" in text

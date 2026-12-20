@@ -25,7 +25,7 @@ final class AppState: ObservableObject {
         }
     }
     @Published var liveVideo: Bool
-    @Published var brainID: String
+    @Published var brainID: String { didSet { defaults.set(brainID, forKey: "backupActionModel") } }
     /// The model picked for each brain; a missing one means the default.
     @Published var models: [String: String] { didSet { defaults.set(models, forKey: "models") } }
     @Published var brainURL: String { didSet { defaults.set(brainURL, forKey: "brainURL") } }
@@ -82,15 +82,7 @@ final class AppState: ObservableObject {
     @Published var account: ChatGPTAccount?
     @Published var signingIn = false
     @Published var signInError: String?
-    /// Models Ollama has on this Mac; nil when Ollama does not answer.
-    @Published var ollamaModels: [OllamaModel]?
-    @Published private(set) var checkedOllama = false
-    @Published private(set) var downloadingOllamaModel = false
-    @Published private(set) var ollamaDownloadError: String?
 
-    var offlineModelReady: Bool {
-        ollamaModels?.contains { $0.name == model(for: BrainCatalog.choice(id: "ollama")) && $0.readsImages } == true
-    }
     /// What the local decision server answered; nil while asking.
     @Published var deciderHealth: DecisionHealth?
     @Published var request: Request?
@@ -152,7 +144,7 @@ final class AppState: ObservableObject {
         mode = target != nil && defaults.string(forKey: "mode") == InputMode.background.rawValue ? .background : .drive
         asksFirst = defaults.object(forKey: "asksFirst") as? Bool ?? true
         liveVideo = false
-        brainID = BrainCatalog.local.id
+        brainID = BrainCatalog.choice(id: defaults.string(forKey: "backupActionModel")).id
         models = defaults.dictionary(forKey: "models") as? [String: String] ?? [:]
         brainURL = defaults.string(forKey: "brainURL") ?? Skydrift.defaultBrainURL
         autoStartBrain = defaults.object(forKey: "autoStartBrain") as? Bool ?? true
@@ -227,7 +219,10 @@ final class AppState: ObservableObject {
         return first
     }
 
-    var providerSpec: String { brainChoice.spec(model: model(for: brainChoice)) }
+    var providerSpec: String {
+        guard missingKey == nil else { return BrainCatalog.local.spec(model: "") }
+        return brainChoice.spec(model: model(for: brainChoice))
+    }
 
     /// Plain words when a key is missing, nil when the brain can work.
     var missingKey: String? {
@@ -274,52 +269,6 @@ final class AppState: ObservableObject {
         guard name != model(for: brain) else { return }
         models[brain.id] = name.isEmpty || name == brain.defaultModel && brain != BrainCatalog.chatGPT ? nil : name
         if brain == brainChoice { restartBrain() }
-    }
-
-    func detectOllama() {
-        guard !isSample else { return }
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/tags")!)
-        request.timeoutInterval = 2
-        Task {
-            let reply = try? await URLSession.shared.data(for: request)
-            ollamaModels = reply.map { BrainCatalog.ollamaModels($0.0) }
-            checkedOllama = true
-            // The default model is rarely the one that is installed.
-            if let found = ollamaModels, let ollama = BrainCatalog.all.first(where: { $0.id == "ollama" }),
-               let better = BrainCatalog.ollamaReplacement(for: model(for: ollama), installed: found) {
-                models["ollama"] = better
-                if brainID == "ollama" { restartBrain() }
-            }
-        }
-    }
-
-    func downloadOllamaModel() {
-        guard !isSample, ollamaModels != nil, !offlineModelReady, !downloadingOllamaModel else { return }
-        downloadingOllamaModel = true
-        ollamaDownloadError = nil
-        let model = BrainCatalog.choice(id: "ollama").defaultModel
-        Task {
-            defer { downloadingOllamaModel = false }
-            var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/pull")!)
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try? JSONEncoder().encode(["model": model])
-            do {
-                let (bytes, response) = try await URLSession.shared.bytes(for: request)
-                guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-                for try await line in bytes.lines {
-                    guard let result = try? JSONDecoder().decode([String: JSONValue].self, from: Data(line.utf8)) else { continue }
-                    if result["error"]?.string != nil { throw URLError(.cannotDecodeContentData) }
-                    if result["status"]?.string == "success" {
-                        detectOllama()
-                        return
-                    }
-                }
-                throw URLError(.networkConnectionLost)
-            } catch {
-                ollamaDownloadError = "Download interrupted. Check your connection and try again."
-            }
-        }
     }
 
     /// Start the installed local decision model when the brain will ask it, and
