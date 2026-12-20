@@ -43,6 +43,19 @@ public enum ModelCallLog {
         public let images: Int?
     }
 
+    /// Synthetic display rows for the native screenshot harness, never read from disk.
+    public static let screenshotEntries: [Entry] = [
+        .init(id: "fixture-decision", date: nil, location: .local, model: "Example text decider",
+              operation: "decision", outcome: "ok", fallbackReason: nil, milliseconds: 34,
+              firstTokenMilliseconds: nil, inputTokens: nil, outputTokens: nil, cachedInputTokens: nil, images: 0),
+        .init(id: "fixture-vision", date: nil, location: .local, model: "Example vision decider",
+              operation: "screen_target", outcome: "fallback", fallbackReason: .lowConfidence, milliseconds: 165,
+              firstTokenMilliseconds: nil, inputTokens: nil, outputTokens: nil, cachedInputTokens: nil, images: 1),
+        .init(id: "fixture-planner", date: nil, location: .cloud, model: "Example cloud planner",
+              operation: "plan", outcome: "ok", fallbackReason: nil, milliseconds: 713,
+              firstTokenMilliseconds: 285, inputTokens: 960, outputTokens: 44, cachedInputTokens: 320, images: 1),
+    ]
+
     private struct SessionHeader: Decodable {
         var type: String
         var at: Double?

@@ -42,6 +42,7 @@ struct LogsPane: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .task {
             if isSample {
+                entries = ModelCallLog.screenshotEntries
                 loaded = true
                 return
             }

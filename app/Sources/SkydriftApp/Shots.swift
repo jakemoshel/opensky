@@ -104,7 +104,13 @@ enum Shots {
             (state.settingsPane, state.brainID, state.savedKeys) = (.models, "deepseek", [])
         case "settings-overlay": state.settingsPane = .overlay
         case "settings-server": (state.settingsPane, state.decider, state.deciderHealth) = (.overlay, .server, .notRunning)
-        case "settings-system": state.settingsPane = .system
+        case "settings-system":
+            state.settingsPane = .system
+            let example = Data("""
+            {"session":"fixture","model_configuration":{"planner":"non_loopback","text_decider":"loopback",
+             "timing":"not_configured","vision":"loopback"}}
+            """.utf8)
+            state.modelConfiguration = (try? JSONDecoder().decode(SessionCreated.self, from: example))?.modelConfiguration
         case "settings-logs": state.settingsPane = .logs
         case "onboarding-chatgpt": state.onboardingStep = 1
         case "onboarding-claude": (state.brainID, state.onboardingStep) = ("anthropic", 1)
