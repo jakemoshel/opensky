@@ -82,7 +82,7 @@ extension ClientSession {
             return true
         }
         if hasVoiceInterruptibleWork, SpokenRunStop.isLeadingNo(text), let speech = deliberateSpeech,
-           supportsStopBarrier, connection.isOpen, config.mode == .drive, config.driveConsent,
+           supportsVoiceCorrectionShortcut, connection.isOpen, config.mode == .drive, config.driveConsent,
            config.targetApp == nil, let mapping = latest, mapping.display.id == captureDisplay,
            utteranceApp()?.pid == speech.app.pid, let frame = history.latest,
            clock.now() - frame.ts <= Self.correctionFrameAge {
@@ -112,12 +112,12 @@ extension ClientSession {
             return true
         }
         guard correction.accepts(context),
-              let appName = SpokenRunStop.correctionApp(text), hasCurrentCorrectionView(correction) else {
+              let replacement = SpokenRunStop.correctionShortcut(text), hasCurrentCorrectionView(correction) else {
             rejectSpokenCorrection()
             return true
         }
         correction.receivedFinal = true
-        correction.appToOpen = appName
+        correction.shortcut = replacement
         spokenCorrection = correction
         stopVoice?()  // the microphone is not retained during ACK or focus verification
         if correction.acknowledged, stopBarrier.pendingID == nil {
@@ -133,7 +133,7 @@ extension ClientSession {
     func resolveSpokenCorrection(_ id: UUID) {
         guard let correction = spokenCorrection, correction.id == id,
               correction.acknowledged, stopBarrier.pendingID == nil, correction.receivedFinal,
-              let appName = correction.appToOpen, hasCurrentCorrectionView(correction) else {
+              let replacement = correction.shortcut, hasCurrentCorrectionView(correction) else {
             return rejectSpokenCorrection()
         }
         let pid = correction.app.pid
@@ -142,13 +142,21 @@ extension ClientSession {
             DispatchQueue.main.async {
                 guard let self, self.spokenCorrection?.id == id else { return }
                 guard self.stopBarrier.pendingID == nil, Self.isSafeCorrectionFocus(focus),
-                      self.hasCurrentCorrectionView(correction) else {
+                      self.hasCurrentCorrectionView(correction), let frame = self.history.latest else {
                     return self.rejectSpokenCorrection()
                 }
                 self.spokenCorrection = nil
                 self.deliberateSpeech = nil
-                // A new explicit request, not a replay of the stopped final.
-                self.sendText("open \(appName)", app: correction.app)
+                self.executor.bind(to: correction.app.pid)
+                self.followDisplay(of: correction.app.pid)
+                self.resumeInput()
+                self.publishState(force: true)
+                // Typed routing applies user aliases and can fall back to a
+                // planner. A protected correction must do neither.
+                self.send(EventType.inputSpeechCorrect, SpeechCorrection(
+                    text: replacement, stopID: correction.stopID, app: correction.app.name,
+                    pid: Int(correction.app.pid), display: correction.mapping.display.id, frame: frame.seq
+                ))
             }
         }
     }
@@ -172,7 +180,7 @@ extension ClientSession {
     private static let correctionFrameAge = 1.5
 
     private func hasCurrentCorrectionView(_ correction: ProtectedSpokenCorrection) -> Bool {
-        guard supportsStopBarrier, connection.isOpen, stopped,
+        guard supportsVoiceCorrectionShortcut, connection.isOpen, stopped,
               utteranceApp() == correction.app, Apps.frontmost?.processIdentifier == correction.app.pid,
               latest == correction.mapping, captureDisplay == correction.mapping.display.id,
               let frame = history.latest, frame.seq >= correction.frame else { return false }
@@ -344,7 +352,7 @@ struct ProtectedSpokenCorrection: Sendable {
     let stopID: String
     var acknowledged = false
     var receivedFinal = false
-    var appToOpen: String?
+    var shortcut: String?
 
     func accepts(_ context: VoiceContext) -> Bool {
         !receivedFinal && context.deliberate && context.utteranceID == utteranceID && context.app == app
@@ -375,18 +383,22 @@ enum SpokenRunStop {
         text.range(of: "(?i)" + lead + stop, options: .regularExpression) != nil
     }
 
-    static func correctionApp(_ text: String) -> String? {
+    static func correctionShortcut(_ text: String) -> String? {
         let words = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
             .split(whereSeparator: \.isWhitespace)
         // Refuse arbitrary apps, URLs, missing terminal «instead», and tails.
-        guard words.count == 4, words[0] == "no" || words[0] == "no,", words[1] == "open",
+        guard words.count == 4, words[0] == "no" || words[0] == "no,",
               ["instead", "instead.", "instead!", "instead?"].contains(String(words[3])) else { return nil }
+        if words[1] == "scroll" && (words[2] == "up" || words[2] == "down") {
+            return "scroll \(words[2])"
+        }
+        guard words[1] == "open" else { return nil }
         switch words[2] {
-        case "calculator": return "Calculator"
-        case "calendar": return "Calendar"
-        case "finder": return "Finder"
-        case "notes": return "Notes"
-        case "textedit": return "TextEdit"
+        case "calculator": return "open Calculator"
+        case "calendar": return "open Calendar"
+        case "finder": return "open Finder"
+        case "notes": return "open Notes"
+        case "textedit": return "open TextEdit"
         default: return nil
         }
     }

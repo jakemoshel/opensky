@@ -160,4 +160,18 @@ import Testing
         let encoded = try JSONValue.from(withWords)
         #expect(encoded["custom_words"] == ["Diya": "Dia"])
     }
+    @Test func voiceCorrectionHasOnlyItsExplicitLiteralAndBoundContext() throws {
+        let correction = SpeechCorrection(text: "scroll up", stopID: "fixture-stop", app: "Notes",
+                                          pid: 92, display: 3, frame: 19)
+        let data = try JSONValue.from(correction)
+        #expect(EventType.inputSpeechCorrect == "input.speech.correct")
+        #expect(data == .object([
+            "text": .string("scroll up"), "stop_id": .string("fixture-stop"), "app_name": .string("Notes"),
+            "app_pid": .number(92), "display": .number(3), "frame_seq": .number(19)
+        ]))
+        let state = ClientState(held: [], frontmostApp: "Notes", pointerX: 10, pointerY: 20, frontmostPID: 92)
+        let payload = try JSONValue.from(state)
+        #expect(payload["frontmost_pid"] == .number(92))
+    }
+
 }

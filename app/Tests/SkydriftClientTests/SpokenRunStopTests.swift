@@ -58,14 +58,33 @@ import Testing
                       ("no, open Calendar instead?", "Calendar")])
     func acceptsOnlyTheExactAllowlistedReplacement(_ phrase: String, _ name: String) {
         #expect(SpokenRunStop.isLeadingNo(phrase))
-        #expect(SpokenRunStop.correctionApp(phrase) == name)
+        #expect(SpokenRunStop.correctionShortcut(phrase) == "open \(name)")
     }
 
     @Test(arguments: ["no", "no, stop", "no, open Notes", "no, open Safari instead",
                       "no, open Notes instead and type hello", "no, switch to Notes instead",
                       "no, open https://example.com instead", "write: no, open Notes instead"])
     func doesNotConvertOtherStopsIntoNewActions(_ phrase: String) {
-        #expect(SpokenRunStop.correctionApp(phrase) == nil)
+        #expect(SpokenRunStop.correctionShortcut(phrase) == nil)
+    }
+
+    @Test(arguments: [("No, scroll up instead", "scroll up"), ("no scroll down instead.", "scroll down")])
+    func acceptsOneLiteralScrollReplacement(_ phrase: String, _ command: String) {
+        #expect(SpokenRunStop.isLeadingNo(phrase))
+        #expect(SpokenRunStop.correctionShortcut(phrase) == command)
+    }
+
+    @MainActor @Test func advertisesOnlyTheNegotiatedCorrectionPath() throws {
+        let session = ClientSession(config: SessionConfig())
+        for (barrier, correction, expected) in [(true, true, true), (true, false, false), (false, true, false)] {
+            let data: JSONValue = .object([
+                "session": .string("fixture"),
+                "stop_barrier": .bool(barrier),
+                "voice_correction_shortcut": .bool(correction)
+            ])
+            session.handle(Envelope(type: EventType.sessionCreated, ts: 0, data: data))
+            #expect(session.supportsVoiceCorrectionShortcut == expected)
+        }
     }
 
     private func protection() -> ProtectedSpokenCorrection {

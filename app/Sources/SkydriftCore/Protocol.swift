@@ -5,6 +5,7 @@ public enum EventType {
     // client -> brain
     public static let sessionCreate = "session.create"
     public static let inputTextAppend = "input.text.append"
+    public static let inputSpeechCorrect = "input.speech.correct"
     public static let inputAudioEnd = "input.audio.end"
     public static let commandResults = "computer.command.results"
     public static let inputNack = "computer.input.nack"
@@ -385,13 +386,15 @@ public struct ClientState: Codable, Equatable, Sendable {
     public struct Focus: Codable, Equatable, Sendable { public var role: String; public var title: String }
     public var held: [String]
     public var frontmost_app: String?
+    public var frontmost_pid: Int?
     public var pointer: Point
     public var ax_focus: Focus?
     public var custom_words: [String: String]?
     public init(held: [String], frontmostApp: String?, pointerX: Double, pointerY: Double, axFocus: (role: String, title: String)? = nil,
-                customWords: [String: String]? = nil) {
+                customWords: [String: String]? = nil, frontmostPID: Int? = nil) {
         self.held = held
         self.frontmost_app = frontmostApp
+        self.frontmost_pid = frontmostPID
         self.pointer = Point(x: pointerX, y: pointerY)
         self.ax_focus = axFocus.map { Focus(role: $0.role, title: $0.title) }
         self.custom_words = customWords.map(CustomWords.sanitize)
@@ -424,6 +427,25 @@ public struct FrameMeta: Codable, Equatable, Sendable {
     }
 }
 
+/// Only the server's negotiated, literal correction path accepts this.
+public struct SpeechCorrection: Codable, Equatable, Sendable {
+    public var text: String
+    public var stop_id: String
+    public var app_name: String
+    public var app_pid: Int
+    public var display: UInt32
+    public var frame_seq: UInt32
+
+    public init(text: String, stopID: String, app: String, pid: Int, display: UInt32, frame: UInt32) {
+        self.text = text
+        self.stop_id = stopID
+        self.app_name = app
+        self.app_pid = pid
+        self.display = display
+        self.frame_seq = frame
+    }
+}
+
 // MARK: - Typed payloads (brain -> client)
 
 public struct SessionCreated: Codable, Equatable, Sendable {
@@ -436,6 +458,7 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     public var wake_shortcut_preview: Bool?
     public var held_shortcut_preview: Bool?
     public var stop_barrier: Bool?
+    public var voice_correction_shortcut: Bool?
     public var model_configuration: JSONValue?
 
     public var modelConfiguration: ModelRoutingConfiguration? {

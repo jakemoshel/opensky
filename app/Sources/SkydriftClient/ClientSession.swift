@@ -72,6 +72,7 @@ public final class ClientSession {
     public private(set) var supportsWakeShortcutPreview = false
     public private(set) var supportsHeldShortcutPreview = false
     var supportsStopBarrier = false
+    var supportsVoiceCorrectionShortcut = false
     var stopBarrier = StopBarrier()
     private var queuedAfterStop: DeferredAfterStop?
     private var queuedAfterStopID: UUID?
@@ -263,6 +264,7 @@ public final class ClientSession {
         queuedAfterStop = nil
         queuedAfterStopID = nil
         supportsStopBarrier = false
+        supportsVoiceCorrectionShortcut = false
         captureSends.reset()
         captureSendEpoch = UUID()
         let displays = Displays.all().map(Displays.info)
@@ -600,8 +602,10 @@ public final class ClientSession {
         let frontName = Self.reportedFrontmost(name: front?.localizedName, pid: front?.processIdentifier,
                                                hasTarget: config.targetApp != nil, targetPID: targetPID)
         let words: [String: String]? = !_customWords.isEmpty ? _customWords : (clearedCustomWords ? [:] : nil)
+        let frontPID = supportsVoiceCorrectionShortcut && frontName != nil
+            ? front.map { Int($0.processIdentifier) } : nil
         let s = ClientState(held: executor.held.names, frontmostApp: frontName, pointerX: p.x.rounded(), pointerY: p.y.rounded(),
-                            customWords: words)
+                            customWords: words, frontmostPID: frontPID)
         // Only on change, and the pointer only coarsely, to keep traffic low.
         var coarse = s
         coarse.pointer = .init(x: (p.x / 50).rounded() * 50, y: (p.y / 50).rounded() * 50)
@@ -613,6 +617,7 @@ public final class ClientSession {
     func statePayload(_ s: ClientState) -> JSONValue {
         guard case .object(var o)? = try? JSONValue.from(s) else { return [:] }
         o["drive_consent"] = .bool(config.driveConsent)
+        if supportsVoiceCorrectionShortcut && s.frontmost_pid == nil { o["frontmost_pid"] = .null }
         if !customInstructions.isEmpty { o["custom_instructions"] = .string(customInstructions) }
         if s.custom_words == nil {
             if !_customWords.isEmpty {
@@ -636,6 +641,7 @@ public final class ClientSession {
                 supportsWakeShortcutPreview = c.wake_shortcut_preview == true
                 supportsHeldShortcutPreview = c.held_shortcut_preview == true
                 supportsStopBarrier = c.stop_barrier == true
+                supportsVoiceCorrectionShortcut = supportsStopBarrier && c.voice_correction_shortcut == true
                 events.connected(c)
             }
         case EventType.stopAck:
