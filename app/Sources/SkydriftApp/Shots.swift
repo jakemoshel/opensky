@@ -129,6 +129,11 @@ enum Shots {
         case "settings-system":
             state.settingsPane = .system
             state.modelConfiguration = modelConfiguration
+            rest(state)
+            // A normal titled window can be clamped to the runner's screen.
+            // Give the scroll content a fixed canvas to show its lower rows.
+            return bare(SettingsView(state: state)
+                .frame(width: SettingsView.size.width, height: 1000))
         case "settings-logs": state.settingsPane = .logs
         case "onboarding-chatgpt": state.onboardingStep = 1
         case "onboarding-claude": (state.brainID, state.onboardingStep) = ("anthropic", 1)
@@ -136,10 +141,8 @@ enum Shots {
         }
         let kind = AppWindow(rawValue: name.split(separator: "-").first.map(String.init) ?? "") ?? .settings
         let w = kind.make(state: state, open: { _ in }, close: {})
-        // Keep the ordinary settings above the diagnostics in frame. PNG rendering
-        // caches the whole window, so this does not depend on the display height.
-        if name == "settings-system" || name == "settings-models" {
-            w.setContentSize(NSSize(width: SettingsView.size.width, height: name == "settings-system" ? 1000 : 700))
+        if name == "settings-models" {
+            w.setContentSize(NSSize(width: SettingsView.size.width, height: 700))
         }
         return w
     }

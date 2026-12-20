@@ -591,7 +591,7 @@ private struct VoiceFastPathsCard: View {
                 Hairline()
                 modelRow("Planner", note: "Used when a task needs a generated plan.", status: models.planner)
                 Hairline()
-                Text("Configuration only. Loopback means on the brain’s host, not proof of offline inference. See Model Logs for actual calls. Exact shortcuts may need no model.")
+                Text("Configuration only. Loopback means on the brain’s host, not proof of offline inference. See Model Logs for actual calls. Exact shortcuts can run without a planner.")
                     .font(Sky.small).foregroundStyle(Sky.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
