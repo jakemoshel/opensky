@@ -24,7 +24,11 @@ extension ClientSession {
         voice.onShortcutPreviewInvalidated = { [weak self] id, deliberate, app in
             self?.invalidateShortcutPreview(utteranceID: id, deliberate: deliberate, app: app)
         }
-        voice.interruptibleWorkActive = { [weak self] in self?.hasVoiceInterruptibleWork == true }
+        voice.interruptibleWorkActive = { [weak self] in
+            guard let self else { return false }
+            return self.hasVoiceInterruptibleWork || self.spokenCorrection != nil
+        }
+        voice.onControlPartial = { [weak self] text in self?.consumeSpokenPartialStop(text) == true }
         voice.onWakeShortcutPreview = { [weak self] text, app, focus, id in
             self?.sendWakeShortcutPreview(text, app: app, focus: focus, utteranceID: id) == true
         }

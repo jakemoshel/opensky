@@ -106,6 +106,19 @@ import Testing
         #expect(final == "Open Notes and then find my note")
     }
 
+    @Test func localControlIsAvailableWithoutDisplayAndConsumesThePartial() async {
+        let e = await engine(.holdToTalk, partials: false)
+        var controls: [String] = []
+        var previews: [String] = []
+        e.interruptibleWorkActive = { true }
+        e.onControlPartial = { controls.append($0); return true }
+        e.onSpeechPreview = { text, _, _, _, _ in previews.append(text) }
+        fakes.say([loud])
+        await fakes.wait("local control") { controls.count == 1 }
+        #expect(log.finals.isEmpty && log.partials.isEmpty && previews.isEmpty)
+        e.turnOff()
+    }
+
     @Test func withoutAListenerNothingExtraIsTranscribed() async {
         let e = await engine(partials: false)
         fakes.say(Array(repeating: loud, count: 12) + [quiet, quiet])

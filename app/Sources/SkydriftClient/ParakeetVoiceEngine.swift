@@ -162,8 +162,10 @@ public final class ParakeetVoiceEngine: ObservableObject {
     public var onSpeechStarted: ((BoundApp?) -> Void)?
     public var onTranscript: ((String, VoiceContext, AXResult?) -> Void)?
     /// The words so far, while the user still speaks. For display only: they
-    /// change until `onTranscript` brings the final ones. Nil costs nothing.
+    /// change until `onTranscript` brings the final ones.
     public var onPartial: ((String) -> Void)?
+    /// A local interruption consumes the partial before it can reach a preview.
+    public var onControlPartial: ((String) -> Bool)?
     /// Sends an Earlybird preview only during a deliberate utterance.
     public var onSpeechPreview: ((String, BoundApp?, String, Bool, FocusedElement) -> Void)?
     public var onSpeechPreviewCancelled: (() -> Void)?
@@ -527,14 +529,17 @@ public final class ParakeetVoiceEngine: ObservableObject {
     /// Show what was said so far, unless the model is busy or the utterance is
     /// too long to keep up with. Failures are silent: the final one reports them.
     private func transcribePartial() {
-        guard onPartial != nil, partial == nil, transcribing == 0, let models,
+        guard partial == nil, transcribing == 0, let models,
               let u = utterance, u.samples.count <= Self.maxPartialSamples else { return }
         let usesNano = version == .phononNano
         let wakeEnabled = !u.deliberate && onWakeShortcutPreview != nil && wakeShortcutsAvailable()
         let heldEnabled = u.deliberate && onHeldShortcutPreview != nil && heldShortcutsAvailable()
+        let checkStop = onControlPartial != nil && interruptibleWorkActive()
+        guard onPartial != nil || checkStop || wakeEnabled || heldEnabled ||
+                (u.deliberate && onSpeechPreview != nil) else { return }
         // Keep the normal cadence for ambient speech. Once a wake phrase is
         // visible, sample each audio chunk to confirm the command sooner.
-        let step = usesNano || heldEnabled || interruptibleWorkActive() || (wakeEnabled && u.wakeAddressed)
+        let step = usesNano || heldEnabled || checkStop || (wakeEnabled && u.wakeAddressed)
             ? VoiceAudio.chunk : models.earlybird == nil ? Self.partialStep : Self.earlybirdStep
         guard u.samples.count - u.partialSamples >= step else { return }
         utterance?.partialSamples = u.samples.count
@@ -570,8 +575,9 @@ public final class ParakeetVoiceEngine: ObservableObject {
                 self.utterance?.latestPartial = text
                 self.utterance?.confidentPreview = nil
             }
+            if self.onControlPartial?(text) == true { return }
             self.onPartial?(text)
-            // onPartial can synchronously hard-stop and clear this utterance.
+            // A callback can synchronously clear this utterance.
             guard self.utterance?.id == u.id, self.cancelEpoch == epoch, !Task.isCancelled else { return }
             if wakeEnabled || heldEnabled {
                 let candidate = WakeShortcutSpeech.candidate(text, deliberate: heldEnabled)

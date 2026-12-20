@@ -61,12 +61,8 @@ extension AppState {
         }
         voice.onNote = { AppLog.shared.write($0) }
         voice.onSpeechStarted = { [weak self] app in self?.speechStarted(app) }
-        // A local abort is allowed to stop an ongoing run on partial speech.
-        // Ordinary partials remain display-only here.
-        voice.onPartial = { [weak self] text in
-            guard let self, self.session?.consumeSpokenPartialStop(text) != true else { return }
-            self.overlay.model.partialTranscript(text)
-        }
+        // Local control is handled by the attached session before display.
+        voice.onPartial = { [weak self] text in self?.overlay.model.partialTranscript(text) }
         voice.onSpeechPreview = { [weak self] text, app, stable, gateOnly, focus in
             guard let self, !self.answering else { return }
             self.session?.sendSpeechPreview(text, app: app, stablePrefix: stable, gateOnly: gateOnly, focus: focus)
@@ -80,7 +76,6 @@ extension AppState {
         voice.onShortcutPreviewInvalidated = { [weak self] id, deliberate, app in
             self?.session?.invalidateShortcutPreview(utteranceID: id, deliberate: deliberate, app: app)
         }
-        voice.interruptibleWorkActive = { [weak self] in self?.session?.hasVoiceInterruptibleWork == true }
         voice.onWakeShortcutPreview = { [weak self] text, app, focus, id in
             guard let self, !self.answering else { return false }
             return self.session?.sendWakeShortcutPreview(text, app: app, focus: focus, utteranceID: id) == true
