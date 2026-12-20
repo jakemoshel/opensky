@@ -1,5 +1,7 @@
 # OpenSkyDrive responsiveness: what to measure
 
+The capture sender holds at most one screenshot pair in flight and one fresh waiting frame. It does not queue speech or control messages behind a list of obsolete screenshots. A frame already on the socket still has to finish.
+
 A good interaction isn't one number. Measure **time to first intended action**, **time from a new instruction to cancellation**, and **time from last action to a finished result** separately. A cursor or overlay update is not proof that macOS performed the action.
 
 ## Expected paths

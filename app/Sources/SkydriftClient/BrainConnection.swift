@@ -68,11 +68,9 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
     /// Hand off a JPEG and its metadata as an ordered pair on the same socket.
     /// A capture slot is not released until both messages have finished.
     /// Ctrl/Stop, state and audio use the ordinary send path.
-    func sendCapture(_ frame: MediaFrame, metadata: Envelope, completed: @escaping (Bool) -> Void) {
-        guard let socket = task, let text = try? metadata.encoded() else {
-            completed(false)
-            return
-        }
+    @discardableResult
+    func sendCapture(_ frame: MediaFrame, metadata: Envelope, completed: @escaping (Bool) -> Void) -> Bool {
+        guard let socket = task, let text = try? metadata.encoded() else { return false }
         final class Result: @unchecked Sendable {
             let lock = NSLock()
             private var error: Error?
@@ -114,6 +112,7 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
                 completed(true)
             }
         }
+        return true
     }
 
     private func receive(on socket: URLSessionWebSocketTask) {

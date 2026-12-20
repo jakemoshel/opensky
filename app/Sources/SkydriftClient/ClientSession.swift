@@ -555,7 +555,7 @@ public final class ClientSession {
         }
         let frame = MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg)
         let meta = Envelope(type: EventType.mediaFrameMeta, session: sessionID, ts: clock.now(), data: data)
-        connection.sendCapture(frame, metadata: meta) { [weak self] sent in
+        let accepted = connection.sendCapture(frame, metadata: meta) { [weak self] sent in
             guard let self, self.captureSendEpoch == epoch else { return }
             guard sent, self.connection.isOpen else {
                 self.captureSends.reset()
@@ -563,6 +563,7 @@ public final class ClientSession {
             }
             if let next = self.captureSends.completed() { self.sendCapturePair(next) }
         }
+        guard accepted else { captureSends.reset(); return }
         remember(f)
         events.frame(f)
     }
