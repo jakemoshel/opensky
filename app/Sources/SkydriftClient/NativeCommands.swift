@@ -193,7 +193,8 @@ extension Executor {
         if cancelled { return cancelledOutcome([]) }
         let t = clock.now()
         let wasRunning = isRunning(app.url)
-        switch launchApp(app.url) {
+        let launch = launchApp?(app.url) ?? AppCatalog.launch(app.url, cancelled: { self.cancelled })
+        switch launch {
         case .success(let pid):
             let current = stateLock.withLock { () -> Bool in
                 guard !cancelled else { return false }  // the next request is bound to its own app
@@ -207,7 +208,7 @@ extension Executor {
             observed["display"] = window.flatMap(display)
             return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: observed)
         case .failure(let e):
-            return failed(e.rawValue)
+            return cancelled || e == .cancelled ? cancelledOutcome([]) : failed(e.rawValue)
         }
     }
 
@@ -240,7 +241,9 @@ extension Executor {
         }
 
         let wasRunning = isRunning(browser.url)
-        switch openURLInApp(url, browser.url) {
+        let launch = openURLInApp?(url, browser.url)
+            ?? AppCatalog.openURL(url, withAppAt: browser.url, cancelled: { self.cancelled })
+        switch launch {
         case .success(let pid):
             let current = stateLock.withLock { () -> Bool in
                 guard !cancelled else { return false }
@@ -258,7 +261,7 @@ extension Executor {
             observed["display"] = window.flatMap(display)
             return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: observed)
         case .failure(let e):
-            return failed(e.rawValue)
+            return cancelled || e == .cancelled ? cancelledOutcome([]) : failed(e.rawValue)
         }
     }
 
@@ -426,7 +429,9 @@ public enum AppCatalog {
         public var url: URL
     }
 
-    public enum LaunchError: String, Error { case failed = "open_failed", timedOut = "open_timeout" }
+    public enum LaunchError: String, Error {
+        case failed = "open_failed", timedOut = "open_timeout", cancelled
+    }
 
     /// Safari lives on the cryptex; `/Applications/Safari.app` is a hidden link to it.
     static var folders: [URL] {
@@ -480,29 +485,81 @@ public enum AppCatalog {
         return !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
     }
 
-    /// Open the bundle through NSWorkspace and wait briefly for its process.
-    static func launch(_ url: URL) -> Result<pid_t, LaunchError> {
-        final class Box: @unchecked Sendable { var result: Result<pid_t, LaunchError> = .failure(.timedOut) }
+    typealias LaunchResult = Result<pid_t, LaunchError>
+    typealias LaunchReply = @Sendable (LaunchResult) -> Void
+
+    private final class PendingLaunch: @unchecked Sendable {
         let done = DispatchSemaphore(value: 0)
-        let box = Box()
-        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { app, _ in
-            box.result = app.map { .success($0.processIdentifier) } ?? .failure(.failed)
-            done.signal()
+        private let lock = NSLock()
+        private var result: (reply: LaunchResult, received: DispatchTime)?
+        private var abandoned = false
+
+        func finish(_ reply: LaunchResult) {
+            let received = DispatchTime.now()
+            let first = lock.withLock {
+                guard !abandoned, result == nil else { return false }
+                result = (reply, received)
+                return true
+            }
+            if first { done.signal() }
         }
-        return done.wait(timeout: .now() + 5) == .success ? box.result : .failure(.timedOut)
+
+        func response(by deadline: DispatchTime) -> LaunchResult {
+            lock.withLock {
+                guard let result, result.received <= deadline else { return .failure(.timedOut) }
+                return result.reply
+            }
+        }
+
+        func abandon() {
+            lock.withLock {
+                abandoned = true
+                result = nil
+            }
+        }
     }
 
-    /// Open `url` directly in the browser bundle at `appURL` via NSWorkspace.
-    /// Fast, native, inherits the user's active profile/cookies, and never
-    /// triggers AppleScript Automation permission prompts.
-    static func openURL(_ url: URL, withAppAt appURL: URL) -> Result<pid_t, LaunchError> {
-        final class Box: @unchecked Sendable { var result: Result<pid_t, LaunchError> = .failure(.timedOut) }
-        let done = DispatchSemaphore(value: 0)
-        let box = Box()
-        NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration()) { app, _ in
-            box.result = app.map { .success($0.processIdentifier) } ?? .failure(.failed)
-            done.signal()
+    /// The OS may still honor the submitted request after cancellation. Only
+    /// the wait is canceled, so the serial executor can take new work promptly.
+    static func waitForLaunch(timeout: DispatchTimeInterval = .seconds(5),
+                              poll: DispatchTimeInterval = .milliseconds(20),
+                              cancelled: () -> Bool, request: (@escaping LaunchReply) -> Void) -> LaunchResult {
+        guard !cancelled() else { return .failure(.cancelled) }
+        let pending = PendingLaunch()
+        let deadline = DispatchTime.now() + timeout
+        request { pending.finish($0) }
+        while !cancelled() {
+            if pending.done.wait(timeout: min(.now() + poll, deadline)) == .success {
+                if cancelled() {
+                    pending.abandon()
+                    return .failure(.cancelled)
+                }
+                return pending.response(by: deadline)
+            }
+            if DispatchTime.now() >= deadline {
+                pending.abandon()
+                return cancelled() ? .failure(.cancelled) : .failure(.timedOut)
+            }
         }
-        return done.wait(timeout: .now() + 5) == .success ? box.result : .failure(.timedOut)
+        pending.abandon()
+        return .failure(.cancelled)
+    }
+
+    /// Open the bundle through NSWorkspace and wait briefly for its process.
+    static func launch(_ url: URL, cancelled: () -> Bool) -> LaunchResult {
+        waitForLaunch(cancelled: cancelled) { reply in
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { app, _ in
+                reply(app.map { .success($0.processIdentifier) } ?? .failure(.failed))
+            }
+        }
+    }
+
+    /// Open the URL in its chosen browser via NSWorkspace without AppleScript.
+    static func openURL(_ url: URL, withAppAt appURL: URL, cancelled: () -> Bool) -> LaunchResult {
+        waitForLaunch(cancelled: cancelled) { reply in
+            NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration()) { app, _ in
+                reply(app.map { .success($0.processIdentifier) } ?? .failure(.failed))
+            }
+        }
     }
 }

@@ -84,8 +84,9 @@ public final class Executor {
     var screens: () -> [ScreenArea] = ScreenArea.current
     var installedApps: () -> [AppCatalog.Entry] = { AppCatalog.installed() }
     var registeredApp: (String) -> AppCatalog.Entry? = { AppCatalog.registered($0) }
-    var launchApp: (URL) -> Result<pid_t, AppCatalog.LaunchError> = AppCatalog.launch
-    var openURLInApp: (URL, URL) -> Result<pid_t, AppCatalog.LaunchError> = AppCatalog.openURL(_:withAppAt:)
+    // Optional overrides keep fixtures independent of AppKit's launch callback.
+    var launchApp: ((URL) -> Result<pid_t, AppCatalog.LaunchError>)?
+    var openURLInApp: ((URL, URL) -> Result<pid_t, AppCatalog.LaunchError>)?
     var defaultBrowserURL: (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) }
     var openURLFallback: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     var appNameForPID: (pid_t) -> String? = { NSRunningApplication(processIdentifier: $0)?.localizedName }
