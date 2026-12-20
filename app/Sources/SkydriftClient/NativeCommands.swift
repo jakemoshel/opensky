@@ -296,12 +296,18 @@ extension Executor {
         let deadline = start + limit
         var looked = false
         while !cancelled {
-            if let window = frontWindow(pid) { return window }
+            let window = frontWindow(pid)
+            guard !cancelled else { return nil }
+            if let window { return window }
             let now = uptime()
             guard now < deadline else { return nil }
             if !looked, now - start >= Self.minimizedAfter {
                 looked = true
-                unminimize(pid)
+                if let unminimize {
+                    if !cancelled { unminimize(pid) }
+                } else {
+                    Self.restoreMinimizedWindow(of: pid, cancelled: { self.cancelled })
+                }
             } else {
                 pause(min(Self.windowPoll, deadline - now))
             }
@@ -309,12 +315,33 @@ extension Executor {
         return nil
     }
 
-    static func restoreMinimizedWindow(of pid: pid_t) {
+    static func restoreMinimizedWindow(of pid: pid_t, cancelled: () -> Bool) {
+        guard !cancelled() else { return }
         let app = AXNode.application(pid: pid)
-        guard let window = app.allWindows.first(where: { ($0.attr(kAXMinimizedAttribute) as? Bool) == true }) else { return }
-        _ = window.set(kAXMinimizedAttribute, kCFBooleanFalse)
-        _ = window.perform(kAXRaiseAction)
-        _ = app.set(kAXFrontmostAttribute, kCFBooleanTrue)
+        for window in app.allWindows {
+            guard !cancelled() else { return }
+            guard (window.attr(kAXMinimizedAttribute) as? Bool) == true else { continue }
+            _ = issueWindowRestore(cancelled: cancelled,
+                                   unminimize: { _ = window.set(kAXMinimizedAttribute, kCFBooleanFalse) },
+                                   raise: { _ = window.perform(kAXRaiseAction) },
+                                   frontmost: { _ = app.set(kAXFrontmostAttribute, kCFBooleanTrue) })
+            return
+        }
+    }
+
+    /// Recheck the launch epoch before each mutation and after the final
+    /// call. Never hold the executor lock across AX: an already-issued call
+    /// may finish after Stop, but it must not schedule another mutation.
+    @discardableResult
+    static func issueWindowRestore(cancelled: () -> Bool, unminimize: () -> Void,
+                                   raise: () -> Void, frontmost: () -> Void) -> Bool {
+        guard !cancelled() else { return false }
+        unminimize()
+        guard !cancelled() else { return false }
+        raise()
+        guard !cancelled() else { return false }
+        frontmost()
+        return !cancelled()
     }
 
     /// The id of the display that shows most of `window`, as `observed` reports it.

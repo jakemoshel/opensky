@@ -95,8 +95,8 @@ public final class Executor {
     var frontWindow: (pid_t) -> CGRect? = Displays.frontWindow(of:)
     /// The app whose window is on top at a point, Skydrift left out.
     lazy var windowOwner: (CGPoint) -> pid_t? = { [ownPID] in Apps.pidAt($0, excluding: [ownPID]) }
-    /// Bring back a minimized window of the app; does nothing when none is.
-    var unminimize: (pid_t) -> Void = Executor.restoreMinimizedWindow
+    /// Override for tests that do not query a real app's windows.
+    var unminimize: ((pid_t) -> Void)?
     /// The clock `open_app` waits with.
     var uptime: () -> Double = { ProcessInfo.processInfo.systemUptime }
     var pause: (Double) -> Void = { usleep(useconds_t($0 * 1_000_000)) }
