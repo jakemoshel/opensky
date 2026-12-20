@@ -373,6 +373,7 @@ public final class ClientSession {
             rejectSpokenCorrection()
         }
         guard pid != executor.ownPID else { return }
+        publishState()
         activation?.cancel()
         let follow = DispatchWorkItem { [weak self] in
             guard let self, Self.followsActivation(mode: self.config.mode, label: self.label) else { return }
@@ -562,10 +563,10 @@ public final class ClientSession {
         return name
     }
 
-    func publishState() {
+    func publishState(force: Bool = false) {
         let front = Apps.frontmost
         let p = Displays.pointer
-        guard !busy else { return }
+        guard force || !busy else { return }
         let targetPID = config.targetApp.flatMap { t in capturer?.bound?.pid ?? ScreenCapturer.targetProcess(t)?.processIdentifier }
         let frontName = Self.reportedFrontmost(name: front?.localizedName, pid: front?.processIdentifier,
                                                hasTarget: config.targetApp != nil, targetPID: targetPID)
@@ -575,7 +576,7 @@ public final class ClientSession {
         // Only on change, and the pointer only coarsely, to keep traffic low.
         var coarse = s
         coarse.pointer = .init(x: (p.x / 50).rounded() * 50, y: (p.y / 50).rounded() * 50)
-        guard coarse != lastState else { return }
+        guard force || coarse != lastState else { return }
         lastState = coarse
         connection.send(Envelope(type: EventType.clientState, session: sessionID, ts: clock.now(), data: statePayload(s)))
     }
@@ -863,6 +864,11 @@ public final class ClientSession {
         guard inFlight?.cmd_id == cmd.cmd_id else { return }  // NACKed meanwhile
         inFlight = nil
         busy = !queue.isEmpty
+        // The brain can release a verified launch handoff from this event
+        // instead of waiting for the next half-second state tick.
+        if config.mode != .dryRun, out.ok, Self.canRefreshLaunchContext(cmd) {
+            publishState(force: true)
+        }
         send(EventType.commandResults, CommandResults(results: [commandResult(cmd, out)]))
         // The local note may name another app: log and show it, never send it.
         if let note = out.localNote {
@@ -873,6 +879,11 @@ public final class ClientSession {
         if !queue.isEmpty {
             DispatchQueue.main.async { [weak self] in self?.pump() }
         }
+    }
+
+    static func canRefreshLaunchContext(_ cmd: WireCommand) -> Bool {
+        let verb = cmd.verb ?? cmd.line.split(whereSeparator: \.isWhitespace).first.map(String.init)
+        return verb == "open_app" || verb == "open_url" || verb == "open_beside"
     }
 
     // MARK: - Stop paths
