@@ -28,6 +28,7 @@ def inputs(messages, images):
 class OpenAIResponses:
     supports_images = True
     supports_audio_in = False
+    planner_stream_retirable = True
 
     def __init__(
         self, model="gpt-6-luna", *, api_key=None, base_url="https://api.openai.com/v1"

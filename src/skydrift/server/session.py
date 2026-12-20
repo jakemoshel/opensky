@@ -9,8 +9,9 @@ import time
 import traceback
 import uuid
 from collections import deque
+from collections.abc import Callable
 from contextlib import aclosing
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from io import BytesIO
 
 import httpx
@@ -21,6 +22,7 @@ from ..audio.stt import make_stt
 from ..brain import BrainConfig, RunResult
 from ..brain.loop import is_question
 from ..brain.prompt import build_context, system_prompt
+from ..brain.stream_retirement import PlannerStreamRetirement
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
 from ..commands import NORM1000, Command, coordinate_space, parse_line, seen_size
@@ -55,17 +57,28 @@ from .dispatch import (
     MISSED_CLICK,
     NO_SPLIT,
     DryRunOnly,
+    LaunchContext,
     SessionBrain,
     WireGate,
     WireSink,
     display_id,
     error_code,
+    launch_view_ready,
+    pending_launch,
     same_display,
     scripted,
+    wait_for_launch_view,
 )
+from .model_configuration import describe_model_configuration
 
 HEADER = struct.Struct(">BdI")
+# Keep one unpaired image (newest wins) and a small number of sanitized
+# metadata-first records; missing halves cannot grow an image backlog.
+PAIRED_METADATA_LIMIT = 4
+PAIRED_FRAME_LIMIT = (8 << 20) - HEADER.size
 MODES = {"dry-run", "background", "drive"}
+STOP_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+STOP_ACKS_KEPT = 64
 PAGE_CHARS = 40_000  # of a page the planner reads, about 10,000 tokens
 
 
@@ -83,9 +96,12 @@ def fit_page(text: str) -> str:
 
 
 AX_TURN_TIMEOUT_S = 0.5  # the snapshot before a planner turn: never hold the turn up for longer
-OWN_APPS = {"opensky", "skydrift", "skydriftapp"}  # our own windows are never the app being worked in
+OWN_APPS = {"opensky", "openskydrive", "skydrift", "skydriftapp"}  # our own windows are never the app being worked in
 STOP_RE = re.compile(r"^(?:stop|cancel|never\s*mind|wait|abort)(?:\s+(?:it|that|everything))?[.!?]*$", re.I)
 EXC_PREFIX_RE = re.compile(r"^[A-Z]\w*:\s*")
+_EARLY_OPEN_RE = re.compile(r"(?:open|launch|switch to) ([a-z]+)", re.I | re.ASCII)
+_EARLY_OPEN_APPS = {name.casefold(): name for name in ("Calculator", "Calendar", "Finder", "Notes", "TextEdit")}
+_SHORTCUT_WAKE_RE = re.compile(r"^\s*(?:hey|hi|okay|ok)[,\s]+(?:open\s*sky\s*drive|skydrift)\b[\s,:—–-]+", re.I)
 _EXPLICIT_KEY_TARGET_RE = re.compile(
     r"^(?:enter|return|escape|esc|tab|space|delete|backspace|up|down|left|right|"
     r"home|end|page\s*up|page\s*down|f\d{1,2}|(?:cmd|command|ctrl|control|alt|option|shift)(?:[\s+]\S+)+)$",
@@ -162,6 +178,43 @@ class Exchange:
     said: str = ""
     status: str = ""
     outcome: str = ""
+
+
+class ShortcutNotSent(Exception):
+    """A shortcut was withdrawn before a computer.commands envelope was attempted."""
+
+
+@dataclass
+class EarlySpeechAction:
+    pid: int
+    clause: str
+    task: asyncio.Task
+    exact_app_open: bool = False
+    shortcut_utterance_id: int | None = None
+    wake_addressed: bool = False
+
+
+@dataclass(frozen=True)
+class VoiceCorrection:
+    text: str
+    target: str | None
+    app: str
+    pid: int
+    display: int
+    seq: int
+    foreground_since: float
+    frame: Frame
+
+
+@dataclass(frozen=True)
+class ShortcutSpeech:
+    utterance_id: int
+    pid: int
+    display: int
+    app: str
+    started: float
+    generation: int
+    deliberate: bool
 
 
 def _clean_text(text: str, limit: int) -> str:
@@ -290,8 +343,13 @@ class Session:
         self.consent = False
         self.serial = 0
         self.pending = {}
+        self._shortcut_wire_checks: dict[str, Callable[[], bool]] = {}
+        self._pending_action_generations: dict[str, int] = {}
+        self._stop_acks: dict[str, int | None] = {}
+        self._voice_correction_ack: tuple[str, int] | None = None
         self.audio = bytearray()
         self.job = None
+        self._voice_stream_retirement = PlannerStreamRetirement()
         self.current = None
         self.stopping = False
         self.stopped = set()
@@ -302,6 +360,10 @@ class Session:
         self.capture = None
         self.transcription = None
         self.display = 0  # display of the newest frame
+        self._paired_image: Frame | None = None
+        self._paired_checked_guard = None
+        self._paired_image_seq = -1
+        self._paired_metadata: dict[int, tuple[int, int, dict]] = {}
         self.want_display = None  # display the client is switching to, until a frame shows it
         self.want_since = 0.0
         self.live = None
@@ -322,6 +384,8 @@ class Session:
         self.last_ax_app = ""
         self.last_ax_t = 0.0  # session time of that snapshot
         self.opened_app = ""  # opened by a command, until the client reports a new frontmost app
+        self.launch_context: LaunchContext | None = None
+        self.frontmost_since = 0.0
         self.bound_app = ""  # app the current utterance was spoken into
         self.focused_is_address_bar = False  # True when current utterance started in a browser URL bar
         self._restore_to = None  # session mode to return to after a task with its own mode
@@ -349,9 +413,15 @@ class Session:
         self._judging = set()
         self._speech_plan: tuple[str, int, Frame, str, float, asyncio.Queue[str | None], asyncio.Task] | None = None
         self._deliberate_preview = False
-        self._early_action: tuple[int, str, asyncio.Task] | None = None
+        self._early_action: EarlySpeechAction | None = None
+        self._timing_candidate: tuple[int, str, str | None] | None = None
         self._timing_probe: asyncio.Task | None = None
-        self._timing_clause: str | None = None
+        self._speech_final_ids: deque[str] = deque(maxlen=64)
+        self._closed_shortcut_utterances: deque[int] = deque(maxlen=64)
+        self._last_shortcut_utterance_id = -1
+        self._shortcut_speech: ShortcutSpeech | None = None
+        self._shortcut_probe: asyncio.Task | None = None
+        self._shortcut_pending_clause: str | None = None
         self._published_tasks: dict[int, tuple[str, str, tuple[str, ...], bool]] = {}
         if getattr(cfg, "log_sessions", False):
             from ..telemetry import Telemetry
@@ -436,16 +506,33 @@ class Session:
             self.status = value
             await self.emit("computer.label.updated", label=value)
 
-    async def request(self, key, kind, timeout, **data):
+    @property
+    def stop_barrier_enabled(self):
+        return "stop_barrier" in self.capabilities
+
+    async def request(self, key, kind, timeout, *, source_generation=None, **data):
+        action = self.stop_barrier_enabled and kind in ("computer.commands", "confirm.request")
+        cancelled = {"ok": False, "error": "cancelled"} if kind == "computer.commands" else None
+        if action and source_generation != self.generation:
+            return cancelled
+        context_key = data.get("cmd_id") if kind == "confirm.request" else key
+        if kind in ("computer.commands", "confirm.request") and (check := self._shortcut_wire_checks.get(context_key)) is not None and not check():
+            raise ShortcutNotSent
+        if action:
+            data["action_generation"] = source_generation
+            self._pending_action_generations[key] = source_generation
         future = self.pending[key] = asyncio.get_running_loop().create_future()
         try:
             if not await self.emit(kind, **data):
                 return None
-            return await asyncio.wait_for(future, timeout)
+            reply = await asyncio.wait_for(future, timeout)
+            return cancelled if action and source_generation != self.generation else reply
         except TimeoutError:
             return None
         finally:
-            self.pending.pop(key, None)
+            if self.pending.get(key) is future:
+                self.pending.pop(key, None)
+                self._pending_action_generations.pop(key, None)
 
     def resolve(self, key, value):
         future = self.pending.get(key)
@@ -493,6 +580,11 @@ class Session:
             decider=self.cfg.decider,
             speech_previews=True,
             speech_gate=True,
+            wake_shortcut_preview=True,
+            held_shortcut_preview=True,
+            model_configuration=describe_model_configuration(self.cfg),
+            **({"paired_frame_meta": True} if self.paired_frame_meta else {}),
+            **({"stop_barrier": True, "voice_correction_shortcut": True} if self.stop_barrier_enabled else {}),
         )
         await self.emit("computer.label.updated", label=self.status)
         self._maybe_prewarm_codex()
@@ -540,6 +632,10 @@ class Session:
         if prewarm is not None:
             prewarm(system_prompt(coordinate_space(provider, self.cfg.coordinate_space), pointer=self.pointer() is not None))
 
+    @property
+    def paired_frame_meta(self):
+        return "paired_frame_meta" in self.capabilities
+
     def media(self, msg):
         kind, ts, seq = HEADER.unpack_from(msg)
         if not math.isfinite(ts) or ts < 0:
@@ -557,8 +653,19 @@ class Session:
             self.audio.extend(payload)
             return
         prev = self.ring.newest()
-        if kind != 1 or (prev and seq <= self.ring.seq):
+        paired = self.paired_frame_meta
+        if kind != 1 or (prev and seq <= self.ring.seq) or (paired and seq <= self._paired_image_seq):
             raise ValueError("invalid frame kind or sequence")
+        if paired:
+            if len(payload) > PAIRED_FRAME_LIMIT:
+                raise ValueError("frame too large")
+            # A newer JPEG supersedes a missing older half, even if its own
+            # decode/guard fails. Never let a late metadata packet revive it.
+            self._paired_image_seq = seq
+            self._paired_image = None
+            self._paired_checked_guard = None
+            self._paired_metadata = {k: v for k, v in self._paired_metadata.items() if k >= seq}
+        arrived = self.clock.now()
         if prev is not None and payload == prev.jpeg:
             w, h = prev.width, prev.height
             changed = False
@@ -573,6 +680,23 @@ class Session:
                 im.load()
                 w, h = im.size
             changed = True
+        if not self._frame_allowed(payload):
+            if paired:
+                self._paired_metadata.pop(seq, None)
+            return
+        if paired:
+            # A privacy guard still trips immediately on the JPEG, even when
+            # a disconnected client never sends its metadata half.
+            self._paired_image = Frame(payload, w, h, arrived, seq=seq, changed=changed, meta={"client_ts": ts})
+            self._paired_checked_guard = self.frame_guard
+            self._publish_paired_frame()
+            return
+        self.ring.push(
+            Frame(payload, w, h, self.clock.now(), changed=changed, meta={"client_ts": ts, "display": self.display}),
+            seq=seq,
+        )
+
+    def _frame_allowed(self, payload: bytes) -> bool:
         if self.frame_guard is not None and not self.frame_guard(payload):
             # Dropped before the ring, so no model ever sees it. A tripped
             # guard ends Live and any task at once; a frame of a new size
@@ -589,25 +713,98 @@ class Session:
                     self.guard_refresh = asyncio.get_running_loop().create_task(work)
                 except RuntimeError:
                     work.close()  # no event loop (unit tests)
+            return False
+        return True
+
+    def _receive_paired_metadata(self, data: dict) -> None:
+        seq = data.get("seq")
+        if type(seq) is not int or not 0 <= seq <= 0xFFFFFFFF:
+            raise ValueError("invalid frame metadata sequence")
+        if (seq < self._paired_image_seq or (seq == self._paired_image_seq and self._paired_image is None)
+                or seq in self._paired_metadata or (self.ring.newest() is not None and seq <= self.ring.seq)):
             return
-        self.ring.push(
-            Frame(
-                payload,
-                w,
-                h,
-                self.clock.now(),
-                changed=changed,
-                meta={"client_ts": ts, "display": self.display},
-            ),
-            seq=seq,
-        )
+
+        display = display_id(data.get("display"))
+        w, h = data.get("width"), data.get("height")
+        if (display is None or type(w) is not int or type(h) is not int
+                or not 0 < w <= 16000000 or not 0 < h <= 16000000 or w * h > 16000000):
+            raise ValueError("invalid frame metadata")
+        meta = {"display": display}
+        scale = data.get("scale")
+        if scale is not None:
+            if type(scale) not in (int, float) or not 0 < scale <= 64:
+                raise ValueError("invalid frame scale")
+            meta["scale"] = scale
+        region = data.get("region")
+        if region is not None:
+            if (not isinstance(region, list) or len(region) != 4
+                    or not all(type(x) in (int, float) and abs(x) <= 1e9 for x in region)
+                    or not all(x > 0 for x in region[2:])):
+                raise ValueError("invalid frame region")
+            meta["region"] = region
+        windows = data.get("windows")
+        if windows is not None:
+            if type(windows) is not int or not 0 <= windows <= 0xFFFFFFFF:
+                raise ValueError("invalid frame window count")
+            meta["windows"] = windows
+        rect = data.get("changed_rect")
+        if rect is not None:
+            if (not isinstance(rect, list) or len(rect) not in (0, 4)
+                    or not all(type(x) is int and 0 <= x <= 16000000 for x in rect)
+                    or (rect and (rect[0] + rect[2] > w or rect[1] + rect[3] > h))):
+                raise ValueError("invalid frame change region")
+            meta["changed_rect"] = rect
+
+        self._paired_metadata[seq] = (w, h, meta)
+        self._publish_paired_frame()
+        while len(self._paired_metadata) > PAIRED_METADATA_LIMIT:
+            del self._paired_metadata[next(iter(self._paired_metadata))]
+
+    def _publish_paired_frame(self) -> None:
+        frame = self._paired_image
+        if frame is None or (pair := self._paired_metadata.pop(frame.seq, None)) is None:
+            return
+        self._paired_image = None
+        guard_at_image = self._paired_checked_guard
+        self._paired_checked_guard = None
+        w, h, meta = pair
+        if (w, h) != (frame.width, frame.height):
+            raise ValueError("frame metadata does not match JPEG dimensions")
+        if ((self.frame_guard is not guard_at_image or self.guard_tripped())
+                and not self._frame_allowed(frame.jpeg)):
+            return
+
+        # Only now can the ring, AX/launch waiters, and the display hint see
+        # this observation. An identical JPEG on a different capture geometry
+        # is still a change; an absent changed_rect never becomes a heartbeat.
+        prev = self.ring.newest()
+        if prev is not None:
+            geometry_changed = (
+                (prev.width, prev.height) != (w, h)
+                or any(prev.meta.get(k) != meta.get(k) for k in ("display", "region", "scale", "windows"))
+            )
+            if geometry_changed:
+                frame.changed = True
+            if geometry_changed or frame.seq != prev.seq + 1:
+                # Damage is relative to the preceding capture, not a missing
+                # image or an observation from another display/crop.
+                meta.pop("changed_rect", None)
+        frame.meta.update(meta)
+        self.display = meta["display"]
+        if self.display == self.want_display and frame.t > self.want_since:
+            self.want_display = None
+        self.ring.push(frame, seq=frame.seq)
 
     def guard_tripped(self):
         return self.frame_guard is not None and bool(self.frame_guard.tripped)
 
-    async def listen(self, pcm):
+    async def listen(self, pcm, source_generation=None):
+        if source_generation is None:
+            source_generation = self.generation
         try:
             text = await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000)
+            if self.stop_barrier_enabled and source_generation != self.generation:
+                return
             if is_stop_phrase(text):
                 await self.stop_spoken()
             elif text.strip() and not self.guard_tripped():
@@ -644,6 +841,9 @@ class Session:
     async def _dispatch_input(self, event, d):
         match event["type"]:
             case "media.frame.meta":
+                if self.paired_frame_meta:
+                    self._receive_paired_metadata(d)
+                    return
                 if type(d["seq"]) is not int or ("display" in d and display_id(d["display"]) is None):
                     raise ValueError("invalid frame metadata")
                 updated = False
@@ -670,16 +870,26 @@ class Session:
                     and not self.transcription.done()
                 ):
                     raise ValueError("missing audio or busy")
-                self.transcription = asyncio.create_task(self.listen(bytes(self.audio)))
+                self.transcription = asyncio.create_task(self.listen(bytes(self.audio), self.generation))
                 self.audio.clear()
             case "input.text.preview":
-                if d.get("text") == "":
+                if "wake_only" in d or "shortcut_only" in d:
+                    self._prepare_shortcut(d)
+                elif d.get("text") == "":
                     self._cancel_speech_plan()
+                    if self._early_action is not None:
+                        self._drop_utterances()
                     self._cancel_early_action()
                 else:
                     self._prepare_speech(d)
+            case "input.speech.correct":
+                await self._enqueue_voice_correction(d)
             case "input.text.append":
                 self._cancel_speech_plan()
+                if self._early_action is not None and self._early_action.shortcut_utterance_id is not None:
+                    self._cancel_early_action()
+                else:
+                    self._cancel_shortcut_speech()
                 if not isinstance(d.get("text"), str):
                     raise ValueError("invalid text")
                 self._log_heard(d, typed=True)
@@ -687,6 +897,32 @@ class Session:
             case "input.text.final":
                 if not isinstance(d.get("text"), str):
                     raise ValueError("invalid text")
+                utterance_id = d.get("utterance_id")
+                if type(utterance_id) is not int:
+                    utterance_id = None
+                if utterance_id is not None and utterance_id in self._closed_shortcut_utterances:
+                    return
+                shortcut = self._shortcut_speech
+                early_shortcut = self._early_action is not None and self._early_action.shortcut_utterance_id is not None
+                wake_addressed = (shortcut is not None and not shortcut.deliberate) or (
+                    early_shortcut and self._early_action.wake_addressed
+                )
+                wake_prefix = _SHORTCUT_WAKE_RE.match(d["text"]) if wake_addressed else None
+                spoken_stop = is_stop_phrase(d["text"]) or (
+                    wake_prefix is not None and is_stop_phrase(d["text"][wake_prefix.end():])
+                )
+                if early_shortcut and utterance_id != self._early_action.shortcut_utterance_id and not spoken_stop:
+                    return  # an older final must not take ownership of the active shortcut
+                event_id = event.get("id")
+                if isinstance(event_id, str) and 0 < len(event_id) <= 128:
+                    if event_id in self._speech_final_ids:
+                        return
+                    self._speech_final_ids.append(event_id)
+                if shortcut is not None and (utterance_id == shortcut.utterance_id or spoken_stop):
+                    self._closed_shortcut_utterances.append(shortcut.utterance_id)
+                    self._shortcut_speech = None
+                    if not early_shortcut:
+                        self._cancel_shortcut_probe()
                 if self._speech_plan and self._speech_plan[:2] != (self._as_meant(d["text"]), d.get("app_pid")):
                     self._cancel_speech_plan()
                 self._log_heard(d)
@@ -694,22 +930,25 @@ class Session:
                 early, self._early_action = self._early_action, None
                 if early is None and self._timing_probe is not None:
                     self._timing_probe.cancel()
-                if early is not None:
+                if spoken_stop and (early is not None or shortcut is not None):
+                    self._drop_utterances()
+                    await self.stop_spoken()
+                elif early is not None:
                     final = asyncio.create_task(self._complete_early_speech(d, early, self.generation))
                     self._judging.add(final)
                     final.add_done_callback(self._judging.discard)
                 else:
+                    clause = (
+                        self._wake_shortcut_clause(d["text"])
+                        if shortcut is not None and not shortcut.deliberate and utterance_id == shortcut.utterance_id else None
+                    )
+                    if clause is not None:
+                        # Give the ordinary final route the standard wake spelling
+                        # even when the stable preview missed its fresh-frame window.
+                        d = {**d, "text": "Hey OpenSkyDrive, " + clause}
                     self._hear(d)
             case "input.barge_in":
-                self.log("barge_in")
-                # A request that is still being understood stays: the sound may be a cough.
-                # If it is a new request, `_hear` replaces the old one.
-                if d.get("deliberate") is True or (not self._routing and self._queued_utterance is None):
-                    self._drop_utterances()
-                self._barge_in_asked()
-                self._save_paused_task()
-                await self.stop()
-                self._deliberate_preview = d.get("deliberate") is True
+                await self._barge_in(d)
             case "auth.chatgpt.status" | "auth.chatgpt.login":
                 task = asyncio.create_task(self._handle_auth_event(event["type"], d))
                 self._auth_tasks.add(task)
@@ -727,13 +966,18 @@ class Session:
                     cleaned_words = self.fastpath.set_custom_words(raw_words)
                     d = {**d, "custom_words": cleaned_words}
                 before = self.state.get("frontmost_app")
+                before_pid = self.state.get("frontmost_pid")
                 self.state.update(d)
+                if self.state.get("frontmost_app") != before or self.state.get("frontmost_pid") != before_pid:
+                    self.frontmost_since = self.clock.now()
                 if self.state.get("frontmost_app") != before:
                     self.log("frontmost", app=self.state.get("frontmost_app"))
                     self._frontmost_changed()
+                    self.ring.notify()  # a visible launch can be waiting for activation, not a new image
                 if "drive_consent" in d:
                     self.consent = d["drive_consent"] is True
                     if not self.consent and self.mode == "drive":
+                        self._drop_utterances()
                         await self.stop()
                         self.mode = "dry-run"
             case "computer.command.results":
@@ -745,13 +989,7 @@ class Session:
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
                     self.resolve(d["confirm_id"], d["approved"] is True)
             case "computer.input.nack":
-                self.log("user_stop", scope=d.get("scope"))
-                self._drop_utterances()  # one still being routed must not start a task now
-                self._typed_into = None
-                self._clear_asked()
-                await self.stop()
-                if d.get("scope") == "escape":
-                    await self.live_stop()  # Esc twice ends the live session too
+                await self._stop_from_input(d)
             case "live.start":
                 await self.live_start(d.get("provider"))
             case "live.stop":
@@ -779,6 +1017,97 @@ class Session:
                     await self.publish_tasks()
             case _:
                 raise ValueError("unknown event")
+
+    def _barrier_stop_id(self, value):
+        if self.stop_barrier_enabled and isinstance(value, str) and STOP_ID_RE.fullmatch(value):
+            return value
+        return None
+
+    async def _claim_stop_id(self, stop_id):
+        if stop_id is None:
+            return True
+        if stop_id in self._stop_acks:
+            generation = self._stop_acks[stop_id]
+            if generation is not None:
+                await self.emit("computer.stop.ack", stop_id=stop_id, generation=generation)
+            return False
+        self._stop_acks[stop_id] = None
+        return True
+
+    def _cancel_pending_actions_before(self, generation):
+        for key, source in list(self._pending_action_generations.items()):
+            if source < generation and (future := self.pending.get(key)) is not None and not future.done():
+                future.cancel()
+
+    async def _publish_stop_ack(self, stop_id, generation, started, *, correction=False):
+        if stop_id is None:
+            return
+        self._stop_acks[stop_id] = generation
+        if len(self._stop_acks) > STOP_ACKS_KEPT:
+            oldest_completed = next((key for key, value in self._stop_acks.items() if value is not None), None)
+            if oldest_completed is not None:
+                self._stop_acks.pop(oldest_completed)
+        self.log("stop_barrier_drained", ms=(self.clock.now() - started) * 1000)
+        sent = await self.emit("computer.stop.ack", stop_id=stop_id, generation=generation)
+        if correction and sent and generation == self.generation:
+            self._voice_correction_ack = stop_id, generation
+
+    async def _stop_from_input(self, data):
+        scope = data.get("scope")
+        stop_id = self._barrier_stop_id(data.get("stop_id")) if scope == "escape" else None
+        if not await self._claim_stop_id(stop_id):
+            return
+
+        started = self.clock.now()
+        self.log("user_stop", scope=scope)
+        self._drop_utterances()  # one still being routed must not start a task now
+        generation = self.generation
+        self._cancel_pending_actions_before(generation)
+        self._typed_into = None
+        self._clear_asked()
+        try:
+            await self.stop()
+            if scope == "escape":
+                await self.live_stop()  # Esc twice ends the live session too
+        except BaseException:
+            if stop_id is not None:
+                self._stop_acks.pop(stop_id, None)
+            raise
+        await self._publish_stop_ack(stop_id, generation, started, correction=scope == "escape")
+
+    async def _barge_in(self, data):
+        deliberate = data.get("deliberate") is True
+        stop_id = self._barrier_stop_id(data.get("stop_id")) if deliberate else None
+        if not await self._claim_stop_id(stop_id):
+            return
+
+        started = self.clock.now()
+        self.log("barge_in")
+        # A request that is still being understood stays: the sound may be a cough.
+        # If it is a new request, `_hear` replaces the old one.
+        if deliberate or (not self._routing and self._queued_utterance is None):
+            self._drop_utterances()
+        generation = self.generation
+        if stop_id is not None:
+            self._cancel_pending_actions_before(generation)
+        self._barge_in_asked()
+        self._save_paused_task()
+        if self._shortcut_probe is None and self._early_action is None:
+            # An ordinary final can finish transcribing after the next sound
+            # starts; arming alone must not discard it.
+            self._shortcut_speech = None
+        try:
+            await self.stop()
+        except BaseException:
+            if stop_id is not None:
+                self._stop_acks.pop(stop_id, None)
+            raise
+        if stop_id is None or generation == self.generation:
+            self._deliberate_preview = deliberate
+            self._arm_shortcut_speech(data)
+        # Unlike Escape, this fences a particular pause; Live and the
+        # microphone stay on as they did for ordinary barge-in.
+        await self._publish_stop_ack(stop_id, generation, started)
 
     def _log_heard(self, d, typed=False):
         """A new request. One spoken into a password field is not written down,
@@ -884,7 +1213,10 @@ class Session:
         if self.stopping or self.job and not self.job.done():
             raise ValueError("busy, stop the active task first")
 
-    async def start(self, text, mode=None, provider=None, decider=None, key=None, *, selected_text: str = "", said: bool = False, speech_app_pid: int | None = None):
+    async def start(
+        self, text, mode=None, provider=None, decider=None, key=None, *, selected_text: str = "",
+        said: bool = False, speech_app_pid: int | None = None, retire_voice_stream: bool = False,
+    ):
         """said=True: `text` is what the user said or typed, so it counts as their consent."""
         self.idle()
         if not text.strip():
@@ -907,6 +1239,11 @@ class Session:
         if mode is not None:
             self._restore_to = previous
         b.gate.request = text if said else ""
+        if (
+            retire_voice_stream and self.stop_barrier_enabled and self.live is None
+            and not scripted(provider or self.cfg.provider)
+        ):
+            b.planner_stream_retirement = self._voice_stream_retirement
         if speech_app_pid is not None:
             b.prepared_speech = self._take_speech_plan(text, speech_app_pid, selected_text)
         self._typed_into = None
@@ -1091,11 +1428,13 @@ class Session:
         if step is None or step.done() or self.live is not None or is_stop_phrase(data["text"]):
             self._enqueue_utterance(data, explicit=False)
             return
-        judging = asyncio.create_task(self._enqueue_if_addressed(data))
+        judging = asyncio.create_task(self._enqueue_if_addressed(data, self.generation))
         self._judging.add(judging)
         judging.add_done_callback(self._judging.discard)
 
-    async def _enqueue_if_addressed(self, data):
+    async def _enqueue_if_addressed(self, data, generation):
+        if generation != self.generation:
+            return
         decision = await route_utterance(
             self._as_meant(data["text"]),
             app_name=str(data.get("app_name") or ""),
@@ -1107,11 +1446,107 @@ class Session:
             has_paused_task=bool(self.paused_task),
             task_running=self._task_running(),
         )
+        # A local or remote resolver can finish after cancellation. Its verdict
+        # cannot replace a newer request or revive work after Stop.
+        if generation != self.generation:
+            return
         self.log("judged_meanwhile", text=data["text"], addressed=decision.addressed, reason=decision.reason)
         if decision.addressed:
             self._enqueue_utterance({**data, "addressed": True}, explicit=False)
 
-    def _enqueue_utterance(self, data, *, explicit: bool):
+    def _correction_context(self, correction: VoiceCorrection, generation: int) -> bool:
+        frame = self.ring.newest()
+        front_pid = self.state.get("frontmost_pid")
+        return (
+            self.stop_barrier_enabled and self.generation == generation
+            and self.mode == "drive" and self.mode in self.modes and self.consent and not self.target_app
+            and not self.stopping and not self.guard_tripped() and self.live is None
+            and not self._task_running() and self.current is None and not self._routing and self._early_action is None
+            and not scripted(self.cfg.provider) and not scripted(self.cfg.decider)
+            and self.state.get("frontmost_app") == correction.app
+            and type(front_pid) is int and front_pid == correction.pid
+            and self.frontmost_since == correction.foreground_since
+            and self.want_display in (None, correction.display)
+            and frame is not None and frame.seq >= max(correction.seq, correction.frame.seq)
+            and display_id(frame.meta.get("display")) == correction.display
+            and 0 <= self.clock.now() - frame.t <= 1.5
+            and correction.frame.same_view(frame)
+        )
+
+    async def _enqueue_voice_correction(self, data: dict) -> None:
+        stop_id = self._barrier_stop_id(data.get("stop_id"))
+        if stop_id is None or self._voice_correction_ack != (stop_id, self.generation):
+            return
+        text = data.get("text")
+        if not isinstance(text, str):
+            return
+        target = _EARLY_OPEN_APPS.get(text[5:].casefold()) if text.startswith("open ") else None
+        if text not in ("scroll up", "scroll down") and (target is None or text != f"open {target}"):
+            return
+
+        app, pid, seq = data.get("app_name"), data.get("app_pid"), data.get("frame_seq")
+        display = display_id(data.get("display"))
+        frame = self.ring.newest()
+        if (
+            not isinstance(app, str) or not app or app != app.strip() or len(app) > 256
+            or not app.isprintable() or app.casefold() in OWN_APPS
+            or type(pid) is not int or not 0 < pid <= 2**31 - 1
+            or type(seq) is not int or not 0 <= seq <= 2**64 - 1
+            or display is None or frame is None
+            or self._queued_utterance is not None or self._judging
+            or (self._active_utterance_step is not None and not self._active_utterance_step.done())
+        ):
+            return
+        correction = VoiceCorrection(text, target, app, pid, display, seq, self.frontmost_since,
+                                     replace(frame, meta=dict(frame.meta)))
+        if not self._correction_context(correction, self.generation):
+            # This is a well-formed response to the current Stop, not a late
+            # packet. Report the failed handoff once, without replaying it
+            # after the app or display comes back.
+            self._voice_correction_ack = None
+            await self._correction_not_current()
+            return
+        # Reserving a new generation consumes this ACK for correction purposes,
+        # but leaves stop retry deduplication and its original ACK unchanged.
+        self.request_count += 1
+        token = request_number.set(self.request_count)
+        try:
+            self._enqueue_utterance({}, explicit=True, voice_correction=correction)
+        finally:
+            request_number.reset(token)
+
+    async def _correction_not_current(self):
+        await self.emit("error", code="correction_not_current", message="Stopped. Repeat the new request.")
+
+    async def _run_voice_correction(self, correction: VoiceCorrection, generation: int) -> None:
+        def still_current():
+            return self._correction_context(correction, generation)
+
+        if not still_current():
+            if generation == self.generation:
+                await self._correction_not_current()
+            return
+        self.bound_app, self.bound_pid = correction.app, correction.pid
+        self.focused_is_address_bar = False
+        if correction.target is not None:
+            command = parse_line(f'open_app "{correction.target}"')
+        else:
+            x, y = correction.frame.width // 2, correction.frame.height // 2
+            dy = -360 if correction.text == "scroll up" else 360
+            command = Command("scroll", {"x": x, "y": y, "dx": 0, "dy": dy},
+                              raw=f"scroll {x} {y} 0 {dy}", app=correction.app, anchor="window")
+        outcomes = await self._run_direct_commands(
+            [command], generation, request=correction.text, still_current=still_current, protect_confirmation=True,
+            foreground_pid=correction.pid,
+        )
+        if generation != self.generation:
+            return
+        if not outcomes:
+            await self._correction_not_current()
+        elif outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})"):
+            await self._command_failed(command, APP_NOT_INSTALLED)
+
+    def _enqueue_utterance(self, data, *, explicit: bool, voice_correction: VoiceCorrection | None = None):
         """Non-blocking enqueue for utterances (coalesces older queued items)."""
         self.generation += 1
         self._queued_utterance = {
@@ -1119,6 +1554,8 @@ class Session:
             "generation": self.generation,
             "request_number": request_number.get(),
             "explicit": explicit,
+            "_confirmed_voice": not explicit,
+            "_voice_correction": voice_correction,
             "arrived_at": self.clock.now(),
         }
         if self._active_utterance_step and not self._active_utterance_step.done():
@@ -1166,36 +1603,52 @@ class Session:
                     if self._active_utterance_step is step:
                         self._active_utterance_step = None
 
-    async def _run_direct_commands(self, commands: list[Command], gen: int, *, handled: frozenset[str] = frozenset(), request: str = "") -> list[str]:
+    async def _run_direct_commands(
+        self, commands: list[Command], gen: int, *, handled: frozenset[str] = frozenset(),
+        request: str = "", still_current: Callable[[], bool] | None = None, protect_confirmation: bool = False,
+        foreground_pid: int | None = None,
+    ) -> list[str]:
         """Run Tier 0 / Tier 1 / dictation commands through SafetyGate + WireSink.
         Errors in `handled` are left to the caller; the user is told about the others."""
+        if self.stop_barrier_enabled and gen != self.generation:
+            return []
         self.validate_mode(self.mode)
         self.stopping = False
         decider = self.decider()
-        gate = WireGate(self, decider)
+        gate = WireGate(self, decider, source_generation=gen)
         gate.request = request
-        sink = WireSink(self)
+        sink = WireSink(self, source_generation=gen, foreground_pid=foreground_pid)
         frame = self.ring.newest()
         outcomes: list[str] = []
         try:
             for cmd in commands:
-                if gen != self.generation:
+                if gen != self.generation or (still_current is not None and not still_current()):
                     break
                 self.serial += 1
                 self.cmd_id = f"c_{self.serial:012d}"
                 await self.emit("computer.safety.started", cmd_id=self.cmd_id)
-                verdict = await gate.check(cmd, frame=frame)
-                if gen != self.generation:
+                cmd_id = self.cmd_id
+                if protect_confirmation and still_current is not None:
+                    self._shortcut_wire_checks[cmd_id] = still_current
+                try:
+                    verdict = await gate.check(cmd, frame=frame)
+                    if gen != self.generation or (still_current is not None and not still_current()):
+                        break
+                    if verdict.action == "deny":
+                        outcomes.append(f"{cmd.raw} (denied: {verdict.reason})")
+                        if not verdict.reason.endswith("(not confirmed)"):
+                            await self._command_failed(cmd, f"blocked for safety ({verdict.reason})")
+                        break
+                    if still_current is not None:
+                        self._shortcut_wire_checks[cmd_id] = still_current
+                    started = self.clock.now()
+                    res = await sink.execute(cmd, frame)
+                    self.log("local_action", location="local", model="Built-in action", operation=cmd.verb,
+                             outcome="error" if res.error else "ok", ms=round((self.clock.now() - started) * 1000, 1))
+                except ShortcutNotSent:
                     break
-                if verdict.action == "deny":
-                    outcomes.append(f"{cmd.raw} (denied: {verdict.reason})")
-                    if not verdict.reason.endswith("(not confirmed)"):
-                        await self._command_failed(cmd, f"blocked for safety ({verdict.reason})")
-                    break
-                started = self.clock.now()
-                res = await sink.execute(cmd, frame)
-                self.log("local_action", location="local", model="Built-in action", operation=cmd.verb,
-                         outcome="error" if res.error else "ok", ms=round((self.clock.now() - started) * 1000, 1))
+                finally:
+                    self._shortcut_wire_checks.pop(cmd_id, None)
                 if res.error:
                     outcomes.append(f"{cmd.raw} (error: {res.error})")
                     # A missing app or split view goes to the planner instead (_process_utterance),
@@ -1237,16 +1690,21 @@ class Session:
         )
 
     async def _complete_early_speech(self, data, pending, generation):
-        pid, clause, task = pending
-        final_text = strip_utterance(data["text"])
-        if data.get("app_pid") == pid and final_text.casefold() == clause.casefold():
+        pid, clause, task = pending.pid, pending.clause, pending.task
+        text = data["text"]
+        wake_prefix = _SHORTCUT_WAKE_RE.match(text) if pending.wake_addressed else None
+        final_text = strip_utterance(text[wake_prefix.end():] if wake_prefix else text)
+        matching_final = data.get("app_pid") == pid and final_text.casefold() == clause.casefold()
+        deterministic = pending.exact_app_open or pending.shortcut_utterance_id is not None
+        if matching_final and not deterministic:
             # The running task already has the same request and its screen context.
             return
         split = self._speech_clause(final_text)
-        same_clause = split and split[0].casefold() == clause.casefold() and data.get("app_pid") == pid
+        same_clause = matching_final or (split and split[0].casefold() == clause.casefold() and data.get("app_pid") == pid)
         if not same_clause:
             if generation == self.generation:
                 self._judging.discard(asyncio.current_task())
+                self._drop_utterances()
                 await self.stop(notify=False, require_fresh=False)
                 await self.emit("say", text="The request changed after I started. Say the remaining step again.")
                 await self.label("Listening")
@@ -1256,10 +1714,26 @@ class Session:
         except asyncio.CancelledError:
             raise
         except Exception:
-            outcomes = []
+            outcomes = None  # A failure after sending could leave the outcome unknown.
         if generation != self.generation:
             return
         self._judging.discard(asyncio.current_task())
+        if pending.exact_app_open and outcomes and outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})"):
+            if pending.shortcut_utterance_id is not None:
+                await self.emit("say", text="I couldn't find that app on this Mac.")
+            else:
+                # No app was opened. Only the confirmed transcript may use the normal fallback.
+                self._hear(data)
+            return
+        if matching_final:
+            if outcomes == []:
+                # A known single command was invalidated before it was sent.
+                # No acknowledgement, a denial, or transport failure is not
+                # proof of no send and must never cause a repeat.
+                if pending.wake_addressed:
+                    data = {**data, "text": "Hey OpenSkyDrive, " + clause}
+                self._hear(data)
+            return
         if not outcomes or not outcomes[-1].endswith("(ok)"):
             await self.emit("say", text="I couldn't verify the first step. Say the remaining step again.")
             return
@@ -1272,7 +1746,13 @@ class Session:
                     "focused_is_address_bar", "selected_text",
                 }}
                 data["app_name"] = app
+            launch_context = self.launch_context
             self._hear({**data, "text": remaining})
+            if pending.exact_app_open and launch_context is not None and launch_context[0] == generation:
+                # The remainder belongs to the same request even though _hear
+                # re-enqueues it under a new generation. Keep waiting for the
+                # launched window rather than treating the old frame as current.
+                self.launch_context = (self.generation, *launch_context[1:])
 
     @staticmethod
     def _speech_clause(text):
@@ -1294,7 +1774,155 @@ class Session:
             return "box", match[1].strip()
         return None
 
-    def _gate_speech(self, data, text, pid, frame):
+    def _arm_shortcut_speech(self, data):
+        utterance_id, pid = data.get("utterance_id"), data.get("app_pid")
+        deliberate = data.get("deliberate")
+        display = display_id(data.get("display"))
+        app = str(self.state.get("frontmost_app") or "").strip()
+        if (
+            type(deliberate) is not bool or type(utterance_id) is not int
+            or not self._last_shortcut_utterance_id < utterance_id <= 2**63 - 1
+            or type(pid) is not int or pid <= 0 or display is None
+            or not app or app.casefold() in OWN_APPS
+            or (data.get("app_name") is not None and data["app_name"] != app)
+        ):
+            return
+        self._last_shortcut_utterance_id = utterance_id
+        self._shortcut_speech = ShortcutSpeech(
+            utterance_id, pid, display, app, self.clock.now(), self.generation, deliberate,
+        )
+
+    def _shortcut_context_is_current(self, wake):
+        return (
+            self._shortcut_speech is wake and wake.generation == self.generation
+            and self.mode == "drive" and self.mode in self.modes and self.consent and not self.target_app
+            and not self.guard_tripped() and not self.stopping and not self._routing and not self._task_running()
+            and self.current is None and self._early_action is None and self.asked_at is None and self.live is None
+            and self.status in ("Listening", "Paused")
+            and not scripted(self.cfg.provider) and not scripted(self.cfg.decider)
+            and str(self.state.get("frontmost_app") or "").strip() == wake.app
+        )
+
+    @staticmethod
+    def _wake_shortcut_clause(text):
+        prefix = _SHORTCUT_WAKE_RE.match(text)
+        return Session._exact_shortcut_clause(text[prefix.end():]) if prefix is not None else None
+
+    @staticmethod
+    def _exact_shortcut_clause(text):
+        clause = " ".join(text.strip().rstrip(".!?").split())
+        normalized = clause.casefold()
+        if normalized in ("scroll up", "scroll down") or (
+            normalized.startswith("open ") and normalized[5:] in _EARLY_OPEN_APPS
+        ):
+            return clause
+        return None
+
+    def _prepare_shortcut(self, data):
+        """An explicit wake or held talk key can start one exact local shortcut."""
+        speech = self._shortcut_speech
+        if (
+            speech is None or type(data.get("utterance_id")) is not int or data["utterance_id"] != speech.utterance_id
+            or type(data.get("app_pid")) is not int or data["app_pid"] != speech.pid
+            or (data.get("shortcut_only") is True) != speech.deliberate
+            or (data.get("wake_only") is True) == speech.deliberate
+            or data.get("gate_only") is not True
+        ):
+            return
+        if data.get("shortcut_invalidated") is True:
+            # Do not erase ownership once the action reached the safety check:
+            # a wire command may already have been sent and must not replay.
+            self._shortcut_pending_clause = None
+            if self._early_action is None:
+                self._cancel_shortcut_probe()
+            return
+        text = data.get("text")
+        eligible = (
+            isinstance(text, str) and 1 <= len(text) <= 150 and data.get("stable_prefix") == text
+            and not data.get("focused_is_text") and not data.get("focused_is_address_bar")
+            and data.get("focused_role") != "AXSecureTextField" and not data.get("selected_text")
+            and self._shortcut_context_is_current(speech) and not self.fastpath.has_negation(text)
+        )
+        parse_clause = self._exact_shortcut_clause if speech.deliberate else self._wake_shortcut_clause
+        clause = parse_clause(text) if eligible else None
+        target_app = self._early_open_app(clause, data) if clause else None
+        scroll = clause is not None and clause.casefold() in ("scroll down", "scroll up") and self._as_meant(clause) == clause
+        if target_app is None and not scroll:
+            if self._early_action is None:
+                self._cancel_shortcut_probe()
+            return
+        if self._shortcut_probe is not None and not self._shortcut_probe.done():
+            if self._shortcut_pending_clause == clause:
+                return
+            # New stable words supersede the old candidate.
+            self._cancel_shortcut_probe()
+        self._shortcut_pending_clause = clause
+        self._cancel_speech_plan()
+        if self._timing_probe is not None:
+            self._timing_probe.cancel()
+            self._timing_probe = None
+            self._timing_candidate = None
+        self._shortcut_probe = asyncio.create_task(self._run_shortcut(speech, clause, target_app))
+
+    def _cancel_shortcut_probe(self):
+        if self._shortcut_probe is not None and self._shortcut_probe is not asyncio.current_task():
+            self._shortcut_probe.cancel()
+        self._shortcut_probe = None
+        self._shortcut_pending_clause = None
+
+    def _cancel_shortcut_speech(self):
+        wake, self._shortcut_speech = self._shortcut_speech, None
+        if wake is not None:
+            self._closed_shortcut_utterances.append(wake.utterance_id)
+        self._cancel_shortcut_probe()
+
+    async def _run_shortcut(self, wake, clause, target_app):
+        def fresh(frame):
+            return frame.t >= wake.started and display_id(frame.meta.get("display")) == wake.display
+
+        frame = self.ring.newest()
+        if frame is None or not fresh(frame):
+            # Screen capture already runs during speech. Allow a frame that's
+            # on its way, but don't hold the ordinary final path open.
+            await self.ring.wait_for(fresh, 0.25)
+            frame = self.ring.newest()
+        if (
+            self._shortcut_probe is not asyncio.current_task() or not self._shortcut_context_is_current(wake)
+            or frame is None or not fresh(frame) or self.clock.now() - frame.t > 1.25
+            or self.want_display not in (None, wake.display)
+        ):
+            return
+        if target_app is not None:
+            command = parse_line(f'open_app "{target_app}"')
+        else:
+            match = self.fastpath.match(clause, app=wake.app, center=(frame.width // 2, frame.height // 2))
+            if match is None or len(match.commands) != 1 or match.commands[0].verb != "scroll":
+                return
+            command = match.commands[0]
+        pinned_frame = replace(frame, meta=dict(frame.meta))
+
+        def still_current():
+            current = self.ring.newest()
+            return (
+                self._shortcut_probe is asyncio.current_task() and self._shortcut_pending_clause == clause
+                and self.mode == "drive" and self.consent
+                and not self.guard_tripped() and not self.stopping
+                and str(self.state.get("frontmost_app") or "").strip() == wake.app
+                and current is not None and self.clock.now() - current.t <= 1.25 and pinned_frame.same_view(current)
+            )
+
+        self._cancel_speech_plan()
+        self.bound_app, self.bound_pid = wake.app, wake.pid
+        self._early_action = EarlySpeechAction(
+            wake.pid, clause, asyncio.current_task(),
+            exact_app_open=target_app is not None, shortcut_utterance_id=wake.utterance_id,
+            wake_addressed=not wake.deliberate,
+        )
+        source = "held_shortcut" if wake.deliberate else "explicit_wake"
+        self.log("speech_gate_action", verb=command.verb, timing_model=source)
+        return await self._run_direct_commands([command], wake.generation, request=clause, still_current=still_current)
+
+    def _gate_speech(self, data, text, pid, frame, previous_candidate):
         stable = data.get("stable_prefix")
         url = self.cfg.timing_gate_url
         if (
@@ -1310,13 +1938,23 @@ class Session:
         if len(clause.split()) < 2:
             return False
         annotation = self._annotation_request(clause)
-        self._timing_clause = clause
+        app_open = self._early_open_app(clause, data)
+        candidate = (pid, clause, app_open)
+        self._timing_candidate = candidate
         self._cancel_speech_plan()
+        if self._timing_probe is not None and previous_candidate != candidate:
+            self._timing_probe.cancel()
+            self._timing_probe = None
         if self._timing_probe is None or self._timing_probe.done():
+            # Frame metadata is attached after image receipt. Pin the geometry
+            # used at the start rather than comparing a mutable object to itself.
+            frame = replace(frame, meta=dict(frame.meta))
             if annotation is not None:
                 probe = self._draw_when_ready(url, pid, clause, annotation, frame, self.generation)
+            elif app_open is not None:
+                probe = self._open_app_when_ready(url, pid, clause, app_open, frame, self.generation)
             else:
-                probe = self._route_when_ready(url, pid, clause, data, self.generation)
+                probe = self._route_when_ready(url, pid, clause, data, frame, self.generation)
             self._timing_probe = asyncio.create_task(probe)
         return True
 
@@ -1332,7 +1970,60 @@ class Session:
             self.log("speech_gate_error", error=type(exc).__name__)
             return False
 
-    async def _route_when_ready(self, url, pid, clause, context, gen):
+    def _timing_still_current(self, pid, clause, frame, app, gen):
+        """A result is valid only for the live probe and the view it was asked about."""
+        newest = self.ring.newest()
+        return (
+            self._timing_probe is asyncio.current_task()
+            and self._timing_candidate is not None and self._timing_candidate[:2] == (pid, clause)
+            and gen == self.generation and self._deliberate_preview and not self.guard_tripped()
+            and not self.stopping and not self._routing and not self._task_running() and self.current is None
+            and self.status in ("Listening", "Paused") and self.current_app() == app
+            and self.live is None and self.asked_at is None and self.want_display is None
+            and newest is not None and frame.same_view(newest)
+        )
+
+    def _early_open_app(self, clause, context):
+        """Only exact, reversible app navigation can skip reading the old app's controls."""
+        if (
+            self.mode != "drive" or self.mode not in self.modes or not self.consent or self.target_app
+            or scripted(self.cfg.decider)
+            or context.get("focused_is_text") or context.get("focused_is_address_bar")
+            or context.get("focused_role") == "AXSecureTextField" or context.get("selected_text")
+            or self._as_meant(clause) != clause
+        ):
+            return None
+        match = _EARLY_OPEN_RE.fullmatch(clause)
+        return _EARLY_OPEN_APPS.get(match[1].casefold()) if match else None
+
+    async def _open_app_when_ready(self, url, pid, clause, target_app, frame, gen):
+        app = self.current_app()
+        if not await self._timing_ready(url, clause, [target_app, "Carry out the spoken request"], app):
+            return []
+        newest = self.ring.newest()
+        if (
+            not self._timing_still_current(pid, clause, frame, app, gen)
+            or self.mode != "drive" or self.mode not in self.modes or not self.consent or self.target_app
+            or newest is None or not frame.same_view(newest)
+            or (self.fresh_after is not None and newest.t <= self.fresh_after)
+        ):
+            return []
+        command = parse_line(f'open_app "{target_app}"')
+        self._early_action = EarlySpeechAction(pid, clause, asyncio.current_task(), exact_app_open=True)
+        self.log("speech_gate_action", verb="open_app", timing_model="opendive-23m")
+        # A readiness prediction isn't authorization. Use the normal WireGate
+        # and never start a planner on a partial if this specific command fails.
+        def still_current():
+            current = self.ring.newest()
+            return (
+                self._timing_probe is asyncio.current_task() and self.mode == "drive" and self.consent
+                and not self.guard_tripped() and not self.stopping and self.current_app() == app
+                and current is not None and frame.same_view(current)
+            )
+
+        return await self._run_direct_commands([command], gen, request=clause, still_current=still_current)
+
+    async def _route_when_ready(self, url, pid, clause, context, frame, gen):
         app = self.current_app()
         try:
             snapshot = await asyncio.wait_for(self._fetch_ax_snapshot(), 0.2)
@@ -1349,13 +2040,9 @@ class Session:
         labels.append("Carry out the spoken request")
         if not await self._timing_ready(url, clause, labels, app):
             return []
-        if (
-            gen != self.generation or not self._deliberate_preview or self.guard_tripped()
-            or clause != self._timing_clause or self._task_running() or self.current is not None
-            or self.status not in ("Listening", "Paused") or self.current_app() != app
-        ):
+        if not self._timing_still_current(pid, clause, frame, app, gen):
             return []
-        self._early_action = (pid, clause, asyncio.current_task())
+        self._early_action = EarlySpeechAction(pid, clause, asyncio.current_task())
         self.log("speech_gate_action", verb="request", timing_model="opendive-23m")
         previous_job = self.job
         await self._process_utterance({
@@ -1373,6 +2060,7 @@ class Session:
 
     async def _draw_when_ready(self, url, pid, clause, annotation, frame, gen):
         verb, target = annotation
+        app = self.current_app()
         try:
             if target.casefold() in {"black box", "black rectangle"}:
                 rect = await asyncio.to_thread(dark_rectangle, frame)
@@ -1393,25 +2081,22 @@ class Session:
             x, y, w, h = rect
             if not (0 <= x < x + w <= frame.width and 0 <= y < y + h <= frame.height):
                 return []
-            if not await self._timing_ready(url, clause, [label], self.current_app()):
+            if not await self._timing_ready(url, clause, [label], app):
                 return []
         except Exception as exc:
             self.log("speech_gate_error", error=type(exc).__name__)
             return []
-        newest = self.ring.newest()
-        if (
-            gen != self.generation or not self._deliberate_preview or self.guard_tripped()
-            or clause != self._timing_clause or newest is None or not frame.same_view(newest)
-        ):
+        if not self._timing_still_current(pid, clause, frame, app, gen):
             return []
         command = parse_line(f"{verb} {x} {y} {w} {h}")
-        self._early_action = (pid, clause, asyncio.current_task())
+        self._early_action = EarlySpeechAction(pid, clause, asyncio.current_task())
         self.log("speech_gate_action", verb=verb, timing_model="opendive-23m")
         return await self._run_direct_commands([command], gen, request=clause)
 
     def _cancel_early_action(self):
         self._deliberate_preview = False
-        self._timing_clause = None
+        self._timing_candidate = None
+        self._cancel_shortcut_speech()
         if self._timing_probe is not None:
             self._timing_probe.cancel()
             self._timing_probe = None
@@ -1445,9 +2130,10 @@ class Session:
                 element = await choose_element(decider, target, elements, timeout_s=0.35)
                 source = "local text"
         if element is None and gen == self.generation and (vision := self.vision_decider()) is not None:
-            if self.telemetry:
-                vision = LoggedDecider(vision, self.log)
-            element = await choose_element(vision, target, elements, timeout_s=1.5, frame=frame)
+            element = await choose_element(
+                vision, target, elements, timeout_s=1.5, frame=frame,
+                log=self.log if self.telemetry else None,
+            )
             source = "local vision"
         newest = self.ring.newest()
         if (
@@ -1477,8 +2163,12 @@ class Session:
         return None
 
     async def _process_utterance(self, item: dict, gen: int):
+        if isinstance(correction := item.get("_voice_correction"), VoiceCorrection):
+            await self._run_voice_correction(correction, gen)
+            return
         text = item.get("text", "")
         explicit = bool(item.get("explicit", False))
+        retire_voice_stream = not explicit and item.get("_confirmed_voice") is True
         focused_is_text = bool(item.get("focused_is_text", False))
         focused_is_address_bar = bool(item.get("focused_is_address_bar", False))
         focused_role = str(item.get("focused_role") or "")
@@ -1558,6 +2248,18 @@ class Session:
         if task_running:
             self._bind_utterance(item)
 
+        # A continuation of a launch may reach this point before the new
+        # window exists. Only that request inherits the launch context.
+        if launch := pending_launch(self):
+            ax_snapshot = None  # An utterance's prefetched controls may belong to the previous app.
+            await wait_for_launch_view(self)
+            if gen != self.generation or self.guard_tripped():
+                return
+            if launch_view_ready(self, launch, self.ring.newest()) and "ax.query" in self.capabilities:
+                ax_snapshot = await self.ax_query_raw(AX_TURN_TIMEOUT_S)
+                if gen != self.generation or self.guard_tripped():
+                    return
+
         # 4. Dictation fast-path: 0 screenshots, direct `type` through SafetyGate
         if decision.mode == "dictate":
             cleaned = decision.text
@@ -1620,7 +2322,7 @@ class Session:
                     resumed = self.paused_task
                     self.paused_task = None
                     if resumed:
-                        await self.start(resumed)
+                        await self.start(resumed, retire_voice_stream=retire_voice_stream)
                     return
                 if fp.kind == "command":
                     outcomes = await self._run_direct_commands(fp.commands, gen, request=rewritten)
@@ -1628,7 +2330,7 @@ class Session:
                         return
                     # No app has that name ("open Inbox"), or no split view opened: the planner can look.
                     if gen == self.generation:
-                        await self.start(rewritten, selected_text=selected_text, said=True)
+                        await self.start(rewritten, selected_text=selected_text, said=True, retire_voice_stream=retire_voice_stream)
                     return
 
             annotation = self._annotation_request(rewritten)
@@ -1709,7 +2411,8 @@ class Session:
             return
         self.log("path", path="planner")
         await self.start(rewritten, selected_text=selected_text, said=True,
-                         speech_app_pid=item.get("app_pid") if not explicit else None)
+                         speech_app_pid=item.get("app_pid") if not explicit else None,
+                         retire_voice_stream=retire_voice_stream)
 
     def _cancel_speech_plan(self):
         if self._speech_plan is not None:
@@ -1717,6 +2420,9 @@ class Session:
             self._speech_plan = None
 
     def _prepare_speech(self, data):
+        # A newer preview invalidates an in-flight result unless it also
+        # establishes the same stable clause, app, and timing lane.
+        previous_candidate, self._timing_candidate = self._timing_candidate, None
         text, pid = data.get("text"), data.get("app_pid")
         if not isinstance(text, str) or not 1 <= len(text) <= 500 or type(pid) is not int or pid <= 0:
             return
@@ -1728,7 +2434,7 @@ class Session:
         ):
             return
         if (
-            self._gate_speech(data, text, pid, frame) or data.get("gate_only") is True
+            self._gate_speech(data, text, pid, frame, previous_candidate) or data.get("gate_only") is True
             or self._early_action is not None or (self._deliberate_preview and is_loopback(self.cfg.timing_gate_url))
         ):
             return
@@ -2102,16 +2808,23 @@ class Session:
 
     async def live_act(self, lines):
         """Live tool `act`: the same path as MCP act (safety gate, modes)."""
+        source_generation = self.generation
+        live = self.live
+        if self.stop_barrier_enabled and (live is None or asyncio.current_task() not in live.tasks):
+            return ["cancelled"]
         if self.job and not self.job.done():
             return ["busy: a delegated task is running (task stop to cancel it)"]
         self.validate_mode(self.mode)
         if self.live is not None and scripted(self.live.backend.name) and not self.scripted_ok(self.mode):
             return ["denied: " + DryRunOnly.MESSAGE]
         await self.fresh()
+        if self.stop_barrier_enabled and (source_generation != self.generation or self.live is not live):
+            return ["cancelled"]
         try:
             return await self.brain().raw(lines)
         finally:
-            await self.label("Listening")
+            if not self.stop_barrier_enabled or source_generation == self.generation:
+                await self.label("Listening")
 
     def _task_running(self) -> bool:
         return self.job is not None and not self.job.done()
@@ -2143,6 +2856,9 @@ class Session:
             await self.publish_tasks()
 
     async def close(self):
+        self._paired_image = None
+        self._paired_checked_guard = None
+        self._paired_metadata.clear()
         self._queued_utterance = None
         for future in list(self.pending.values()):
             if not future.done():
@@ -2152,6 +2868,7 @@ class Session:
                 t.cancel()
                 await asyncio.gather(t, return_exceptions=True)
         await self.stop(False)
+        self._voice_stream_retirement.cancel_retired()
         await self.live_stop()
         if self.capture:
             self.capture.stop()
@@ -2207,14 +2924,20 @@ class Session:
                 await self.stop()
                 return dict(stopped=True)
             case "run_task":
-                return await self.start(**{k: v for k, v in args.items() if k != "said"})
+                return await self.start(**{k: v for k, v in args.items() if k not in ("said", "retire_voice_stream")})
             case "act":
                 self.idle()
                 self.validate_mode(self.mode)
 
+                source_generation = self.generation
+
                 async def act():
                     await self.fresh()
+                    if self.stop_barrier_enabled and source_generation != self.generation:
+                        raise ValueError("interrupted")
                     await self.refresh_ax()
+                    if self.stop_barrier_enabled and source_generation != self.generation:
+                        raise ValueError("interrupted")
                     return await self.brain().raw(args["lines"])
 
                 self.job = asyncio.create_task(act())
@@ -2225,7 +2948,8 @@ class Session:
                         raise
                     raise ValueError("interrupted")
                 finally:
-                    await self.label("Listening")
+                    if not self.stop_barrier_enabled or source_generation == self.generation:
+                        await self.label("Listening")
             case "decide":
                 decider = get_decider(self.cfg.decider, self.cfg)
                 if not getattr(decider, "supports_images", False):

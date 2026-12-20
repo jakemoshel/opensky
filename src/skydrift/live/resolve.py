@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from io import BytesIO
 from typing import Any, Awaitable, Callable
@@ -21,6 +22,7 @@ from typing import Any, Awaitable, Callable
 from ..commands import POINTER, Command, parse_line
 from ..decide import base as dq
 from ..providers.base import Message
+from ..telemetry import model_call
 from ..types import Frame
 
 TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"}
@@ -263,9 +265,14 @@ def can_choose(decider) -> bool:
     return not (name == "fake" and isinstance(script, dict) and "target" not in script)
 
 
-async def choose_element(decider, target: str, elements: list, *, timeout_s: float, frame: Frame | None = None) -> dict | None:
+async def choose_element(
+    decider, target: str, elements: list, *, timeout_s: float, frame: Frame | None = None,
+    log: Callable[..., None] | None = None,
+) -> dict | None:
     """The element `target` means, picked by the decider from a sanitized list.
-    None when it is unsure, fails or finds none: the caller then looks at pixels."""
+    None when it is unsure, fails or finds none. When logging is enabled, record
+    only actual visual decisions and a fixed outcome code, not the raw inputs.
+    """
     usable = ax_choices(target, elements)
     if not usable or not can_choose(decider):
         return None
@@ -288,18 +295,36 @@ async def choose_element(decider, target: str, elements: list, *, timeout_s: flo
             )
             request = f"Locate {_sanitize_text(target, 200)}."
             kwargs["images"] = [mark_ax_candidates(frame, usable)]
-        answers = await asyncio.wait_for(decider.decide([question], text=request, **kwargs), timeout_s)
     except Exception:
         return None
-    a = answers[0] if answers else None
-    if a is None or a.choice not in options[:-1]:
-        return None
-    p = (a.probabilities or {}).get(a.choice, a.confidence)
-    if frame is not None and (p is None or p < 0.7):
-        return None
-    if p is not None and p < MIN_CHOICE_P:
-        return None
-    return usable[options.index(a.choice)]
+
+    # Keep raw URLs and provider error strings out of the local model history.
+    trace = (
+        model_call(log, "Vision decider", "screen_target", base_url=getattr(decider, "base_url", ""), image_count=1)
+        if log is not None and frame is not None else nullcontext()
+    )
+    with trace as call:
+        try:
+            answers = await asyncio.wait_for(decider.decide([question], text=request, **kwargs), timeout_s)
+        except TimeoutError:
+            if call is not None:
+                call.fallback_reason = "timed_out"
+            return None
+        except Exception:
+            if call is not None:
+                call.fallback_reason = "unavailable"
+            return None
+        a = answers[0] if answers else None
+        if a is None or a.choice not in options[:-1]:
+            if call is not None:
+                call.fallback_reason = "no_answer" if a is None else "no_match"
+            return None
+        p = (a.probabilities or {}).get(a.choice, a.confidence)
+        if (frame is not None and (p is None or p < 0.7)) or (p is not None and p < MIN_CHOICE_P):
+            if call is not None:
+                call.fallback_reason = "low_confidence"
+            return None
+        return usable[options.index(a.choice)]
 
 
 def mark_ax_candidates(frame: Frame, candidates: list[dict]) -> Frame:

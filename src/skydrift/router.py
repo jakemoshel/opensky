@@ -10,12 +10,12 @@ from dataclasses import dataclass
 
 from .decide import base as dq
 from .decide.base import Decider
-from .fastpath import FastPath, strip_utterance
+from .fastpath import WAKE_ADDRESS, FastPath, strip_utterance
 from .safety.request import ABOUT_THE_BOX_RE, is_ai_chat_app, message_for_here
 
 # Explicit imperatives, commands, wake words, or direct computer actions.
 IMPERATIVE_RE = re.compile(
-    r"^\s*(?:hey\s+(?:mac|skydive|skydrift)|skydive|skydrift|"
+    rf"^\s*(?:{WAKE_ADDRESS}|"
     r"please|can\s+you|could\s+you|would\s+you|help\s+me|don['’]?t|do\s+not|stop|cancel|"
     r"click|press|tap|focus|double\s*click|right\s*click|hover|move|drag|"
     r"scroll|open|launch|switch\s+to|close|reopen|bring\s+(?:it|that)\s+back|"
@@ -54,7 +54,7 @@ BYSTANDER_RE = re.compile(
 )
 
 # Said into a focused text field, these are still commands, never prose.
-WAKE_RE = re.compile(r"^\s*(?:hey\s+(?:mac|skydive|skydrift)|skydive|skydrift)\b", re.I)
+WAKE_RE = re.compile(rf"^\s*{WAKE_ADDRESS}", re.I)
 DISCOURSE_LEADIN_RE = re.compile(
     r"^\s*(?:(?:first|now|then|okay|ok|hey|so)\b\s*,?\s*)+",
     re.I,
