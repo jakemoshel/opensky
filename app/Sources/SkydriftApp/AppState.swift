@@ -77,6 +77,7 @@ final class AppState: ObservableObject {
     @Published var status: ConnectionStatus = .off
     /// Configuration reported by the current connection, never a health check.
     @Published var modelConfiguration: ModelRoutingConfiguration?
+    @Published var reusedExistingBrain = false
     /// One line about the brain: that it starts, or what went wrong, in plain words.
     @Published var brainNote: String?
     @Published var live = false
@@ -256,7 +257,7 @@ final class AppState: ObservableObject {
     func select(brain: BrainChoice) {
         guard brain.id != brainID else { return }
         brainID = brain.id
-        restartBrain()
+        applyModelPreference()
     }
 
     /// An empty name goes back to the default.
@@ -264,7 +265,7 @@ final class AppState: ObservableObject {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard name != model(for: brain) else { return }
         models[brain.id] = name.isEmpty || name == brain.defaultModel && brain != BrainCatalog.chatGPT ? nil : name
-        if brain == brainChoice { restartBrain() }
+        if brain == brainChoice { applyModelPreference() }
     }
 
     func detectOllama() {
@@ -278,9 +279,17 @@ final class AppState: ObservableObject {
             if let found = ollamaModels, let ollama = BrainCatalog.all.first(where: { $0.id == "ollama" }),
                let better = BrainCatalog.ollamaReplacement(for: model(for: ollama), installed: found) {
                 models["ollama"] = better
-                if brainID == "ollama" { restartBrain() }
+                if brainID == "ollama" { applyModelPreference() }
             }
         }
+    }
+
+    var modelPreferenceScope: BrainLaunch.ModelPreferenceScope {
+        BrainLaunch.modelPreferenceScope(brainURL: brainURL, autoStart: autoStartBrain, reusedExisting: reusedExistingBrain)
+    }
+
+    private func applyModelPreference() {
+        if modelPreferenceScope.appliesNow { restartBrain() }
     }
 
     /// Start the installed local decision model when the brain will ask it, and

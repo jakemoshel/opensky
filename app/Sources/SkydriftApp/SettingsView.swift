@@ -285,8 +285,39 @@ private struct ModelsPane: View {
 
     private var usesChatGPT: Bool { state.brainChoice == BrainCatalog.chatGPT }
 
+    private var brainScopeNote: String? {
+        switch state.modelPreferenceScope {
+        case .managed: return nil
+        case .existingLocal: return "OpenSkyDrive is using a brain that was already running on this Mac."
+        case .manualLocal: return "Automatic brain startup is off."
+        case .remote: return "The brain address points outside this Mac."
+        }
+    }
+
+    private var connectedPlanner: String {
+        switch state.modelConfiguration?.planner {
+        case .loopback: return "On the brain’s host"
+        case .nonLoopback: return "Network endpoint"
+        case .builtIn: return "Built-in rules"
+        case .scripted: return "Scripted"
+        default: return "Not reported"
+        }
+    }
+
     var body: some View {
         Card {
+            if let note = brainScopeNote {
+                RowLabel(title: "Model preference", note: "\(note) Changes here are saved for a brain started by OpenSkyDrive; they don’t change the current brain.")
+                Hairline()
+            }
+            if state.status == .connected {
+                SettingRow(title: "Connected planner", note: "Configuration only. See Model Logs for actual calls.") {
+                    Text(connectedPlanner)
+                        .foregroundStyle(Sky.ink2)
+                        .multilineTextAlignment(.trailing)
+                }
+                Hairline()
+            }
             SettingRow(title: "Service") {
                 SkyMenu("Service", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) }),
                         options: BrainCatalog.all.map { ($0.id, $0.name) })
@@ -312,6 +343,11 @@ private struct ModelsPane: View {
                     Hairline()
                 }
                 BrainSetup(state: state, brain: state.brainChoice)
+                if state.brainChoice.id == "ollama" {
+                    Text("The model list comes from Ollama on this Mac. A separate brain can use a different endpoint.")
+                        .font(Sky.small).foregroundStyle(Sky.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .onAppear {
@@ -321,7 +357,7 @@ private struct ModelsPane: View {
         .onChange(of: state.brainID) { _, _ in load() }
         if state.brainID != "gemini" {
             Card {
-                RowLabel(title: "Live video key")
+                RowLabel(title: "Live video key", note: "Live video uses Gemini separately from your planner choice.")
                 KeyField(state: state, account: AppState.liveKey, hint: "Gemini has a free tier: aistudio.google.com/apikey")
             }
         }

@@ -23,7 +23,8 @@ extension AppState {
                 self.brainNote = nil
                 self.openSession()
             case .alreadyRunning:
-                self.brainNote = self.brain.running ? nil : "Using the brain already running at \(self.brainURL)"
+                self.reusedExistingBrain = true
+                self.brainNote = "Using a brain already running outside OpenSkyDrive."
                 self.openSession()
             case .failed(let why): self.lostConnection(why)
             }
@@ -60,6 +61,7 @@ extension AppState {
             history?.save(tasks)
         }
         session = nil
+        reusedExistingBrain = false
         modelConfiguration = nil
         signingIn = false  // the answer would come to the closed session
         liveStatus = live ? "Connecting" : nil
