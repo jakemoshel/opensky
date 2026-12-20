@@ -29,6 +29,11 @@ extension ClientSession {
             return self.hasVoiceInterruptibleWork || self.spokenCorrection != nil
         }
         voice.onControlPartial = { [weak self] text in self?.consumeSpokenPartialStop(text) == true }
+        voice.onAddressedControlPartial = { [weak self] text in
+            guard let self, SpokenRunStop.isAddressedAbort(text) else { return }
+            if self.spokenCorrection != nil { self.endSpokenCorrection(warn: false) }
+            else if self.hasVoiceInterruptibleWork { self.userStop() }
+        }
         voice.onWakeShortcutPreview = { [weak self] text, app, focus, id in
             self?.sendWakeShortcutPreview(text, app: app, focus: focus, utteranceID: id) == true
         }
@@ -375,6 +380,13 @@ enum SpokenRunStop {
     // desktop command, not after dictation such as "type 1, stop, 3".
     private static let commandTail = "(?i)" + lead
         + #"(?:open|launch|switch to|scroll|click|press)\s+[^!?;,.]+[,;]\s*"# + command
+
+    private static let spokenAddress = #"(?i)(?:^|[.!?,;—–]\s*)(?:(?:hey|hi|okay|ok|please)[,\s]+)?(?:open\s*sky\s*drive|skydrift)[,\s]+"#
+    private static let trailingAbort = #"(?:stop(?:\s+(?:it|this|that|now|please|the run))?|no)\s*[.!?]*\s*$"#
+
+    static func isAddressedAbort(_ text: String) -> Bool {
+        text.range(of: spokenAddress + trailingAbort, options: .regularExpression) != nil
+    }
 
     static func isLeadingNo(_ text: String) -> Bool {
         text.range(of: "(?i)^\\s*" + no, options: .regularExpression) != nil

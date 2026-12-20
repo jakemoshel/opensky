@@ -134,7 +134,7 @@ Use the same Mac and capture permissions for baseline and candidate builds. Use 
 |---|---|
 | Held or explicitly addressed “Open Notes,” without releasing or pausing after “Notes” | Notes can open on the stable partial. The matching final does not open it a second time. |
 | “Open Notes, then create a note” | Follow-up only reaches Notes after the foreground app and the fresh view agree. “Working” can replace “Opening…” before a new request is safe to send. |
-| Say “stop” or corrective “no” during a run | The client clears native input locally. The acknowledgement means the old run's dispatch is fenced; it does not undo an action already accepted by macOS. |
+| Say “stop” or corrective “no” during a run | The client clears native input locally. Beyond 15 seconds of continuous speech, use “Hey OpenSkyDrive, stop”: only a small, addressed Stop check keeps running once normal partial previews pause. The acknowledgement fences the old dispatch; it does not undo an action already accepted by macOS. |
 | While holding to speak during an active run, say “No, open Notes instead” or “No, scroll up instead” | Old work stops. After the fence, exactly that supported replacement takes the normal safety path, without rewriting it through aliases or a planner. Plain “no” does not start anything. |
 | Try an exact shortcut and then a visual request with the local action route selected | The exact shortcut needs no planner. Verify the visual request shows a local call and whether a fallback ran. Settings → System shows configuration, not proof of a loaded model or a successful call. |
 

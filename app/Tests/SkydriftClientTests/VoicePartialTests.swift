@@ -273,6 +273,32 @@ import Testing
         #expect(await transcriber.calls == [whole, whole + 2 * ParakeetVoiceEngine.partialStep])
     }
 
+    @Test func longSpeechKeepsABoundedStopOnlyWindowWithoutVisuallyReplayingIt() async {
+        let e = await engine(.holdToTalk)
+        e.interruptibleWorkActive = { true }
+        var controls: [String] = []
+        e.onAddressedControlPartial = { controls.append($0) }
+        let whole = ParakeetVoiceEngine.maxPartialSamples
+        fakes.source.emit?([Float](repeating: 0.9, count: whole))
+        await fakes.wait("regular partial") { log.partials.count == 1 }
+        fakes.source.emit?([Float](repeating: 0.9, count: 2 * ParakeetVoiceEngine.partialStep))
+        await fakes.wait("rolling control partial") { controls.count == 1 }
+        #expect(log.partials.count == 1 && log.finals.isEmpty)
+        #expect(await transcriber.calls == [whole, ParakeetVoiceEngine.controlTailSamples])
+        e.turnOff()
+    }
+
+    @Test func anOversizedHoldNeverSubmitsTruncatedSpeech() async {
+        let e = await engine(.holdToTalk)
+        var errors: [String] = []
+        e.onError = { errors.append($0) }
+        fakes.source.emit?([Float](repeating: 0.9, count: ParakeetVoiceEngine.maxSamples + 1))
+        await fakes.wait("hold capped") { !errors.isEmpty }
+        e.keyUp()
+        #expect(!e.isOn && e.state == .off && log.finals.isEmpty)
+        #expect(await transcriber.calls.isEmpty)
+    }
+
     /// No words yet, or a failure, shows nothing and raises no error; the final transcript still comes.
     @Test func emptyAndFailedPartialsAreSilent() async {
         struct Moody: SpeechTranscribing {

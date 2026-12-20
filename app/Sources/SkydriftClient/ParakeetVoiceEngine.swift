@@ -166,6 +166,8 @@ public final class ParakeetVoiceEngine: ObservableObject {
     public var onPartial: ((String) -> Void)?
     /// A local interruption consumes the partial before it can reach a preview.
     public var onControlPartial: ((String) -> Bool)?
+    /// Long utterances only check their recent audio for an explicitly addressed Stop.
+    var onAddressedControlPartial: ((String) -> Void)?
     /// Sends an Earlybird preview only during a deliberate utterance.
     public var onSpeechPreview: ((String, BoundApp?, String, Bool, FocusedElement) -> Void)?
     public var onSpeechPreviewCancelled: (() -> Void)?
@@ -195,6 +197,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
     /// utterance that still gets them: each one transcribes it from the start.
     static let partialStep = 3 * VoiceAudio.chunk
     static let maxPartialSamples = 15 * VoiceAudio.sampleRate
+    static let controlTailSamples = 3 * VoiceAudio.sampleRate
     static let earlybirdStep = VoiceAudio.sampleRate * 80 / 1000
     static let earlybirdConfidence = 0.9
 
@@ -477,6 +480,15 @@ public final class ParakeetVoiceEngine: ObservableObject {
     private func ingest(_ samples: [Float], session mine: Int) async {
         onLevel?(AudioLevel.level(samples))
         if mode == .holdToTalk {
+            guard let count = utterance?.samples.count else { return }
+            if samples.count > Self.maxSamples - count {
+                // A stuck key should not retain unbounded audio or submit
+                // a clipped instruction without the user's release.
+                discardCurrentUtterance()
+                cancel()
+                onError?("Hold to Talk reached one minute. Press again for a new request.")
+                return
+            }
             utterance?.samples += samples
             transcribePartial()
             return
@@ -526,34 +538,37 @@ public final class ParakeetVoiceEngine: ObservableObject {
         refreshState()
     }
 
-    /// Show what was said so far, unless the model is busy or the utterance is
-    /// too long to keep up with. Failures are silent: the final one reports them.
+    /// Show what was said so far, unless the model is busy. Keep a small local
+    /// Stop-only sample after the display/preview limit, never a planner preview.
     private func transcribePartial() {
-        guard partial == nil, transcribing == 0, let models,
-              let u = utterance, u.samples.count <= Self.maxPartialSamples else { return }
+        guard partial == nil, transcribing == 0, let models, let u = utterance else { return }
+        let rollingControl = u.samples.count > Self.maxPartialSamples
+        if rollingControl && (onAddressedControlPartial == nil || !interruptibleWorkActive()) { return }
         let usesNano = version == .phononNano
         let wakeEnabled = !u.deliberate && onWakeShortcutPreview != nil && wakeShortcutsAvailable()
         let heldEnabled = u.deliberate && onHeldShortcutPreview != nil && heldShortcutsAvailable()
         let checkStop = onControlPartial != nil && interruptibleWorkActive()
-        guard onPartial != nil || checkStop || wakeEnabled || heldEnabled ||
+        guard rollingControl || onPartial != nil || checkStop || wakeEnabled || heldEnabled ||
                 (u.deliberate && onSpeechPreview != nil) else { return }
         // Keep the normal cadence for ambient speech. Once a wake phrase is
         // visible, sample each audio chunk to confirm the command sooner.
-        let step = usesNano || heldEnabled || checkStop || (wakeEnabled && u.wakeAddressed)
-            ? VoiceAudio.chunk : models.earlybird == nil ? Self.partialStep : Self.earlybirdStep
+        let step = rollingControl ? 2 * VoiceAudio.chunk :
+            (usesNano || heldEnabled || checkStop || (wakeEnabled && u.wakeAddressed)
+             ? VoiceAudio.chunk : models.earlybird == nil ? Self.partialStep : Self.earlybirdStep)
         guard u.samples.count - u.partialSamples >= step else { return }
         utterance?.partialSamples = u.samples.count
         let (mine, epoch) = (session, cancelEpoch)
+        let samples = rollingControl ? Array(u.samples.suffix(Self.controlTailSamples)) : u.samples
         partialUtterance = u.id
         partial = Task { [weak self] in
             let text: String?
             var confidence: Double?
-            if let earlybird = models.earlybird,
-               let preview = try? await earlybird.update(u.samples, utterance: u.id, final: false) {
+            if !rollingControl, let earlybird = models.earlybird,
+               let preview = try? await earlybird.update(samples, utterance: u.id, final: false) {
                 text = preview.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 confidence = preview.confidence
             } else {
-                text = try? await models.transcriber.transcribe(u.samples).trimmingCharacters(in: .whitespacesAndNewlines)
+                text = try? await models.transcriber.transcribe(samples).trimmingCharacters(in: .whitespacesAndNewlines)
             }
             guard let self else { return }
             defer {
@@ -564,6 +579,10 @@ public final class ParakeetVoiceEngine: ObservableObject {
             }
             // The user finished, went on to another sentence or turned it off meanwhile.
             guard let text, !text.isEmpty, self.utterance?.id == u.id, self.session == mine, self.cancelEpoch == epoch else { return }
+            if rollingControl {
+                if !Task.isCancelled && self.interruptibleWorkActive() { self.onAddressedControlPartial?(text) }
+                return
+            }
             let previousWords = self.utterance?.confidentPreview?.split(whereSeparator: \.isWhitespace) ?? []
             if usesNano || confidence != nil {
                 // Nano returns text without confidence. Require two matching readings.

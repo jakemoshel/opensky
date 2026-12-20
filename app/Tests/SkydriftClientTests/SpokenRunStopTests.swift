@@ -151,6 +151,17 @@ import Testing
         #expect(session.stopBarrier.pendingID == correction.stopID && stoppedEvents == 0)
     }
 
+    @Test(arguments: ["Hey OpenSkyDrive, stop", "taking notes. Skydrift no", "Open Sky Drive, stop now!"])
+    func longAudioTailRequiresExplicitAddressForStop(_ phrase: String) {
+        #expect(SpokenRunStop.isAddressedAbort(phrase))
+    }
+
+    @Test(arguments: ["no", "stop", "stop by later", "I said stop", "OpenSkyDrive, stop by later",
+                      "OpenSkyDrive, no problem", "OpenSkyDrive, open Notes"])
+    func anUnaddressedLongAudioTailCannotStopOrSteer(_ phrase: String) {
+        #expect(!SpokenRunStop.isAddressedAbort(phrase))
+    }
+
     @Test(arguments: ["open Stopwatch", "write no", "type yes, no, or maybe", "write this: no thanks", "type stop in the box", "search for \"no time to stop\"", "not now", "nothing", "hey OpenSkyDrive, open Notes", "No problem, see you at five", "Stop by the store later", "type hello. No worries", "type 1, stop, 3", "write a story, no", "open Notes, no problem"])
     func doesNotTreatOrdinaryWordsAsAStop(_ text: String) {
         #expect(!SpokenRunStop.matches(text))
