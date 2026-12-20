@@ -87,6 +87,9 @@ public final class ClientSession {
     static let judgingTime = 4.0
     /// A task or a command runs, or waits for an answer.
     public var working: Bool { busy || !Self.isIdle(label) }
+    /// A deliberate interruption can pause the brain before a partial says "stop".
+    var voiceInterruptedRun = false
+    var voicePreviewDispatched = false
     private static func isIdle(_ label: String?) -> Bool {
         label == nil || label == AgentLabel.listening.rawValue || label == AgentLabel.paused.rawValue
     }

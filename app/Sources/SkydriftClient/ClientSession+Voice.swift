@@ -38,7 +38,21 @@ extension ClientSession {
     /// so the task goes on until the brain has read the words and says
     /// "Paused". Holding the talk key is meant for us: `deliberate`.
     public func speechStarted(app: BoundApp?, deliberate: Bool) {
+        voiceInterruptedRun = working || overlay?.model.confirm != nil
+        voicePreviewDispatched = false
         if working, !deliberate { voice.flush() } else { bargeIn(app: app, deliberate: deliberate) }
+    }
+
+    /// Recognize a spoken abort locally, before waiting for a final transcript
+    /// or sending anything to a decision model. The same hard stop releases
+    /// input and rejects late commands; a fresh request can steer afterwards.
+    @discardableResult public func consumeSpokenStop(_ text: String) -> Bool {
+        guard !stopped, (working || voiceInterruptedRun || voicePreviewDispatched || overlay?.model.confirm != nil),
+              SpokenRunStop.matches(text) else { return false }
+        voiceInterruptedRun = false
+        voicePreviewDispatched = false
+        userStop()
+        return true
     }
 
     /// A new request: stop the running action and aim what follows at `app`.
@@ -71,6 +85,7 @@ extension ClientSession {
     public func sendSpeechPreview(_ text: String, app: BoundApp?, stablePrefix: String = "", gateOnly: Bool = false,
                                   focus: FocusedElement = .none) {
         guard supportsSpeechPreviews, connection.isOpen, !working, let app, !gateOnly || supportsSpeechGate else { return }
+        voicePreviewDispatched = true
         struct Preview: Encodable {
             let text: String
             let app_pid: pid_t
@@ -91,6 +106,7 @@ extension ClientSession {
     }
 
     public func cancelSpeechPreview() {
+        voicePreviewDispatched = false
         guard supportsSpeechPreviews, connection.isOpen else { return }
         send(EventType.inputTextPreview, ["text": ""])
     }
@@ -98,6 +114,9 @@ extension ClientSession {
     /// Send one finished utterance. False when there is no connection.
     @discardableResult
     public func sendTranscript(_ text: String, context: VoiceContext, ax: AXResult?) -> Bool {
+        if consumeSpokenStop(text) { return true }
+        voiceInterruptedRun = false
+        voicePreviewDispatched = false
         guard connection.isOpen else { return false }
         resumeInput()
         send(EventType.inputTextFinal, working ? payloadWhileWorking(text, context: context, ax: ax)
@@ -134,4 +153,18 @@ extension ClientSession {
 
     public func requestChatGPTStatus() { send(EventType.authChatGPTStatus, [String: String]()) }
     public func startChatGPTLogin() { send(EventType.authChatGPTLogin, [String: String]()) }
+}
+
+
+/// Treat a leading stop/no or a clearly punctuated correction as control, not
+/// dictation. The caller applies this only to a current run. Don't scan for
+/// these words in arbitrary prose (e.g. "write no" or "open Stopwatch").
+enum SpokenRunStop {
+    private static let leading = #"(?i)^\s*(?:(?:hey|okay|ok)[,\s]+)?(?:(?:open\s*sky\s*drive|skydrift)[,\s]+)?(?:stop|no)\b"#
+    private static let correction = #"(?i)(?:[.!?—–]\s*(?:stop|no)\b|\bno[,\s]+(?:wait|stop|actually|instead)\b)"#
+
+    static func matches(_ text: String) -> Bool {
+        text.range(of: leading, options: .regularExpression) != nil
+            || text.range(of: correction, options: .regularExpression) != nil
+    }
 }

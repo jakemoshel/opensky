@@ -61,8 +61,12 @@ extension AppState {
         }
         voice.onNote = { AppLog.shared.write($0) }
         voice.onSpeechStarted = { [weak self] app in self?.speechStarted(app) }
-        // For the eye only: what is sent, kept and acted on is the final transcript.
-        voice.onPartial = { [weak self] in self?.overlay.model.partialTranscript($0) }
+        // A local abort is allowed to stop an ongoing run on partial speech.
+        // Ordinary partials remain display-only here.
+        voice.onPartial = { [weak self] text in
+            guard let self, self.session?.consumeSpokenStop(text) != true else { return }
+            self.overlay.model.partialTranscript(text)
+        }
         voice.onSpeechPreview = { [weak self] text, app, stable, gateOnly, focus in
             guard let self, !self.answering else { return }
             self.session?.sendSpeechPreview(text, app: app, stablePrefix: stable, gateOnly: gateOnly, focus: focus)
@@ -145,6 +149,7 @@ extension AppState {
     private func transcribed(_ text: String, _ context: VoiceContext, _ ax: AXResult?) {
         let refused = answering && ConfirmPrompt.isRefusal(text)
         answering = false
+        if session?.consumeSpokenStop(text) == true { return }
         guard !refused else {
             AppLog.shared.write("a spoken no answered the question")
             overlay.model.answerConfirm(false)
