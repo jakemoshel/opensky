@@ -50,6 +50,8 @@ def _base(cfg: Config, key: str, *, default: bool = False) -> str:
 
 def _planner(cfg: Config, spec: str) -> str:
     vendor, model = _spec(spec)
+    if vendor == "none":
+        return "not_configured"
     adapter = VENDORS.get(vendor)
     if adapter == "fake":
         return "scripted"

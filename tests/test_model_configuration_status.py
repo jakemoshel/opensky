@@ -13,7 +13,7 @@ def test_unconfigured_and_partial_services_are_distinct(monkeypatch):
     monkeypatch.delenv("SKYDRIFT_OPENROUTER_BASE_URL", raising=False)
     config = Config()
     assert describe_model_configuration(config) == {
-        "planner": "non_loopback", "text_decider": "loopback",
+        "planner": "not_configured", "text_decider": "loopback",
         "timing": "not_configured", "vision": "not_configured",
     }
     config.vision_decider = "systemone:http://127.0.0.1:8001?images=0&model=private"
