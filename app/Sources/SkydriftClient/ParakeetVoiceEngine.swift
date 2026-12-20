@@ -144,7 +144,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
     public var version: VoiceModelVersion {
         didSet {
             guard version != oldValue else { return }
-            cancelEpoch += 1  // a final from the previous model must not become a command
+            invalidateFinalDelivery()  // a final from the previous model must not become a command
             loading?.cancel()
             loading = nil
             models = nil
@@ -355,8 +355,16 @@ public final class ParakeetVoiceEngine: ObservableObject {
 
     /// Stop everything, including transcripts in the works (Esc twice).
     public func cancel() {
-        cancelEpoch += 1
+        invalidateFinalDelivery()
         turnOff()
+    }
+
+    private func invalidateFinalDelivery() {
+        cancelEpoch += 1
+        // A canceled request's AX result can still return, but does not own
+        // the new request's delivery queue or keep the pill transcribing.
+        lastDelivery = nil
+        transcribing = 0
     }
 
     /// Discard the in-progress utterance (Esc while talking) while keeping the
@@ -739,9 +747,11 @@ public final class ParakeetVoiceEngine: ObservableObject {
             await previousDelivery?.value
             guard let self else { return }
             defer {
-                self.transcribing -= 1
-                if self.transcribing == 0 { self.lastDelivery = nil }
-                self.refreshState()
+                if epoch == self.cancelEpoch {
+                    self.transcribing -= 1
+                    if self.transcribing == 0 { self.lastDelivery = nil }
+                    self.refreshState()
+                }
             }
             if let words { await self.deliver(words, for: u, epoch: epoch) }
         }

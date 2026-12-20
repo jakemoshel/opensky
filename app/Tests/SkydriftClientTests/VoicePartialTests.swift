@@ -121,11 +121,18 @@ import Testing
             fakes.say([loud, loud, quiet, quiet])
         }
         await fakes.wait("new Stop consumed while older focus is still pending") { stopped }
-        #expect(!e.isOn && delivered == 0)
+        #expect(!e.isOn && e.state == .off && delivered == 0)
+
+        // The next request must not inherit the stopped request's AX wait.
+        e.turnOn()
+        await fakes.wait("listening for a fresh request") { e.state == .listening }
+        fakes.say([loud, quiet, quiet])
+        await fakes.wait("fresh request delivered before old focus") { delivered == 1 }
         await oldFocus.release()
-        await fakes.wait("cancelled deliveries drain") { e.state == .off }
-        #expect(delivered == 0)
+        await settle()
+        #expect(delivered == 1)
         #expect(await transcriber.mostAtOnce == 1)
+        e.turnOff()
     }
 
     @Test func nanoStartsPlanningOnTheFirstPartialBeforeKeyRelease() async {
