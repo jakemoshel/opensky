@@ -379,7 +379,7 @@ struct ProtectedSpokenCorrection: Sendable {
 /// dictation. The caller applies this only to a current run. Don't scan for
 /// these words in arbitrary prose (e.g. "write no" or "open Stopwatch").
 enum SpokenRunStop {
-    private static let lead = #"^\s*(?:(?:hey|okay|ok|please)[,\s]+)?(?:(?:open\s*sky\s*drive|skydrift)[,\s]+)?"#
+    private static let lead = #"^\s*(?:(?:hey|okay|ok|please)[,\s]+)?(?:(?:open\s*sky\s*(?:diver|drive)|skydrift)[,\s]+)?"#
     private static let stop = #"stop\b(?=\s*(?:[,;.!?—–]|$)|\s+(?:it|this|that|now|please|the run)\b)"#
     private static let no = #"no\b(?=\s*[.!?]*\s*$|[,\s]+(?:wait|stop|actually|instead|don.?t|open|switch|click|scroll)\b)"#
     private static let command = "(?:" + stop + "|" + no + ")"
@@ -391,7 +391,7 @@ enum SpokenRunStop {
     private static let commandTail = "(?i)" + lead
         + #"(?:open|launch|switch to|scroll|click|press)\s+[^!?;,.]+[,;]\s*"# + command
 
-    private static let spokenAddress = #"(?i)(?:^|[.!?,;—–]\s*)(?:(?:hey|hi|okay|ok|please)[,\s]+)?(?:open\s*sky\s*drive|skydrift)[,\s]+"#
+    private static let spokenAddress = #"(?i)(?:^|[.!?,;—–]\s*)(?:(?:hey|hi|okay|ok|please)[,\s]+)?(?:open\s*sky\s*(?:diver|drive)|skydrift)[,\s]+"#
     private static let trailingAbort = #"(?:stop(?:\s+(?:it|this|that|now|please|the run))?|no)\s*[.!?]*\s*$"#
 
     static func isAddressedAbort(_ text: String) -> Bool {

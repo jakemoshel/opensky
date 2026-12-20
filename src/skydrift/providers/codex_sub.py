@@ -110,7 +110,7 @@ def codex_home(config: Any = None) -> Path:
     raw = os.environ.get("SKYDRIFT_CODEX_HOME") or getattr(config, "codex_home", "") or "~/.skydrift/codex-home"
     home = Path(raw).expanduser().resolve()
     if home == (Path.home() / ".codex").resolve():
-        raise ProviderError("Skydrift needs its own Codex home. Do not point it at ~/.codex.")
+        raise ProviderError("OpenSkyDiver needs its own Codex home. Do not point it at ~/.codex.")
     return home
 
 

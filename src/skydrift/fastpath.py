@@ -30,7 +30,7 @@ NEGATION_RE = re.compile(
 # One address grammar for both fast-path normalization and voice routing.
 # Bare Open Sky Drive is also an app name ("open Sky Drive"), so only treat
 # it as a direct address with punctuation or an unmistakable next command.
-_BRAND_NAME = r"open\s*sky\s*drive"
+_BRAND_NAME = r"open\s*sky\s*(?:diver|drive)"
 _LEGACY_NAMES = r"(?:skydive|skydrift)"
 _FOLLOWING_COMMAND = (
     r"(?:can|could|would)\s+you|please|open|launch|switch|go|click|press|tap|scroll|zoom|"

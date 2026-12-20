@@ -200,7 +200,13 @@ struct PopoverView: View {
 
     private var brain: some View {
         let quota = state.brainChoice == BrainCatalog.chatGPT ? state.account?.quota : nil
-        let name = state.brainChoice == BrainCatalog.chatGPT ? state.account?.name ?? state.brainChoice.name : state.brainChoice.name
+        let cloud = state.brainChoice
+        let cloudName = cloud == BrainCatalog.chatGPT ? state.account?.name ?? cloud.name : cloud.name
+        let usesCloudFirst = state.cloudFirst && cloud != BrainCatalog.local && !cloud.scripted && state.missingKey == nil
+        let localName = state.kingletEnabled ? "Kinglet" : "Local actions"
+        let name = usesCloudFirst ? cloudName : localName
+        let cloudRole = usesCloudFirst ? "Cloud default" : "Cloud backup"
+        let cloudHelp = cloud == BrainCatalog.local ? "Cloud is off" : "\(cloudRole): \(cloudName)"
         return Button { openSettings(.models) } label: {
             HStack(spacing: 5) {
                 Text(name).font(Sky.small).foregroundStyle(Sky.ink2).lineLimit(1)
@@ -212,8 +218,8 @@ struct PopoverView: View {
             .contentShape(Capsule())
         }
         .buttonStyle(Pressable())
-        .help(quota.map { ["\($0.percent) of your allowance left", $0.resetText()].compactMap { $0 }.joined(separator: ". ") }
-              ?? state.model(for: state.brainChoice))
+        .help([cloudHelp, quota.map { "\($0.percent) of your allowance left" }, quota?.resetText()]
+            .compactMap { $0 }.joined(separator: ". "))
     }
 }
 

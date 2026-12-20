@@ -283,7 +283,7 @@ struct ClaudeSetup: View {
             }
             .buttonStyle(Pressable()).font(Sky.body).foregroundStyle(Sky.live)
             Hairline()
-            SettingRow(title: "On Claude Pro?", note: "Run this in Terminal, then ask Claude Code to use Skydrift.") {
+            SettingRow(title: "On Claude Pro?", note: "Run this in Terminal, then ask Claude Code to use OpenSkyDiver.") {
                 CopyButton(text: command, title: "Copy command").help(command)
             }
         }

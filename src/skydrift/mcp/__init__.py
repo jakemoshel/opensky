@@ -1,4 +1,4 @@
-"""Skydrift MCP tools. The app is the only live input backend."""
+"""OpenSkyDiver MCP tools. The app is the only live input backend."""
 
 import asyncio
 import hmac
@@ -83,13 +83,13 @@ class Bridge:
             finally:
                 writer.close()
             if not line:  # never send it to another brain: it may have run already
-                raise ValueError("Skydrift stopped before it answered")
+                raise ValueError("OpenSkyDiver stopped before it answered")
             try:
                 response = json.loads(line.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise ValueError("Skydrift returned an invalid response") from exc
+                raise ValueError("OpenSkyDiver returned an invalid response") from exc
             if not isinstance(response, dict):
-                raise ValueError("Skydrift returned an invalid response")
+                raise ValueError("OpenSkyDiver returned an invalid response")
             if "error" in response:
                 raise ValueError(response["error"])
             if "value" in response:
@@ -97,7 +97,7 @@ class Bridge:
                 return response["value"]
             if response.get("offline") is True:
                 continue
-            raise ValueError("Skydrift returned an invalid response")
+            raise ValueError("OpenSkyDiver returned an invalid response")
         if not self.local:
             self.local = Session(load_config())
         return await self.local.call(op, **args)

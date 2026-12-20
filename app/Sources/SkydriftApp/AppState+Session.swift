@@ -24,7 +24,7 @@ extension AppState {
                 self.openSession()
             case .alreadyRunning:
                 self.reusedExistingBrain = true
-                self.brainNote = "Using a brain already running outside OpenSkyDrive."
+                self.brainNote = "Using a brain already running outside OpenSkyDiver."
                 self.openSession()
             case .failed(let why): self.lostConnection(why)
             }

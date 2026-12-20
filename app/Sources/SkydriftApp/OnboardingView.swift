@@ -15,7 +15,7 @@ struct OnboardingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) {
             HStack {
-                Text(step == 0 ? "Set up access" : "Choose a model")
+                Text(step == 0 ? "Set up access" : "Set up models")
                     .font(.system(size: 21, weight: .semibold)).foregroundStyle(Sky.ink)
                 Spacer()
                 Text("\(step + 1) / \(Self.steps)").font(Sky.data).foregroundStyle(Sky.ink2)
@@ -141,26 +141,13 @@ private struct BrainStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) {
-            Text("The local model runs offline after setup. Choose an online provider to send it requests and screenshots.")
+            Text("Kinglet handles local screen decisions when its server is running. An optional backup can receive requests and screenshots when local actions need help.")
                 .font(Sky.body).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
-            SkySegments("Model connection", selection: Binding(get: { choice }, set: select),
-                        options: [(.local, "On this Mac"), (.chatGPT, "Codex"), (.claude, "Claude API"), (.other, "Other")])
-            VStack(alignment: .leading, spacing: Sky.Space.m) {
-                switch choice {
-                case .local: BrainSetup(state: state, brain: BrainCatalog.local)
-                case .chatGPT: ChatGPTSetup(state: state)
-                case .claude: ClaudeSetup(state: state)
-                case .other:
-                    SettingRow(title: "Service") {
-                        SkyMenu("Service", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) }),
-                                options: BrainCatalog.others.filter { $0 != BrainCatalog.claude && $0 != BrainCatalog.local }.map { ($0.id, $0.name) })
-                    }
-                    BrainSetup(state: state, brain: state.brainChoice)
-                }
+            SkySegments("Cloud backup", selection: Binding(get: { choice }, set: select),
+                        options: [(.local, "Off"), (.chatGPT, "Codex"), (.claude, "Claude API"), (.other, "Other")])
+            if choice != .local {
+                backupSetup
             }
-            .padding(Sky.Space.l)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .skyCard()
             Label {
                 RowLabel(title: "Try “Open Calculator”",
                          note: "Open the menu bar panel to type, or use \(state.shortcut.text) to speak. Press Esc twice to stop.")
@@ -172,6 +159,25 @@ private struct BrainStep: View {
             .padding(Sky.Space.m)
             .skyCard()
         }
+    }
+
+    private var backupSetup: some View {
+        VStack(alignment: .leading, spacing: Sky.Space.m) {
+            switch choice {
+            case .local: EmptyView()
+            case .chatGPT: ChatGPTSetup(state: state)
+            case .claude: ClaudeSetup(state: state)
+            case .other:
+                SettingRow(title: "Service") {
+                    SkyMenu("Service", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) }),
+                            options: BrainCatalog.others.filter { $0 != BrainCatalog.claude && $0 != BrainCatalog.local }.map { ($0.id, $0.name) })
+                }
+                BrainSetup(state: state, brain: state.brainChoice)
+            }
+        }
+        .padding(Sky.Space.l)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .skyCard()
     }
 
     private func select(_ choice: Choice) {

@@ -49,7 +49,7 @@ def drive_session(monkeypatch, *, decider="local"):
 
 
 @pytest.mark.parametrize(("text", "final_text", "expected"), [
-    ("Hey OpenSkyDrive, open Notes", "Hey Open Sky Drive, open Notes.", ("open_app", {"app": "Notes"}, "")),
+    ("Hey OpenSkyDiver, open Notes", "Hey Open Sky Drive, open Notes.", ("open_app", {"app": "Notes"}, "")),
     ("Hi Skydrift, scroll down", "Hi Skydrift: scroll down.", ("scroll", {"x": 400, "y": 300, "dx": 0, "dy": 360}, "window")),
     ("Okay OpenSkyDrive: scroll up", "Okay OpenSkyDrive: scroll up.", ("scroll", {"x": 400, "y": 300, "dx": 0, "dy": -360}, "window")),
 ])
@@ -269,7 +269,7 @@ def test_missed_preview_normalizes_confirmed_wake_to_standard_final_route(monkey
         try:
             await start(s)
             await final(s, "Hi Skydrift, scroll down")
-            assert seen[0]["text"] == "Hey OpenSkyDrive, scroll down"
+            assert seen[0]["text"] == "Hey OpenSkyDiver, scroll down"
         finally:
             await s.close()
 

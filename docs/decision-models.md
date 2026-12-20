@@ -197,7 +197,7 @@ Use the existing OpenDive checkout and Python environment to serve the cached Li
 PYTHONPATH=../opendive ../opendive/.venv/bin/python scripts/serve-kinglet.py
 ```
 
-For the app’s **Kinglet** mode, set `vision_decider` and `timing_gate_url` in `~/.config/skydrift/config.toml` as shown below. Kinglet handles bounded screen decisions and the app uses built-in rules to check actions. A terminal brain can use the same configuration with `--provider none --decider local`.
+In **Settings → Models**, Kinglet is on by default and uses the local vision server on port 8001. The **Cloud model** menu is independent and starts at **Off**. Select a provider, then choose **As backup** to try local actions first or **By default** for the cloud to plan submitted requests. Dictation and exact voice shortcuts stay local. Existing custom `vision_decider` addresses still apply while Kinglet is enabled. Kinglet handles bounded screen decisions and the app uses built-in rules to check actions. A terminal brain can use the same configuration with `--provider none --decider local`.
 
 ### Use Nano and Kinglet together
 

@@ -255,7 +255,7 @@ public final class Executor {
                                planned: planned, cursor: cursor)
         case .drive:
             if hitsOwnControls(planned), yieldOwnControls?() != true {
-                return ExecOutcome(ok: false, error: "own_control: Skydrift's own Stop or Confirm button covers that point",
+                return ExecOutcome(ok: false, error: "own_control: OpenSkyDiver's Stop or Confirm button covers that point",
                                    via: "none", planned: planned, cursor: cursor)
             }
             // A release without a point (`release_mouse`) always goes through.

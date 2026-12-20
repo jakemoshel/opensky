@@ -141,9 +141,9 @@ KEY_ENV_FOR = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "ge
                "deepseek": "DEEPSEEK_API_KEY"}
 PERM_PANES = {
     "Screen Recording": ("Privacy_ScreenCapture", "Screen & System Audio Recording",
-                         "Skydrift cannot see the screen, so the model gets no frames."),
+                         "OpenSkyDiver cannot see the screen, so the model gets no frames."),
     "Accessibility": ("Privacy_Accessibility", "Accessibility",
-                      "Skydrift cannot press buttons or type in live mode."),
+                      "OpenSkyDiver cannot press buttons or type in live mode."),
     "Input Monitoring": ("Privacy_ListenEvent", "Input Monitoring",
                          "Esc twice (the stop key) and stop-on-touch do not work."),
     "Post events": ("Privacy_Accessibility", "Accessibility",
@@ -214,7 +214,7 @@ def doctor_notes(cfg: Config) -> list[str]:
     if down := _decider_down(cfg):
         notes.append(down)
     if not _vendor_has_key(cfg, cfg.decider):
-        notes.append(f"The safety checker {cfg.decider} has no key, so Skydrift uses the offline 'local' checker. "
+        notes.append(f"The safety checker {cfg.decider} has no key, so OpenSkyDiver uses the offline 'local' checker. "
                      "That works; for a smarter one without a key, run: make decider")
     return notes
 

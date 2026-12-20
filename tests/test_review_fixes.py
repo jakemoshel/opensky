@@ -350,7 +350,7 @@ def test_prompts_teach_every_command():
     for word in ("box", "label", "copy_region", "tile", "open_app"):
         assert word in LIVE_PROMPT
     for prompt in (SYSTEM_PROMPT, LIVE_PROMPT):
-        assert "You are Skydrift" in prompt and "OpenSkydive" not in prompt
+        assert "You are OpenSkyDiver" in prompt
     assert "cmd+space" not in SYSTEM_PROMPT
 
 

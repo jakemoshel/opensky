@@ -104,12 +104,12 @@ COMMAND_PREFIX = re.compile(
 COMMAND_CONTEXT_MAX_AGE_S = 0.6
 
 AX_TURN_TIMEOUT_S = 0.5  # the snapshot before a planner turn: never hold the turn up for longer
-OWN_APPS = {"opensky", "openskydrive", "skydrift", "skydriftapp"}  # our own windows are never the app being worked in
+OWN_APPS = {"opensky", "openskydiver", "openskydrive", "skydrift", "skydriftapp"}  # our own windows are never the app being worked in
 STOP_RE = re.compile(r"^(?:stop|cancel|never\s*mind|wait|abort)(?:\s+(?:it|that|everything))?[.!?]*$", re.I)
 EXC_PREFIX_RE = re.compile(r"^[A-Z]\w*:\s*")
 _EARLY_OPEN_RE = re.compile(r"(?:open|go to|launch|switch to) (?:(?:my|the) )?([a-z]+)", re.I | re.ASCII)
 _EARLY_OPEN_APPS = {name.casefold(): name for name in ("Calculator", "Calendar", "Finder", "Notes", "TextEdit")}
-_SHORTCUT_WAKE_RE = re.compile(r"^\s*(?:hey|hi|okay|ok)[,\s]+(?:open\s*sky\s*drive|skydrift)\b[\s,:—–-]+", re.I)
+_SHORTCUT_WAKE_RE = re.compile(r"^\s*(?:hey|hi|okay|ok)[,\s]+(?:open\s*sky\s*(?:diver|drive)|skydrift)\b[\s,:—–-]+", re.I)
 _EXPLICIT_KEY_TARGET_RE = re.compile(
     r"^(?:enter|return|escape|esc|tab|space|delete|backspace|up|down|left|right|"
     r"home|end|page\s*up|page\s*down|f\d{1,2}|(?:cmd|command|ctrl|control|alt|option|shift)(?:[\s+]\S+)+)$",
@@ -451,6 +451,10 @@ class Session:
     def decider(self):
         d = get_decider(self.cfg.decider, self.cfg)
         return LoggedDecider(d, self.log) if self.telemetry else d
+
+    @property
+    def cloud_first(self) -> bool:
+        return self.cfg.cloud_first and split_spec(self.cfg.provider)[0] != "none" and not scripted(self.cfg.provider)
 
     def vision_decider(self):
         kind, url = split_spec(self.cfg.vision_decider)
@@ -955,7 +959,7 @@ class Session:
                     if clause is not None:
                         # Give the ordinary final route the standard wake spelling
                         # even when the stable preview missed its fresh-frame window.
-                        d = {**d, "text": "Hey OpenSkyDrive, " + clause}
+                        d = {**d, "text": "Hey OpenSkyDiver, " + clause}
                     self._hear(d)
             case "input.barge_in":
                 await self._barge_in(d)
@@ -1363,7 +1367,7 @@ class Session:
                     # Feedback reaches the next turn only; a hint would stay after the switch.
                     b.feedback.append("The screenshot may still show another display.")
                 result = None
-                if display_ready and (target := self.fastpath.extract_circle_target(t.title)) is not None:
+                if display_ready and not self.cloud_first and (target := self.fastpath.extract_circle_target(t.title)) is not None:
                     generation = self.generation
                     snapshot = await self._fetch_ax_snapshot()
                     result = await self._circle_named_control(target, snapshot, generation, t.title)
@@ -1740,7 +1744,7 @@ class Session:
                 # No acknowledgement, a denial, or transport failure is not
                 # proof of no send and must never cause a repeat.
                 if pending.wake_addressed:
-                    data = {**data, "text": "Hey OpenSkyDrive, " + clause}
+                    data = {**data, "text": "Hey OpenSkyDiver, " + clause}
                 self._hear(data)
             return
         if not outcomes or not outcomes[-1].endswith("(ok)"):
@@ -2338,8 +2342,9 @@ class Session:
         if gen != self.generation:
             return
 
-        # 5. Tier 0 local fast-path (disabled whenever Gemini Live is active)
-        if self.live is None:
+        # Resume and preference commands still belong to the session itself.
+        session_command = self.fastpath.is_resume(rewritten) or self.fastpath.is_preference(rewritten)
+        if self.live is None and (not self.cloud_first or session_command):
             frame = self.ring.newest()
             center = (frame.width // 2, frame.height // 2) if frame else (640, 400)
             nth = paper_pick(rewritten) if is_browser_app(app_name) else None
@@ -2485,7 +2490,8 @@ class Session:
         ):
             return
         if (
-            self._gate_speech(data, text, pid, frame, previous_candidate) or data.get("gate_only") is True or split_spec(self.cfg.provider)[0] == "none"
+            self.cloud_first or self._gate_speech(data, text, pid, frame, previous_candidate)
+            or data.get("gate_only") is True or split_spec(self.cfg.provider)[0] == "none"
             or self._early_action is not None or (self._deliberate_preview and is_loopback(self.cfg.timing_gate_url))
         ):
             return

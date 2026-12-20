@@ -2,6 +2,7 @@ import asyncio
 import json
 from io import BytesIO
 
+import pytest
 from PIL import Image, ImageDraw
 
 from skydrift.config import Config
@@ -181,9 +182,14 @@ def test_model_call_records_only_metadata():
     assert not {"text", "context", "screenshot", "headers", "key"} & end[1].keys()
 
 
-def test_backup_waits_for_a_final_request_that_needs_it(monkeypatch):
+@pytest.mark.parametrize(("provider", "cloud_first", "scroll_planned"), [
+    ("vercel-ai-gateway:test", False, False),
+    ("vercel-ai-gateway:test", True, True),
+    ("none:", True, False),
+])
+def test_cloud_role_applies_only_to_submitted_requests(monkeypatch, provider, cloud_first, scroll_planned):
     async def run():
-        s = session.Session(Config(provider="vercel-ai-gateway:test", decider="local"))
+        s = session.Session(Config(provider=provider, decider="local", cloud_first=cloud_first))
         s.ring.push(dark_frame())
         handled = []
         fallback = []
@@ -203,16 +209,17 @@ def test_backup_waits_for_a_final_request_that_needs_it(monkeypatch):
             assert s._speech_plan is None
 
             await s._process_utterance({"text": "scroll down", "explicit": True}, s.generation)
-            assert handled == ["scroll"]
-            assert fallback == []
+            assert handled == ([] if scroll_planned else ["scroll"])
+            previous = ["scroll down"] if scroll_planned else []
+            assert fallback == previous
 
             assert await s._process_utterance(
                 {"text": text, "explicit": True}, s.generation, local_only=True
             ) is False
-            assert fallback == []
+            assert fallback == previous
 
             await s._process_utterance({"text": text, "explicit": True}, s.generation)
-            assert fallback == [text]
+            assert fallback == [*previous, text]
         finally:
             await s.close()
 

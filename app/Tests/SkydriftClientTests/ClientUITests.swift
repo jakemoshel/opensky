@@ -211,12 +211,27 @@ import Testing
         }
     }
 
-    @Test func selectedCloudBackupSurvivesRelaunch() {
+    @Test func kingletAndCloudBackupAreIndependentAcrossRelaunch() {
         withState { state in
             let gateway = BrainCatalog.choice(id: "vercel-ai-gateway")
+            state.savedKeys.insert("AI_GATEWAY_API_KEY")
             state.select(brain: gateway)
+            #expect(state.providerSpec == gateway.spec(model: ""))
+            #expect(state.brainEnvironment()["SKYDRIFT_KINGLET_ENABLED"] == "1")
+            #expect(state.brainEnvironment()[DecisionModel.variable] == "local")
+            #expect(state.brainEnvironment()["SKYDRIFT_CLOUD_FIRST"] == "0")
+
+            state.cloudFirst = true
+            state.kingletEnabled = false
             let relaunched = AppState(defaults: state.defaults, history: nil)
             #expect(relaunched.brainChoice == gateway)
+            #expect(relaunched.brainEnvironment()["SKYDRIFT_KINGLET_ENABLED"] == "0")
+            #expect(relaunched.brainEnvironment()["SKYDRIFT_CLOUD_FIRST"] == "1")
+
+            relaunched.kingletEnabled = true
+            relaunched.select(brain: BrainCatalog.local)
+            #expect(relaunched.providerSpec == "none:")
+            #expect(relaunched.brainEnvironment()["SKYDRIFT_KINGLET_ENABLED"] == "1")
         }
     }
 

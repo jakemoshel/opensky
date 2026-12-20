@@ -65,6 +65,7 @@ CONFIG_PATHS = [
 @dataclass
 class Config:
     provider: str = "none:"
+    cloud_first: bool = False
     # OpenDecider nano on this Mac (`make decider`). While it is not running, the
     # built-in rules answer (docs/decision-models.md).
     decider: str = "systemone:http://127.0.0.1:8000"
@@ -212,6 +213,11 @@ def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None
             setattr(cfg, f.name, _coerce(getattr(cfg, f.name), raw))
     if overrides:
         _apply(cfg, {k: v for k, v in overrides.items() if v is not None})
+    kinglet_enabled = os.environ.get("SKYDRIFT_KINGLET_ENABLED")
+    if kinglet_enabled == "0":
+        cfg.vision_decider = ""
+    elif kinglet_enabled == "1" and not cfg.vision_decider:
+        cfg.vision_decider = "systemone:http://127.0.0.1:8001?images=1"
     return cfg
 
 

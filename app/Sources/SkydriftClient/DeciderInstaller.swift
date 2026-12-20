@@ -49,7 +49,7 @@ public final class DeciderInstaller: ObservableObject {
     public func install() {
         guard !installing, state != .ready else { return }
         guard let python = python(), FileManager.default.isExecutableFile(atPath: python) else {
-            state = .failed("Skydrift is incomplete. Install it again.")
+            state = .failed("OpenSkyDiver is incomplete. Install it again.")
             return
         }
         let p = Process()

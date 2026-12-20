@@ -182,13 +182,13 @@ public enum BrainLaunch {
     }
 
     public static let notInstalledMessage =
-        "Skydrift could not find its brain. Install it again from the .dmg, or run make app in its folder."
+        "OpenSkyDiver could not find its brain. Install it again from the .dmg, or run make app in its folder."
 
     /// Turn the tail of the brain's log into one plain sentence.
     public static func explain(logTail: String, port: Int) -> String {
         let t = logTail
         if t.contains("No module named") || t.contains("ModuleNotFoundError") {
-            return "The brain's Python setup is incomplete. Install Skydrift again from the .dmg, or run make app in its folder."
+            return "The brain's Python setup is incomplete. Install OpenSkyDiver again from the .dmg, or run make app in its folder."
         }
         if t.contains("already in use") || t.contains("Address already in use") || t.contains("Errno 48") {
             return "Port \(port) is taken by another program. Quit it, or change the brain URL in Settings."

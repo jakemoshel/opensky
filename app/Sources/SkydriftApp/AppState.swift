@@ -25,6 +25,20 @@ final class AppState: ObservableObject {
         }
     }
     @Published var liveVideo: Bool
+    @Published var kingletEnabled: Bool {
+        didSet {
+            guard kingletEnabled != oldValue else { return }
+            defaults.set(kingletEnabled, forKey: "kingletEnabled")
+            applyModelPreference()
+        }
+    }
+    @Published var cloudFirst: Bool {
+        didSet {
+            guard cloudFirst != oldValue else { return }
+            defaults.set(cloudFirst, forKey: "cloudFirst")
+            applyModelPreference()
+        }
+    }
     @Published var brainID: String { didSet { defaults.set(brainID, forKey: "backupActionModel") } }
     /// The model picked for each brain; a missing one means the default.
     @Published var models: [String: String] { didSet { defaults.set(models, forKey: "models") } }
@@ -147,14 +161,16 @@ final class AppState: ObservableObject {
         mode = target != nil && defaults.string(forKey: "mode") == InputMode.background.rawValue ? .background : .drive
         asksFirst = defaults.object(forKey: "asksFirst") as? Bool ?? true
         liveVideo = false
+        kingletEnabled = defaults.object(forKey: "kingletEnabled") as? Bool ?? true
+        cloudFirst = defaults.bool(forKey: "cloudFirst")
         brainID = BrainCatalog.choice(id: defaults.string(forKey: "backupActionModel")).id
         models = defaults.dictionary(forKey: "models") as? [String: String] ?? [:]
         brainURL = defaults.string(forKey: "brainURL") ?? Skydrift.defaultBrainURL
         autoStartBrain = defaults.object(forKey: "autoStartBrain") as? Bool ?? true
-        let savedDecider: DecisionModel = stored("decider", .standard)
+        let savedDecider: DecisionModel = stored("decider", .builtIn)
         let savedDeciderServer = defaults.string(forKey: "deciderServer") ?? DecisionModel.defaultServer
         let localDecider = BrainLaunch.localEndpoint(savedDeciderServer) != nil
-        decider = savedDecider == .builtIn ? .builtIn : .standard
+        decider = savedDecider == .server ? .server : .builtIn
         deciderServer = localDecider ? savedDeciderServer : DecisionModel.defaultServer
         activation = stored("activation", .handsFree)
         voice = ParakeetVoiceEngine(version: .phononNano)
@@ -245,8 +261,9 @@ final class AppState: ObservableObject {
     /// model and Live video use, as environment variables of that process.
     func brainEnvironment() -> [String: String] {
         let accounts = [brainChoice.keyAccount, decider.keyAccount, Self.liveKey].compactMap { $0 }
-        let safety = brainChoice == BrainCatalog.local ? DecisionModel.builtIn : decider
-        var out = [DecisionModel.variable: safety.spec(server: deciderServer),
+        var out = [DecisionModel.variable: decider.spec(server: deciderServer),
+                   "SKYDRIFT_CLOUD_FIRST": cloudFirst ? "1" : "0",
+                   "SKYDRIFT_KINGLET_ENABLED": kingletEnabled ? "1" : "0",
                    "SKYDRIFT_LOG_SESSIONS": "1", "SKYDRIFT_RUNS_DIR": AppLog.folder.path]
         for account in accounts { out[account] = KeychainStore.read(account: account) }
         return out
@@ -294,7 +311,7 @@ final class AppState: ObservableObject {
     /// stop the one this app started when it will not.
     func syncDecider() {
         guard !isSample else { return }
-        deciderProcess.sync(wanted: brainChoice != BrainCatalog.local && decider == .server && DecisionModel.startsWithCommand(deciderServer)
+        deciderProcess.sync(wanted: decider == .server && DecisionModel.startsWithCommand(deciderServer)
                             && BrainLaunch.localEndpoint(brainURL) != nil)
     }
 

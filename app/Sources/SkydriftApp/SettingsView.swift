@@ -227,30 +227,37 @@ private struct ModelsPane: View {
     private var brainScopeNote: String? {
         switch state.modelPreferenceScope {
         case .managed: return nil
-        case .existingLocal: return "OpenSkyDrive is using a brain that was already running on this Mac."
+        case .existingLocal: return "The running brain uses its own model settings. These choices apply when OpenSkyDiver starts the brain."
         case .manualLocal: return "Automatic brain startup is off."
         case .remote: return "The brain address points outside this Mac."
         }
     }
 
-    private var connectedPlanner: String {
-        switch state.modelConfiguration?.planner {
-        case .loopback: return "On the brain’s host"
-        case .nonLoopback: return "Network endpoint"
-        case .builtIn: return "Built-in rules"
-        case .scripted: return "Scripted"
-        default: return "Not reported"
-        }
-    }
-
     var body: some View {
+        if let brainScopeNote {
+            Text(brainScopeNote).font(Sky.small).foregroundStyle(Sky.ink2)
+        }
         Card {
-            SettingRow(title: "Backup action model", note: "Used when a request needs more than local actions can handle.") {
-                SkyMenu("Service", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) }),
-                        options: BrainCatalog.all.map { ($0.id, $0.name) })
+            SettingRow(title: "Kinglet", note: "Local screen decisions. Requires a running Kinglet server on this Mac.") {
+                Toggle("Kinglet", isOn: $state.kingletEnabled)
+                    .toggleStyle(.switch).controlSize(.small).labelsHidden()
             }
-            Hairline()
+        }
+        Card {
+            SettingRow(title: "Cloud model", note: "The provider can receive submitted requests and screenshots.") {
+                SkyMenu("Cloud model", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) }),
+                        options: BrainCatalog.all.map { ($0.id, $0 == BrainCatalog.local ? "Off" : $0.name) })
+            }
+            if state.brainChoice != BrainCatalog.local, !state.brainChoice.scripted {
+                Hairline()
+                SettingRow(title: "Use cloud", note: state.cloudFirst
+                           ? "The cloud plans submitted requests. Dictation and exact voice shortcuts stay local."
+                           : "The cloud plans only when local actions can’t handle the request.") {
+                    SkyMenu("Use cloud", selection: $state.cloudFirst, options: [(false, "As backup"), (true, "By default")])
+                }
+            }
             if usesChatGPT {
+                Hairline()
                 ChatGPTSetup(state: state)
                 if let models = state.account?.models, !models.isEmpty {
                     Hairline()
@@ -259,8 +266,9 @@ private struct ModelsPane: View {
                                 options: models.map { ($0, $0) })
                     }
                 }
-            } else {
-                if state.brainChoice != BrainCatalog.local, !state.brainChoice.scripted {
+            } else if state.brainChoice != BrainCatalog.local {
+                Hairline()
+                if !state.brainChoice.scripted {
                     SettingRow(title: "Model") {
                         TextField("Model", text: $model, prompt: Text(state.brainChoice.defaultModel))
                             .onSubmit { state.pick(model: model, for: state.brainChoice) }

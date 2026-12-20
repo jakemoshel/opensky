@@ -1,5 +1,5 @@
 """The always-on live session: one realtime model hears the user and watches
-the screen; its function calls become Skydrift line commands.
+the screen; its function calls become OpenSkyDiver line commands.
 
     mic PCM ──────────────┐
     screen frames (≤fps) ─┼─> LiveBackend (Gemini Live / OpenAI Realtime)
@@ -30,17 +30,17 @@ from ..types import Frame, ToolSpec
 from .base import LiveBackend, LiveEvent, Usage
 from .resolve import Found, Resolver
 
-LIVE_PROMPT = """You are Skydrift, a voice and screen assistant on the user's Mac. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
+LIVE_PROMPT = """You are OpenSkyDiver, a voice and screen assistant on the user's Mac. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
 
 Act with tools as soon as the request is clear, even mid-sentence; harmless steps need no permission. Keep replies to a few words and never read out coordinates.
 
 Tools:
-- act(lines): run Skydrift command lines in order, one per item:
+- act(lines): run OpenSkyDiver command lines in order, one per item:
     click @"target"    double @"target"    move @"target"    scroll @"target" 0 5
     type "text"        press enter         press cmd+a       wait 300
     open_app "Name"    open_url "https://..." ["Browser"]    tile left|right|max|main
     label @"target" "text"    box X Y W H ["text"]   circle X Y W H           copy_region X Y W H
-  @"target" is a short description of a visible element ("search field", "Search button", "second result"); Skydrift locates it. A ref from find (@t1) also works. Never write coordinates, except in box, circle, and copy_region: their X Y W H are on a 0-1000 grid over the screen, 0 0 at the top left.
+  @"target" is a short description of a visible element ("search field", "Search button", "second result"); OpenSkyDiver locates it. A ref from find (@t1) also works. Never write coordinates, except in box, circle, and copy_region: their X Y W H are on a 0-1000 grid over the screen, 0 0 at the top left.
   Use open_app to open or switch to an app. To navigate to a URL or search YouTube, Google, or GitHub directly, prefer open_url "https://..." over pressing cmd+l, typing, and pressing return. label, box, and circle only draw on the screen, to show the user where something is. Use circle when the user asks you to circle a target. copy_region copies that part of the screen as an image. tile moves the front window.
   To fill a field: click @"the field", then type "text", then press enter if it should submit.
 - find(target): check whether an element exists and where; returns a ref like t1.
@@ -53,7 +53,7 @@ If a tool fails, fix it or tell the user in a few words. If the user corrects yo
 TOOLS = [
     ToolSpec(
         "act",
-        "Run Skydrift command lines in order (click @\"target\", type \"text\", press KEY, scroll, wait, open_app \"Name\", open_url \"https://...\", tile left, label @\"target\" \"text\", box X Y W H, circle X Y W H, copy_region X Y W H). Use @\"description\" or a find ref instead of coordinates.",
+        "Run OpenSkyDiver command lines in order (click @\"target\", type \"text\", press KEY, scroll, wait, open_app \"Name\", open_url \"https://...\", tile left, label @\"target\" \"text\", box X Y W H, circle X Y W H, copy_region X Y W H). Use @\"description\" or a find ref instead of coordinates.",
         {
             "type": "object",
             "properties": {"lines": {"type": "array", "items": {"type": "string"}, "description": "One command per item."}},
@@ -464,7 +464,7 @@ class LiveAgent:
             await asyncio.gather(job, return_exceptions=True)
         d = self.s.describe(self.s.tasks.get(task_id))
         note = (d.get("notes") or [""])[-1]
-        await self.backend.send_text(f"[Skydrift note] Delegated task #{task_id} ended ({d['state']}): {note}"[:500])
+        await self.backend.send_text(f"[OpenSkyDiver note] Delegated task #{task_id} ended ({d['state']}): {note}"[:500])
 
     # ----------------------------------------------------------------- report
     def summary(self) -> dict[str, Any]:

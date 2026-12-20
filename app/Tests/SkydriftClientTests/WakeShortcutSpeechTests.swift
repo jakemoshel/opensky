@@ -5,6 +5,7 @@ import Testing
 
 @Suite struct WakeShortcutSpeechTests {
     @Test func matchesOnlyExplicitCompleteSafeCommands() {
+        #expect(WakeShortcutSpeech.candidate("Hey OpenSkyDiver, open Notes.") == "open notes")
         #expect(WakeShortcutSpeech.candidate("Hey OpenSkyDrive, open Notes.") == "open notes")
         #expect(WakeShortcutSpeech.candidate("Okay Open Sky Drive: scroll down") == "scroll down")
         #expect(WakeShortcutSpeech.candidate("Hi Skydrift, open Calendar") == "open calendar")

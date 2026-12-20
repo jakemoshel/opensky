@@ -804,7 +804,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
 /// Match this narrow grammar on the Mac so ordinary conversations are never
 /// sent as wake previews. The brain independently rechecks the exact request.
 enum WakeShortcutSpeech {
-    private static let wake = #"(?i)^\s*(?:hey|hi|okay|ok)[,\s]+(?:open\s*sky\s*drive|skydrift)\b[,\s:—–-]*"#
+    private static let wake = #"(?i)^\s*(?:hey|hi|okay|ok)[,\s]+(?:open\s*sky\s*(?:diver|drive)|skydrift)\b[,\s:—–-]*"#
     private static let command = #"(?i)^(?:open\s+(?:calculator|calendar|finder|notes|textedit)|scroll\s+(?:up|down))[.!?]*$"#
 
     static func isAddressed(_ text: String) -> Bool {
