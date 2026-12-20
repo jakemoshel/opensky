@@ -132,4 +132,4 @@ To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md) and run `make test`. More
 
 [MIT](LICENSE). Notices for third-party code are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). OpenSkyDiver is an independent project and is not affiliated with OpenAI.
 
-<p align="center"><b>If you like the repo, <a href="https://github.com/Heman10x-NGU/skydrift-openskydive">give it a star ⭐</a></b><br>It helps other people find it.</p>
+<p align="center"><b>If you like the repo, <a href="https://github.com/jakemoshel/opensky">give it a star ⭐</a></b><br>It helps other people find it.</p>
