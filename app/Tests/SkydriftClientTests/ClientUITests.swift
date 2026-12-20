@@ -249,6 +249,43 @@ import Testing
         }
     }
 
+    @Test func savedPlannerCredentialsDoNotBlockSeparateBrains() {
+        withState { s in
+            s.status = .connected
+            s.brainID = BrainCatalog.claude.id
+            #expect(s.missingKey == "Claude needs an API key.")
+
+            s.brainURL = "wss://example.invalid/v1/session"
+            #expect(s.modelPreferenceScope == .remote && s.missingKey == nil)
+
+            s.brainURL = "ws://127.0.0.1:8766/v1/session"
+            s.reusedExistingBrain = true
+            #expect(s.modelPreferenceScope == .existingLocal && s.missingKey == nil)
+
+            s.autoStartBrain = false
+            #expect(s.modelPreferenceScope == .manualLocal && s.missingKey == nil)
+            #expect(s.liveProblem == "Live video needs a Gemini API key.")
+        }
+    }
+
+    @Test func chatGPTSetupNoticeOnlyAppliesToTheManagedPlanner() {
+        withState { s in
+            s.status = .connected
+            s.account = ChatGPTAccount(installed: true, signedIn: false)
+            #expect(s.missingChatGPTSetup == "Sign in with ChatGPT to use your plan.")
+
+            s.autoStartBrain = false
+            #expect(s.missingChatGPTSetup == nil)
+
+            s.autoStartBrain = true
+            s.account = ChatGPTAccount(installed: false, signedIn: false)
+            #expect(s.missingChatGPTSetup == "ChatGPT needs the Codex tool.")
+
+            s.account = ChatGPTAccount(installed: true, signedIn: true)
+            #expect(s.missingChatGPTSetup == nil)
+        }
+    }
+
     @Test func theVoiceModelIsFoundWhereItIsKept() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("voice-test-\(UUID().uuidString)")
         #expect(!ParakeetVoiceEngine.onDisk(.unified, in: folder))

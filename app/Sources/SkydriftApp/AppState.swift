@@ -222,10 +222,18 @@ final class AppState: ObservableObject {
 
     var providerSpec: String { brainChoice.spec(model: model(for: brainChoice)) }
 
-    /// Plain words when a key is missing, nil when the brain can work.
+    /// Credential notices for the planner this app manages. A separate brain
+    /// uses its own configuration, not this app's saved planner preferences.
     var missingKey: String? {
-        guard let account = brainChoice.keyAccount, !savedKeys.contains(account) else { return nil }
+        guard modelPreferenceScope.appliesNow, let account = brainChoice.keyAccount,
+              !savedKeys.contains(account) else { return nil }
         return "\(brainChoice.name) needs an API key."
+    }
+
+    var missingChatGPTSetup: String? {
+        guard modelPreferenceScope.appliesNow, brainChoice == BrainCatalog.chatGPT,
+              let account, !account.signedIn else { return nil }
+        return account.installed ? "Sign in with ChatGPT to use your plan." : "ChatGPT needs the Codex tool."
     }
 
     /// What the brain is started with: only the keys its brain, its decision
