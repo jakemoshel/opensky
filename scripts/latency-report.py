@@ -35,6 +35,11 @@ MODEL_PHASES = {
     "live_connect": "live connection",
 }
 OUTCOMES = ("ok", "fallback", "error", "cancelled")
+LAUNCH_WAITS = (
+    ("launch_display_wait", "Launch display handoff", ("ready", "timeout")),
+    ("launch_view_wait", "Launch foreground + fresh capture", ("ready", "timeout", "invalidated", "cancelled")),
+)
+EARLY_GATES = ("explicit_wake", "held_shortcut")
 
 
 def number(value: Any) -> int | float | None:
@@ -94,6 +99,9 @@ class Report:
     first_ack: tuple[bool, float | None] | None = None
     ack_delays: list[float] = field(default_factory=list)
     starts: int = 0
+    launch_waits: dict[tuple[str, str], list[int | float]] = field(default_factory=dict)
+    stop_drains: list[int | float] = field(default_factory=list)
+    early_gates: Counter = field(default_factory=Counter)
     tasks: dict[int, int | float | None] = field(default_factory=dict)
     terminals: Counter = field(default_factory=Counter)
     task_delays: dict[str, list[float]] = field(default_factory=lambda: {"done": [], "stopped": []})
@@ -129,6 +137,18 @@ class Report:
                     self.sent_commands[cmd] = None
         elif kind == "result":
             self.ack(record, t)
+        elif kind == "stop_barrier_drained":
+            if (duration := number(record.get("ms"))) is not None:
+                self.stop_drains.append(duration)
+        elif kind == "speech_gate_action":
+            gate = record.get("timing_model")
+            if gate in EARLY_GATES:
+                self.early_gates[gate] += 1
+        elif any(kind == event for event, _, _ in LAUNCH_WAITS):
+            allowed = next(outcomes for event, _, outcomes in LAUNCH_WAITS if event == kind)
+            outcome = record.get("outcome")
+            if outcome in allowed and (duration := number(record.get("ms"))) is not None:
+                self.launch_waits.setdefault((kind, outcome), []).append(duration)
         elif kind == "task_start":
             if (task := task_number(record.get("task_id"))) is not None:
                 self.starts += 1
@@ -233,6 +253,17 @@ class Report:
             f"{self.live_sends - self.live_acks} live sends without a matched ACK; {self.simulated_acks} dry-run ACKs.",
             f"  Live dispatch-to-ACK: {summary(self.ack_delays)}.",
             "  An ACK is the reply received by the server, not proof of an OS action or a visible result.",
+            "", "Voice and launch handoffs (server clock)",
+            f"  Exact early shortcut candidates: {self.early_gates['explicit_wake']} wake-addressed, "
+            f"{self.early_gates['held_shortcut']} held; candidates still pass the safety gate.",
+            f"  Stop barrier drain before sending ACK: {summary(self.stop_drains)}.",
+        ]
+        for event, label, outcomes in LAUNCH_WAITS:
+            pairs = [(outcome, self.launch_waits[(event, outcome)])
+                     for outcome in outcomes if (event, outcome) in self.launch_waits]
+            lines.append(f"  {label}: " + ("; ".join(f"{o} {summary(v)}" for o, v in pairs) or "unknown"))
+        lines += [
+            "  These samples do not measure microphone-to-Stop or the app's actual repaint.",
             "", "Task status (server clock, same task ID only)",
         ]
         for state in ("done", "stopped"):

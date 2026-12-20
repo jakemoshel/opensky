@@ -133,3 +133,24 @@ def test_errors_never_echo_paths_or_combine_sessions(tmp_path):
     assert out.returncode != 0 and out.stdout == "" and "secret-path" not in out.stderr
     out = report(tmp_path, [{"type": "session"}, {"type": "heard", "text": "secret-text"}, {"type": "session"}])
     assert out.returncode != 0 and out.stdout == "" and "secret-text" not in out.stderr
+
+
+def test_reports_launch_handoffs_and_stop_barrier_with_only_fixed_labels(tmp_path):
+    data = report(tmp_path, [
+        {"type": "session"},
+        {"type": "speech_gate_action", "timing_model": "explicit_wake", "verb": "private-word"},
+        {"type": "speech_gate_action", "timing_model": "held_shortcut"},
+        {"type": "speech_gate_action", "timing_model": "private-model"},
+        {"type": "launch_display_wait", "outcome": "ready", "ms": 12.5, "destination": "private-display"},
+        {"type": "launch_view_wait", "outcome": "timeout", "ms": 550, "app": "private-app"},
+        {"type": "launch_view_wait", "outcome": "private-class", "ms": 901},
+        {"type": "launch_view_wait", "outcome": ["invalid"], "ms": 945},
+        {"type": "stop_barrier_drained", "stop_id": "private-token", "ms": 25},
+        {"type": "stop_barrier_drained", "ms": True},
+    ])
+    assert data.returncode == 0
+    assert "private-" not in data.stdout
+    assert "1 wake-addressed, 1 held" in data.stdout
+    assert "Launch display handoff: ready 12.5 ms (1 measured)" in data.stdout
+    assert "Launch foreground + fresh capture: timeout 550.0 ms (1 measured)" in data.stdout
+    assert "Stop barrier drain before sending ACK: 25.0 ms (1 measured)" in data.stdout

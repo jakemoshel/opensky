@@ -1,6 +1,6 @@
 # Latency
 
-Every number on this page was measured on one Mac: Apple M4, 10 cores, 16 GB of memory, macOS 27.2.1, at commit `f72478e` on 2026-12-16 (IST). Routes that have not been run say so and give the command that measures them.
+The historical benchmark numbers below were measured on one Mac: Apple M4, 10 cores, 16 GB of memory, macOS 27.2.1, at commit `f72478e` on 2026-12-16 (IST). Routes that have not been run say so and give the command that measures them.
 
 ## What is measured and what is not
 
@@ -113,9 +113,11 @@ ollama pull qwen3-vl:2b
 - Each run saves every sample as JSON lines with the machine, commit, and load average.
 - Failed runs stay in the file and appear in the sample count (e.g., `2/3`), and exit with status 1.
 
-## Acting while hold-to-talk is active
+## Acting while speech is active
 
-Phonon supplies a shared prefix from two successive partial transcripts. The OpenDive 23M model decides whether the stable request or completed first clause is ready. A known screen annotation uses the overlay. Other ready requests enter the same local rules and planner that handle final speech, including the desktop safety checks. Planner requests keep the newest screenshot, selected text, and recent task exchanges. An identical final transcript acknowledges the existing task. Follow-up clauses wait for the first step, and a changed request stops the in-flight task before asking for the remainder.
+The current harness has two different early routes. A held talk key or an explicit “Hey OpenSkyDrive” can dispatch an exact app-open or window-anchored scroll once two partial transcripts agree and the frame, app, and display are current. Hearing and capture stay active independently. This route does not wait for end-of-speech and does not call a timing model or planner. It cannot type, click arbitrary controls, or act on ambiguous partials. An unsettled or unclear request uses the normal confirmed transcript. The safety gate still applies.
+
+For other held requests, Phonon supplies a shared prefix from two successive partial transcripts. The OpenDive 23M model decides whether the stable request or completed first clause is ready. A known screen annotation uses the overlay. Other ready requests enter the same local rules and planner that handle final speech, including the desktop safety checks. Planner requests keep the newest screenshot, selected text, and recent task exchanges. An identical final transcript acknowledges the existing task. Follow-up clauses wait for the first step, and a changed request stops the in-flight task before asking for the remainder.
 
 The regression checks below use synthetic partials and fake acknowledgements. They verify that dispatch precedes the final transcript and that the final transcript cannot repeat the first clause.
 
@@ -123,6 +125,26 @@ The regression checks below use synthetic partials and fake acknowledgements. Th
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_speech_gate.py tests/test_speech_preview.py tests/test_local_circle.py
 swift test --package-path app --filter VoicePartialTests
 ```
+
+## Reproduce the launch and steering checks
+
+Use the same Mac and capture permissions for baseline and candidate builds. Use Notes, Safari, or the included fixture, and keep private documents and other windows closed during the test. Repeat each scenario cold and warm; include at least one different display if available.
+
+| Scenario | Expected result |
+|---|---|
+| Held or explicitly addressed “Open Notes,” without releasing or pausing after “Notes” | Notes can open on the stable partial. The matching final does not open it a second time. |
+| “Open Notes, then create a note” | Follow-up only reaches Notes after the foreground app and the fresh view agree. “Working” can replace “Opening…” before a new request is safe to send. |
+| Say “stop” or corrective “no” during a run | The client clears native input locally. The acknowledgement means the old run's dispatch is fenced; it does not undo an action already accepted by macOS. |
+| While holding to speak during an active run, say “No, open Safari instead” | Old work stops. The confirmed replacement takes the normal safety path after the old run is fenced. Plain “no” does not start anything. |
+| Try an exact shortcut and then a visual request with the local action route selected | The exact shortcut needs no planner. Verify the visual request shows a local call and whether a fallback ran. Settings → System shows configuration, not proof of a loaded model or a successful call. |
+
+To inspect the two launch waits and the stop barrier without sharing your session log:
+
+```bash
+python3 scripts/latency-report.py "/path/to/one-session.jsonl"
+```
+
+It emits aggregate timings and fixed labels only. Treat OS repaint time and last spoken word → native Stop as separate measurements. The report's launch-view phase ends when the server sees the right foreground app and frame; it does not include subsequent accessibility reads or planning. The Stop sample ends just before the server sends the acknowledgement, not when the user speaks or the Mac first halts. For supported HTTP text planners, old transport cleanup can retire without keeping the replacement blocked; pending actions, safety checks, other transports, and legacy clients still drain normally.
 
 ## Rolling screen frames
 

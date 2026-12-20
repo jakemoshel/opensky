@@ -891,7 +891,7 @@ class Session:
             if source < generation and (future := self.pending.get(key)) is not None and not future.done():
                 future.cancel()
 
-    async def _publish_stop_ack(self, stop_id, generation):
+    async def _publish_stop_ack(self, stop_id, generation, started):
         if stop_id is None:
             return
         self._stop_acks[stop_id] = generation
@@ -899,6 +899,7 @@ class Session:
             oldest_completed = next((key for key, value in self._stop_acks.items() if value is not None), None)
             if oldest_completed is not None:
                 self._stop_acks.pop(oldest_completed)
+        self.log("stop_barrier_drained", ms=(self.clock.now() - started) * 1000)
         await self.emit("computer.stop.ack", stop_id=stop_id, generation=generation)
 
     async def _stop_from_input(self, data):
@@ -907,6 +908,7 @@ class Session:
         if not await self._claim_stop_id(stop_id):
             return
 
+        started = self.clock.now()
         self.log("user_stop", scope=scope)
         self._drop_utterances()  # one still being routed must not start a task now
         generation = self.generation
@@ -921,7 +923,7 @@ class Session:
             if stop_id is not None:
                 self._stop_acks.pop(stop_id, None)
             raise
-        await self._publish_stop_ack(stop_id, generation)
+        await self._publish_stop_ack(stop_id, generation, started)
 
     async def _barge_in(self, data):
         deliberate = data.get("deliberate") is True
@@ -929,6 +931,7 @@ class Session:
         if not await self._claim_stop_id(stop_id):
             return
 
+        started = self.clock.now()
         self.log("barge_in")
         # A request that is still being understood stays: the sound may be a cough.
         # If it is a new request, `_hear` replaces the old one.
@@ -954,7 +957,7 @@ class Session:
             self._arm_shortcut_speech(data)
         # Unlike Escape, this fences a particular pause; Live and the
         # microphone stay on as they did for ordinary barge-in.
-        await self._publish_stop_ack(stop_id, generation)
+        await self._publish_stop_ack(stop_id, generation, started)
 
     def _log_heard(self, d, typed=False):
         """A new request. One spoken into a password field is not written down,

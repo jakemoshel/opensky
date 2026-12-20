@@ -124,6 +124,22 @@ async def wait_for_launch_view(session, timeout=0.55):
     context = pending_launch(session)
     if context is None:
         return
+    start = session.clock.now()
+    try:
+        await _wait_for_launch_context(session, context, timeout)
+    except asyncio.CancelledError:
+        session.log("launch_view_wait", outcome="cancelled", ms=(session.clock.now() - start) * 1000)
+        raise
+    if pending_launch(session) is not context:
+        outcome = "invalidated"
+    elif launch_view_ready(session, context, session.ring.newest()):
+        outcome = "ready"
+    else:
+        outcome = "timeout"
+    session.log("launch_view_wait", outcome=outcome, ms=(session.clock.now() - start) * 1000)
+
+
+async def _wait_for_launch_context(session, context, timeout):
     if visible_activation(context) is not None:
         # A frame or a foreground-state event wakes the matcher. Only test
         # the newest frame; an older matching display could now be stale.
@@ -624,7 +640,11 @@ class WireSink(Executor):
             s.acted.append((posted_t, cmd.verb, cmd.raw))
         if cmd.verb in ("open_app", "open_url", "tile") and (display := self.observed_display()) is not None:
             s.want(display)
-            await s.on_display()
+            start = s.clock.now()
+            display_ready = await s.on_display()
+            if cmd.verb in LAUNCH_COMMANDS:
+                s.log("launch_display_wait", outcome="ready" if display_ready else "timeout",
+                      ms=(s.clock.now() - start) * 1000)
         return ExecResult(cmd, posted_t=posted_t)
 
     def observed_display(self) -> int | None:
