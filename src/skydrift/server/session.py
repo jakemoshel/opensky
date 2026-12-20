@@ -22,6 +22,7 @@ from ..audio.stt import make_stt
 from ..brain import BrainConfig, RunResult
 from ..brain.loop import is_question
 from ..brain.prompt import build_context, system_prompt
+from ..brain.stream_retirement import PlannerStreamRetirement
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
 from ..commands import NORM1000, Command, coordinate_space, parse_line, seen_size
@@ -68,7 +69,6 @@ from .dispatch import (
     scripted,
     wait_for_launch_view,
 )
-
 from .model_configuration import describe_model_configuration
 
 HEADER = struct.Struct(">BdI")
@@ -332,6 +332,7 @@ class Session:
         self._stop_acks: dict[str, int | None] = {}
         self.audio = bytearray()
         self.job = None
+        self._voice_stream_retirement = PlannerStreamRetirement()
         self.current = None
         self.stopping = False
         self.stopped = set()
@@ -1059,7 +1060,10 @@ class Session:
         if self.stopping or self.job and not self.job.done():
             raise ValueError("busy, stop the active task first")
 
-    async def start(self, text, mode=None, provider=None, decider=None, key=None, *, selected_text: str = "", said: bool = False, speech_app_pid: int | None = None):
+    async def start(
+        self, text, mode=None, provider=None, decider=None, key=None, *, selected_text: str = "",
+        said: bool = False, speech_app_pid: int | None = None, retire_voice_stream: bool = False,
+    ):
         """said=True: `text` is what the user said or typed, so it counts as their consent."""
         self.idle()
         if not text.strip():
@@ -1082,6 +1086,11 @@ class Session:
         if mode is not None:
             self._restore_to = previous
         b.gate.request = text if said else ""
+        if (
+            retire_voice_stream and self.stop_barrier_enabled and self.live is None
+            and not scripted(provider or self.cfg.provider)
+        ):
+            b.planner_stream_retirement = self._voice_stream_retirement
         if speech_app_pid is not None:
             b.prepared_speech = self._take_speech_plan(text, speech_app_pid, selected_text)
         self._typed_into = None
@@ -1299,6 +1308,7 @@ class Session:
             **data,
             "generation": self.generation,
             "explicit": explicit,
+            "_confirmed_voice": not explicit,
             "arrived_at": self.clock.now(),
         }
         if self._active_utterance_step and not self._active_utterance_step.done():
@@ -1898,6 +1908,7 @@ class Session:
     async def _process_utterance(self, item: dict, gen: int):
         text = item.get("text", "")
         explicit = bool(item.get("explicit", False))
+        retire_voice_stream = not explicit and item.get("_confirmed_voice") is True
         focused_is_text = bool(item.get("focused_is_text", False))
         focused_is_address_bar = bool(item.get("focused_is_address_bar", False))
         focused_role = str(item.get("focused_role") or "")
@@ -2051,7 +2062,7 @@ class Session:
                     resumed = self.paused_task
                     self.paused_task = None
                     if resumed:
-                        await self.start(resumed)
+                        await self.start(resumed, retire_voice_stream=retire_voice_stream)
                     return
                 if fp.kind == "command":
                     outcomes = await self._run_direct_commands(fp.commands, gen, request=rewritten)
@@ -2059,7 +2070,7 @@ class Session:
                         return
                     # No app has that name ("open Inbox"), or no split view opened: the planner can look.
                     if gen == self.generation:
-                        await self.start(rewritten, selected_text=selected_text, said=True)
+                        await self.start(rewritten, selected_text=selected_text, said=True, retire_voice_stream=retire_voice_stream)
                     return
 
             annotation = self._annotation_request(rewritten)
@@ -2140,7 +2151,8 @@ class Session:
             return
         self.log("path", path="planner")
         await self.start(rewritten, selected_text=selected_text, said=True,
-                         speech_app_pid=item.get("app_pid") if not explicit else None)
+                         speech_app_pid=item.get("app_pid") if not explicit else None,
+                         retire_voice_stream=retire_voice_stream)
 
     def _cancel_speech_plan(self):
         if self._speech_plan is not None:
@@ -2593,6 +2605,7 @@ class Session:
                 t.cancel()
                 await asyncio.gather(t, return_exceptions=True)
         await self.stop(False)
+        self._voice_stream_retirement.cancel_retired()
         await self.live_stop()
         if self.capture:
             self.capture.stop()
@@ -2648,7 +2661,7 @@ class Session:
                 await self.stop()
                 return dict(stopped=True)
             case "run_task":
-                return await self.start(**{k: v for k, v in args.items() if k != "said"})
+                return await self.start(**{k: v for k, v in args.items() if k not in ("said", "retire_voice_stream")})
             case "act":
                 self.idle()
                 self.validate_mode(self.mode)

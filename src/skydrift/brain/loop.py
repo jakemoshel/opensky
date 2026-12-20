@@ -32,6 +32,7 @@ from ..tasks import TaskStore
 from ..telemetry import Telemetry, model_call
 from ..types import Frame
 from .prompt import build_context, system_prompt
+from .stream_retirement import PlannerStreamRetirement
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
 
@@ -468,11 +469,22 @@ class Brain:
             async for chunk in stream:
                 yield chunk
 
+    planner_stream_retirement: PlannerStreamRetirement | None = None
+
     async def provider_stream(self, messages, images, operation, *, max_tokens=None):
-        with model_call(self._log, self.provider, operation, image_count=len(images)):
-            async with aclosing(self.provider.stream(
-                messages, images=images, max_tokens=max_tokens or self.cfg.max_tokens
-            )) as stream:
+        provider = self.provider
+        limit = max_tokens or self.cfg.max_tokens
+
+        def open_stream():
+            return provider.stream(messages, images=images, max_tokens=limit)
+
+        # Concrete certified adapter only; subclasses must independently
+        # opt in. Subscription/voice/tool adapters own mutable turn state.
+        retires = vars(type(provider)).get("planner_stream_retirable") is True
+        retirement = self.planner_stream_retirement if operation == "plan" and retires else None
+        transport = retirement.stream(provider, open_stream) if retirement is not None else open_stream()
+        with model_call(self._log, provider, operation, image_count=len(images)):
+            async with aclosing(transport) as stream:
                 async for chunk in stream:
                     yield chunk
 
