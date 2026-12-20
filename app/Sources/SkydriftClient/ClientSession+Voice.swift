@@ -131,17 +131,17 @@ extension ClientSession {
     public func sendWakeShortcutPreview(_ text: String, app: BoundApp?, focus: FocusedElement, utteranceID: Int,
                                        deliberate: Bool = false) -> Bool {
         guard (deliberate ? supportsHeldShortcutPreview : supportsWakeShortcutPreview), connection.isOpen, !working, !stopped,
-              config.mode == .drive, config.targetApp == nil, let app, !focus.isTextField, !focus.isAddressBar,
+              config.mode == .drive, config.targetApp == nil, let app, let display = captureDisplay,
+              latest?.display.id == display, !focus.isTextField, !focus.isAddressBar,
               focus.role != "AXSecureTextField", focus.selectedText?.isEmpty != false else { return false }
         voicePreviewDispatched = true
         var info: [String: JSONValue] = [
             "text": .string(text), "stable_prefix": .string(text), "app_pid": .number(Double(app.pid)),
             "gate_only": .bool(true), "utterance_id": .number(Double(utteranceID)),
             "focused_is_text": .bool(false), "focused_is_address_bar": .bool(false),
-            "focused_role": .string(focus.role),
+            "focused_role": .string(focus.role), "display": .number(Double(display)),
         ]
         info[deliberate ? "shortcut_only" : "wake_only"] = .bool(true)
-        if let display = captureDisplay { info["display"] = .number(Double(display)) }
         send(EventType.inputTextPreview, info)
         return true
     }
