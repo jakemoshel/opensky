@@ -52,7 +52,7 @@ Review your diff, commit the intended files, and push your branch to your fork. 
 
 Use a draft PR if you want feedback before the change is ready. After review, update the same branch and rerun the affected checks. Small, clearly verified changes make it easier for maintainers to help.
 
-## 5. Update your local checkout after the merge
+## 5. Update your local checkout and app after the merge
 
 After GitHub merges your PR, update the local checkout you used for the work. Save any uncommitted changes before switching branches. Run these commands from the repo root with a clean working tree.
 
@@ -66,4 +66,14 @@ git log -1 --oneline
 
 Fetching the original repository directly works even when `origin` points to your fork. The fast-forward check protects local commits. If it fails because the branches diverged, preserve your work and resolve the divergence before continuing. If you keep a personal fork, you can also sync its remote `main` through GitHub’s **Sync fork** control.
 
-If you are the coding agent, complete and verify this local sync before reporting the merge done. Report the local commit or the specific blocker.
+If the merge changes app or service behavior, update the app you use locally too. Finish any active task and quit the old app. From the updated checkout, rebuild, check the signature, and launch the new source build.
+
+```sh
+make app &&
+codesign --verify --deep --strict app/build/OpenSkyDiver.app &&
+open app/build/OpenSkyDiver.app
+```
+
+For repeat source builds, keep the same bundle path and signing identity so macOS can reuse its permissions. If you normally use the disk-image release, a pull still leaves that release installed. Use the source build for testing or build a fresh disk image with `make dmg` and follow the [install and update guide](docs/install-update.md) to replace the installed copy. Avoid running both copies together. Check that the rebuilt app connects to its service, then try the changed behavior.
+
+If you are the coding agent, complete the local sync and any applicable app update before handing back. Report the local commit, which app bundle you actually launched and tested, and any step you could not verify.

@@ -25,7 +25,7 @@ uv pip install --python .venv/bin/python -e ".[dev]"
 
 ## After your PR merges
 
-Update your local `main` from the original repository after every merge, including when you contribute from a fork. If you use a coding agent, have it verify the updated local commit before handing the work back. Follow the [post-merge sync steps](coding-agents.md#5-update-your-local-checkout-after-the-merge).
+Update your local `main` from the original repository after every merge, including when you contribute from a fork. If the change affects the app or its local service, also rebuild and relaunch your local development app so you can use the change. Have your coding agent verify both the checkout and the running build before handing back. Follow the [post-merge update steps](coding-agents.md#5-update-your-local-checkout-and-app-after-the-merge).
 
 ## Rules
 
