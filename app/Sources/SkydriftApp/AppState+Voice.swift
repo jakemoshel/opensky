@@ -276,6 +276,7 @@ extension AppState {
     private var waitingFor: String? {
         if live { return status == .connected && mic.running ? nil : "Connecting" }
         guard voice.state == .preparing else { return nil }
+        if voice.awaitingMicrophonePermission { return "Waiting for microphone access" }
         if case .downloading(let p) = voice.modelState, let text = Self.downloadText(p, version: voice.version) { return "Voice model \(text)" }
         return "Preparing the voice model"
     }

@@ -144,12 +144,13 @@ public final class ParakeetVoiceEngine: ObservableObject {
     public var version: VoiceModelVersion {
         didSet {
             guard version != oldValue else { return }
+            cancelEpoch += 1  // a final from the previous model must not become a command
             loading?.cancel()
             loading = nil
             models = nil
             modelState = .idle
             closeMicrophone()
-            if isOn { prepareModels() }
+            if isOn { authorizeMicrophone() }
         }
     }
     /// Silence that ends an utterance, seconds. The detector works in 256 ms
@@ -227,7 +228,12 @@ public final class ParakeetVoiceEngine: ObservableObject {
     private var models: VoiceModels?
     private var loading: Task<Void, Never>?
     private var input: AsyncStream<Input>.Continuation?
-    private var opening = false
+    @Published public private(set) var awaitingMicrophonePermission = false
+    /// A system permission prompt can outlive the hold that requested it.
+    /// Only the current intent can use the result; a fresh hold can join
+    /// the same pending prompt without asking again.
+    private var requestedMicrophoneSession: Int?
+    private var permittedMicrophoneSession: Int?
     /// Identifies one microphone session; work from an older one is dropped.
     private var session = 0
     private var pending: [Float] = []
@@ -290,8 +296,9 @@ public final class ParakeetVoiceEngine: ObservableObject {
             case .success(let m):
                 self.models = m
                 self.modelState = .ready
-                if self.isOn { await self.openMicrophone() }
+                self.openMicrophone()
             case .failure(let e):
+                self.permittedMicrophoneSession = nil
                 self.modelState = .failed(e.localizedDescription)
                 self.isOn = false
             }
@@ -308,12 +315,12 @@ public final class ParakeetVoiceEngine: ObservableObject {
 
     public func toggle() { isOn ? turnOff() : turnOn() }
 
-    /// Starts listening, after the models and the microphone permission if needed.
+    /// Starts listening after microphone permission and any required model preparation.
     public func turnOn() {
         guard !isOn else { return }
         isOn = true
         refreshState()
-        if models == nil { prepareModels() } else { Task { await openMicrophone() } }
+        authorizeMicrophone()
     }
 
     /// Microphone off. A sentence already finished is still transcribed; one
@@ -373,18 +380,36 @@ public final class ParakeetVoiceEngine: ObservableObject {
         guard mode == .holdToTalk, isOn else { return }
         isOn = false
         // Queued behind the samples already captured, so the last word is kept.
-        if let input { input.yield(.released) } else { refreshState() }
+        if let input { input.yield(.released) } else { closeMicrophone() }
     }
 
     // MARK: - Microphone
 
-    private func openMicrophone() async {
-        guard isOn, models != nil, input == nil, !opening else { return }
-        opening = true
-        let allowed = await requestMicrophone()
-        opening = false
-        guard isOn, models != nil else { return refreshState() }
+    private func authorizeMicrophone() {
+        guard isOn, input == nil else { return }
+        requestedMicrophoneSession = session
+        guard !awaitingMicrophonePermission else { return }
+        awaitingMicrophonePermission = true
+        let request = requestMicrophone
+        Task { [weak self] in
+            let allowed = await request()
+            self?.microphoneAuthorizationFinished(allowed)
+        }
+    }
+
+    private func microphoneAuthorizationFinished(_ allowed: Bool) {
+        awaitingMicrophonePermission = false
+        let mine = requestedMicrophoneSession
+        requestedMicrophoneSession = nil
+        guard isOn, mine == session, input == nil else { return }
         guard allowed else { return fail("Microphone access is off. Allow it in System Settings > Privacy & Security > Microphone.") }
+        permittedMicrophoneSession = session
+        if models == nil { prepareModels() } else { openMicrophone() }
+    }
+
+    private func openMicrophone() {
+        guard isOn, models != nil, input == nil, permittedMicrophoneSession == session else { return }
+        permittedMicrophoneSession = nil
         let (stream, continuation) = AsyncStream<Input>.makeStream()
         do {
             try source.start { continuation.yield(.samples($0)) }
@@ -419,6 +444,8 @@ public final class ParakeetVoiceEngine: ObservableObject {
     }
 
     private func closeMicrophone() {
+        requestedMicrophoneSession = nil
+        permittedMicrophoneSession = nil
         if let input {
             source.stop()
             input.finish()
