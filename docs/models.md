@@ -13,7 +13,8 @@
 | Vercel AI Gateway | `vercel-ai-gateway:moonshotai/kimi-k3.1-pro` | `AI_GATEWAY_API_KEY` |
 | OpenAI API | `openai:<model>` | `OPENAI_API_KEY` |
 | Anthropic API | `anthropic:<model>` | `ANTHROPIC_API_KEY` |
-| Nothing, 100% local | `ollama:qwen3-vl:2b` | [Ollama](https://ollama.com/) and `ollama pull qwen3-vl:2b` |
+| Kinglet, 100% local | `none` (app default) | [Local runtime setup](decision-models.md#use-nano-and-kinglet-together) |
+| Optional Ollama planner (CLI) | `ollama:qwen3-vl:2b` | [Ollama](https://ollama.com/) and `ollama pull qwen3-vl:2b` |
 
 The planner must accept images. LM Studio, vLLM, and any OpenAI-compatible server also work, with `lmstudio:`, `vllm:`, and `openai-compatible:`. To try a setting from the terminal without sending any input:
 
@@ -53,6 +54,6 @@ The Gateway adapter requests automatic prompt caching and reports cache-read inp
 
 ## Planner startup and prompt context
 
-The macOS app starts each launch on the local planner. Saved cloud accounts, keys and model selections are available when you explicitly switch planners for the session. Install a local vision model in onboarding or Settings to use screen-aware requests on this Mac. Local setup errors stay local.
+On a fresh install, the macOS app starts in Kinglet mode with the general planner disabled. Settings remembers an optional backup model. When a finalized request needs more than the local actions can handle, the app can send it and the relevant screen context to that backup. With no backup configured, the app reports that the local route could not handle the request.
 
 Every planner request starts with the stable command rules, then adds the current task, the newest screenshot and bounded recent history. The current request and fresh feedback, including requested page text, keep their full content. Ollama can reuse its loaded runner's prompt prefix. OpenAI receives the stable rules in a leading developer message, Claude marks the system rules with an ephemeral cache breakpoint, and Vercel keeps its gateway caching option. Cache reads depend on provider limits and the supplied prefix. Inspect reported cache-read tokens in the task timing log when the provider returns them.

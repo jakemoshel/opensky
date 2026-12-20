@@ -201,13 +201,13 @@ For the app’s **Kinglet** mode, set `vision_decider` and `timing_gate_url` in 
 
 ### Use Nano and Kinglet together
 
-Leave the normal local decision server at port 8000. To add Kinglet for vision while keeping Nano for text and risk checks, add this top-level field to `~/.config/skydrift/config.toml` and restart the brain:
+To use Kinglet for vision and the Local Gate Model for readiness, add these top-level fields to `~/.config/skydrift/config.toml` and restart the brain. CLI users can keep the separate Nano decision server at port 8000 for text decisions.
 
 ```toml
 vision_decider = "systemone:http://127.0.0.1:8001?images=1"
 timing_gate_url = "http://127.0.0.1:8001"
 ```
 
-With both servers running, a simple request such as “circle the Search button” uses the current Accessibility snapshot first. Nano can resolve an ambiguous name. Kinglet can use the screenshot to choose among the remaining controls. If the local route declines the request, the configured planner takes over. OpenSkyDiver drops a result if the displayed frame changed while the local model was deciding. Named circles use the local path on final speech without first starting a cloud preview.
+For “circle the Search button,” the local route checks the current Accessibility snapshot and can ask Kinglet to resolve the target from the screenshot. OpenSkyDiver drops the result if the displayed frame changes while Kinglet is deciding. Voice previews stay local. An optional backup model can handle a finalized request that the local route declines.
 
 For a fresh checkout, run `scripts/setup-local-ai.sh` before `scripts/run-local-ai.sh`. The Local Gate Model uses the OpenDive 23M timing checkpoint, which downloads separately from Kinglet's action weights. The timing endpoint decides only readiness. If it is unavailable, OpenSkyDiver waits for the final transcript. Phonon Nano, OpenDive model weights, and the Liquid AI backbone keep their upstream terms.
