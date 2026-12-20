@@ -84,6 +84,34 @@ import Testing
         #expect(done == 0)  // the late result is dropped
     }
 
+    @Test func aProtectedCorrectionNeverActsOnADifferentForegroundProcess() {
+        let poster = HookPoster()
+        let ex = drive(poster)
+        ex.foregroundPID = { 20 }
+        let scroll = Command.scroll(x: 500, y: 500, dx: 0, dy: -360)
+        let wrong = ex.execute(scroll, mapping: m, requiredForegroundPID: 21)
+        #expect(!wrong.ok && wrong.error == "stale_target")
+        #expect(poster.sent.isEmpty)
+
+        ex.mouseSpeed = .slow
+        ex.foregroundPID = { 21 }
+        poster.hook = { [unowned ex] event in
+            if event.kind == .mouseMove { ex.foregroundPID = { 20 } }
+        }
+        let moved = ex.execute(scroll, mapping: m, requiredForegroundPID: 21)
+        #expect(!moved.ok && moved.error == "stale_target")
+        #expect(!poster.sent.contains { $0.kind == .scroll })
+
+        poster.hook = { _ in }
+        ex.foregroundPID = { 21 }
+        ex.windowOwner = { _ in 20 }
+        let covered = ex.execute(scroll, mapping: m, requiredForegroundPID: 21)
+        #expect(!covered.ok && !poster.sent.contains { $0.kind == .scroll })
+        ex.windowOwner = { _ in 21 }
+        let allowed = ex.execute(scroll, mapping: m, requiredForegroundPID: 21)
+        #expect(allowed.ok && poster.sent.contains { $0.kind == .scroll })
+    }
+
     @Test func aTimedOutAXActionIsFinalAndOthersFallBack() {
         let out = Executor.uncertain(.cannotComplete, via: "ax-press", planned: [])
         #expect(out?.ok == false && out?.error == "ax_uncertain" && out?.via == "ax-press")

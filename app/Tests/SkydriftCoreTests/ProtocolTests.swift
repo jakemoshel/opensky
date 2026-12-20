@@ -18,6 +18,23 @@ import Testing
         #expect(p.mode == "background")
     }
 
+    @Test func sessionConfigurationIsOptionalAndLimitedToKnownCategories() throws {
+        let old = try Envelope.decode(#"{"type":"session.created","id":"e","ts":0,"data":{"session":"s_1","speech_previews":true}}"#)
+        let oldSession = try old.payload(SessionCreated.self)
+        #expect(oldSession.speech_previews == true && oldSession.modelConfiguration == nil)
+
+        let current = try Envelope.decode(#"{"type":"session.created","id":"e","ts":0,"data":{"session":"s_1","model_configuration":{"planner":"non_loopback","text_decider":"loopback","timing":false,"vision":"unknown-provider-secret"}}}"#)
+        let config = try #require(try current.payload(SessionCreated.self).modelConfiguration)
+        #expect(config.planner == .nonLoopback)
+        #expect(config.textDecider == .loopback)
+        #expect(config.timing == .unknown)
+        #expect(config.vision == .unknown)
+
+        let malformed = try Envelope.decode(#"{"type":"session.created","id":"e","ts":0,"data":{"session":"s_1","model_configuration":42,"stop_barrier":true}}"#)
+        let malformedSession = try malformed.payload(SessionCreated.self)
+        #expect(malformedSession.modelConfiguration == nil && malformedSession.stop_barrier == true)
+    }
+
     @Test func decodeBrainCommands() throws {
         let text = """
         {"type":"computer.commands","id":"evt_1","session":"s_1","ts":12.5,
@@ -143,4 +160,18 @@ import Testing
         let encoded = try JSONValue.from(withWords)
         #expect(encoded["custom_words"] == ["Diya": "Dia"])
     }
+    @Test func voiceCorrectionHasOnlyItsExplicitLiteralAndBoundContext() throws {
+        let correction = SpeechCorrection(text: "scroll up", stopID: "fixture-stop", app: "Notes",
+                                          pid: 92, display: 3, frame: 19)
+        let data = try JSONValue.from(correction)
+        #expect(EventType.inputSpeechCorrect == "input.speech.correct")
+        #expect(data == .object([
+            "text": .string("scroll up"), "stop_id": .string("fixture-stop"), "app_name": .string("Notes"),
+            "app_pid": .number(92), "display": .number(3), "frame_seq": .number(19)
+        ]))
+        let state = ClientState(held: [], frontmostApp: "Notes", pointerX: 10, pointerY: 20, frontmostPID: 92)
+        let payload = try JSONValue.from(state)
+        #expect(payload["frontmost_pid"] == .number(92))
+    }
+
 }

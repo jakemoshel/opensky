@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import Testing
 @testable import SkydriftClient
@@ -8,6 +9,26 @@ import Testing
     let fakes = VoiceEngineTests()
     private final class Log { var partials: [String] = [], finals: [String] = [], order: [String] = [], starts = 0 }
     private let log = Log()
+
+    /// Simulate an AX reply that hasn't arrived without occupying a Swift
+    /// cooperative executor thread. Other native suites run beside this one.
+    private actor FocusGate {
+        private(set) var entered = false
+        private var released = false
+        private var continuation: CheckedContinuation<Void, Never>?
+
+        func read() async -> FocusedElement {
+            entered = true
+            if !released { await withCheckedContinuation { continuation = $0 } }
+            return FocusedElement(isTextField: false, role: "AXWindow", title: "Notes")
+        }
+
+        func release() {
+            released = true
+            continuation?.resume()
+            continuation = nil
+        }
+    }
 
     private var loud: [Float] { fakes.loud }
     private var quiet: [Float] { fakes.quiet }
@@ -104,6 +125,121 @@ import Testing
         e.keyUp()
         await fakes.wait("final") { final != nil }
         #expect(final == "Open Notes and then find my note")
+    }
+
+    @Test(arguments: ["resolve", "release", "cancel", "stop"])
+    func slowFocusDoesNotBlockPartialsOrEmitStalePreviews(_ ending: String) async {
+        struct Scripted: SpeechTranscribing {
+            func transcribe(_ samples: [Float]) async -> String {
+                switch samples.count / VoiceAudio.chunk {
+                case 1: return "Find old note"
+                case 2: return "Find latest note"
+                default: return "Stop"
+                }
+            }
+        }
+        let focus = FocusGate()
+        defer { Task { await focus.release() } }
+        let e = fakes.engine(loader: { _, _, _ in
+            VoiceModels(detector: VoiceEngineTests.FakeDetector(), transcriber: Scripted())
+        })
+        defer { e.turnOff() }
+        e.version = .phononNano
+        e.mode = .holdToTalk
+        e.focusedElement = { _ in await focus.read() }
+        var partials: [String] = [], previews: [String] = [], finals: [String] = [], stopped = false
+        e.onPartial = { partials.append($0) }
+        e.onSpeechPreview = { text, _, _, _, _ in previews.append(text) }
+        e.onTranscript = { text, _, _ in finals.append(text) }
+        e.interruptibleWorkActive = { true }
+        e.onControlPartial = { [weak e] text in
+            guard text == "Stop" else { return false }
+            stopped = true
+            e?.cancel()
+            return true
+        }
+        e.keyDown()
+        await fakes.wait("hold ready") { e.state == .hearing }
+        for _ in 0..<400 {
+            if await focus.entered { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let focusEntered = await focus.entered
+        #expect(focusEntered)
+
+        fakes.say([loud])
+        await fakes.wait("first partial with focus blocked") { partials.count == 1 }
+        fakes.say([loud])
+        await fakes.wait("second partial with focus blocked") { partials.count == 2 }
+        #expect(previews.isEmpty)
+
+        switch ending {
+        case "resolve":
+            await focus.release()
+            // Focus completion alone flushes the newest eligible intent.
+            await fakes.wait("latest preview without more audio") { previews == ["Find latest note"] }
+        case "release":
+            e.keyUp()
+            #expect(!e.isOn)
+            await focus.release()
+            await fakes.wait("released final still obtains focus") { finals == ["Find latest note"] }
+            #expect(previews.isEmpty)
+        case "cancel":
+            e.cancel()
+            await focus.release()
+            await settle()
+            #expect(previews.isEmpty && finals.isEmpty)
+        default:
+            fakes.say([loud])
+            await fakes.wait("third partial reaches local Stop while focus is still blocked") { stopped }
+            #expect(!e.isOn && previews.isEmpty)
+            await focus.release()
+            await settle()
+            #expect(previews.isEmpty && finals.isEmpty)
+        }
+    }
+
+    @Test func localControlIsAvailableWithoutDisplayAndConsumesThePartial() async {
+        let e = await engine(.holdToTalk, partials: false)
+        var controls: [String] = []
+        var previews: [String] = []
+        e.interruptibleWorkActive = { true }
+        e.onControlPartial = { controls.append($0); return true }
+        e.onSpeechPreview = { text, _, _, _, _ in previews.append(text) }
+        fakes.say([loud])
+        await fakes.wait("local control") { controls.count == 1 }
+        #expect(log.finals.isEmpty && log.partials.isEmpty && previews.isEmpty)
+        e.turnOff()
+    }
+
+    @Test func aShortFinalStopDoesNotNeedFocusOrAXPrefetch() async {
+        struct StopTranscriber: SpeechTranscribing {
+            func transcribe(_ samples: [Float]) async -> String { "Stop" }
+        }
+        let e = fakes.engine(loader: { _, _, _ in
+            VoiceModels(detector: VoiceEngineTests.FakeDetector(), transcriber: StopTranscriber())
+        })
+        let focus = FocusGate()
+        defer {
+            e.turnOff()
+            Task { await focus.release() }
+        }
+        e.mode = .holdToTalk
+        e.focusedElement = { _ in await focus.read() }
+        var stopped = false
+        e.onFinalControl = { [weak e] words in
+            guard words == "Stop" else { return false }
+            stopped = true
+            e?.cancel()
+            return true
+        }
+        e.onTranscript = { text, _, _ in log.finals.append(text) }
+        e.keyDown()
+        await fakes.wait("hold ready") { e.state == .hearing }
+        fakes.say([loud, loud])
+        e.keyUp()
+        await fakes.wait("final Stop before AX returns") { stopped }
+        #expect(log.finals.isEmpty && !e.isOn)
     }
 
     @Test func withoutAListenerNothingExtraIsTranscribed() async {
@@ -258,6 +394,32 @@ import Testing
         e.keyUp()
         await fakes.wait("final") { log.finals.count == 1 }
         #expect(await transcriber.calls == [whole, whole + 2 * ParakeetVoiceEngine.partialStep])
+    }
+
+    @Test func longSpeechKeepsABoundedStopOnlyWindowWithoutVisuallyReplayingIt() async {
+        let e = await engine(.holdToTalk)
+        e.interruptibleWorkActive = { true }
+        var controls: [String] = []
+        e.onAddressedControlPartial = { controls.append($0) }
+        let whole = ParakeetVoiceEngine.maxPartialSamples
+        fakes.source.emit?([Float](repeating: 0.9, count: whole))
+        await fakes.wait("regular partial") { log.partials.count == 1 }
+        fakes.source.emit?([Float](repeating: 0.9, count: 2 * ParakeetVoiceEngine.partialStep))
+        await fakes.wait("rolling control partial") { controls.count == 1 }
+        #expect(log.partials.count == 1 && log.finals.isEmpty)
+        #expect(await transcriber.calls == [whole, ParakeetVoiceEngine.controlTailSamples])
+        e.turnOff()
+    }
+
+    @Test func anOversizedHoldNeverSubmitsTruncatedSpeech() async {
+        let e = await engine(.holdToTalk)
+        var errors: [String] = []
+        e.onError = { errors.append($0) }
+        fakes.source.emit?([Float](repeating: 0.9, count: ParakeetVoiceEngine.maxSamples + 1))
+        await fakes.wait("hold capped") { !errors.isEmpty }
+        e.keyUp()
+        #expect(!e.isOn && e.state == .off && log.finals.isEmpty)
+        #expect(await transcriber.calls.isEmpty)
     }
 
     /// No words yet, or a failure, shows nothing and raises no error; the final transcript still comes.

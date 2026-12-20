@@ -355,9 +355,21 @@ import Testing
     @Test func openAppStillSucceedsWithoutAWindow() {
         let running = open { _, _ in nil }
         #expect(running.out.ok && running.out.observed == ["app": "Notes", "window_visible": "false"])
-        #expect((1.5..<1.6).contains(running.waited) && running.restored.count == 1)
+        #expect((0.9...0.901).contains(running.waited) && running.restored.count == 1)
         let launched = open(wasRunning: false) { _, _ in nil }
-        #expect(launched.out.ok && (3.0..<3.1).contains(launched.waited))
+        #expect(launched.out.ok && (1.0...1.001).contains(launched.waited))
+        #expect(launched.out.observed == ["app": "Notes", "window_visible": "false"])
+        #expect(launched.ex.targetPID(at: nil) == 4242)
+    }
+
+    @Test func coldLaunchReportsDisplayOnlyWhenWindowAppearsInTime() {
+        let justInTime = open(wasRunning: false) { t, _ in t >= 0.94 ? leftHalfOfD3 : nil }
+        #expect(justInTime.out.observed == ["app": "Notes", "window_visible": "true", "display": "9003"])
+        #expect(justInTime.waited < 1.0)
+
+        let stillLaunching = open(wasRunning: false) { t, _ in t >= 1.05 ? leftHalfOfD3 : nil }
+        #expect(stillLaunching.out.ok && stillLaunching.out.observed == ["app": "Notes", "window_visible": "false"])
+        #expect(stillLaunching.waited <= 1.001)
     }
 
     @Test func openAppStopsWaitingWhenCancelled() {
@@ -383,6 +395,41 @@ import Testing
     }
 
     // MARK: open_url
+
+    @Test func launchAcknowledgmentUsesTheRunningAppNameWhenAvailable() {
+        let ex = Executor(mode: .background, poster: RecordingPoster())
+        let appURL = URL(fileURLWithPath: "/Applications/Notes.app")
+        ex.installedApps = { [.init(name: "Notes", url: appURL)] }
+        ex.launchApp = { _ in .success(5050) }
+        ex.isRunning = { _ in true }
+        ex.frontWindow = { _ in CGRect(x: 0, y: 0, width: 500, height: 400) }
+        ex.appNameForPID = { $0 == 5050 ? "Localized Notes" : nil }
+        let result = ex.execute(.openApp(name: "Notes"), mapping: nil)
+        #expect(result.ok && result.observed["app"] == "Localized Notes")
+        #expect(result.observed["window_visible"] == "true")
+        ex.appNameForPID = { _ in nil }
+        let fallback = ex.execute(.openApp(name: "Notes"), mapping: nil)
+        #expect(fallback.observed["app"] == "Notes")
+    }
+
+    @Test func openingURLDoesNotBlockOnAnUnconfirmedWindow() {
+        let ex = Executor(mode: .background, poster: RecordingPoster())
+        let browserURL = URL(fileURLWithPath: "/Applications/Safari.app")
+        var now = 0.0
+        ex.installedApps = { [.init(name: "Safari", url: browserURL)] }
+        ex.isRunning = { _ in false }
+        ex.openURLInApp = { _, _ in .success(5050) }
+        ex.appNameForPID = { _ in nil }
+        ex.frontWindow = { _ in nil }
+        ex.unminimize = { _ in }
+        ex.uptime = { now }
+        ex.pause = { now += $0 }
+
+        let result = ex.execute(.openURL(url: "https://example.com", app: "Safari"), mapping: nil)
+        #expect(result.ok && (1.0...1.001).contains(now))
+        #expect(result.observed == ["app": "Safari", "url": "https://example.com", "window_visible": "false"])
+        #expect(ex.targetPID(at: nil) == 5050)
+    }
 
     @Test func openURLUsesExplicitBoundOrDefaultBrowserAndReportsDisplay() {
         let chromeURL = URL(fileURLWithPath: "/Applications/Google Chrome.app")
@@ -448,6 +495,23 @@ import Testing
         #expect(opened1().count == 1)  // bad URLs never invoke NSWorkspace
     }
 
+    @Test func defaultBrowserLaunchDoesNotScanInstalledApps() {
+        let ex = Executor(mode: .background, poster: RecordingPoster())
+        let browser = URL(fileURLWithPath: "/Applications/Safari.app")
+        ex.bind(to: 99)
+        ex.appNameForPID = { $0 == 99 ? "Notes" : nil }
+        ex.installedApps = { Issue.record("Default browser lookup should not enumerate installed apps"); return [] }
+        ex.defaultBrowserURL = { _ in browser }
+        ex.isRunning = { _ in true }
+        ex.frontWindow = { _ in CGRect(x: 0, y: 0, width: 600, height: 400) }
+        ex.openURLInApp = { _, app in
+            #expect(app == browser)
+            return .success(5_050)
+        }
+        let result = ex.execute(.openURL(url: "https://example.com", app: nil), mapping: nil)
+        #expect(result.ok && result.observed["app"] == "Safari")
+    }
+
     @Test func openURLSwitchesDisplayAndHandlesStructuredWireCommand() async {
         let s = session([5050: leftHalfOfD3], mode: .background)
         let c = capturer(for: s)
@@ -455,6 +519,7 @@ import Testing
         s.executor.installedApps = { [.init(name: "Dia", url: diaURL)] }
         s.executor.isRunning = { _ in true }
         s.executor.openURLInApp = { _, _ in .success(5050) }
+        s.executor.appNameForPID = { _ in nil }
 
         let goodCmd = WireCommand(cmdID: "u1", mode: "background", verb: "open_url",
                                   args: ["url": "https://youtube.com", "app": "Dia"])

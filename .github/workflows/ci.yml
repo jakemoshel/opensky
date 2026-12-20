@@ -62,6 +62,67 @@ jobs:
       - name: Doctor runs
         run: make doctor
 
+  voice-ui-integration:
+    name: Disposable voice and UI integration (macOS)
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'jake/voice-reliability-preview-020'
+    runs-on: macos-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      UI_HEAD: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - name: Check out the voice PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          path: "voice-ui-qa : combined fixture"
+          persist-credentials: false
+      - name: Verify the stacked UI revision is included
+        working-directory: "voice-ui-qa : combined fixture"
+        shell: bash
+        run: git merge-base --is-ancestor "$UI_HEAD" HEAD
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install integrated debug app
+        working-directory: "voice-ui-qa : combined fixture"
+        env:
+          SKYDRIFT_SIGN_ID: "-"
+        run: scripts/install.sh --debug
+      - name: Run integrated Swift tests
+        working-directory: "voice-ui-qa : combined fixture"
+        run: app/scripts/test.sh
+      - name: Render ten synthetic Settings fixtures
+        working-directory: "voice-ui-qa : combined fixture"
+        shell: bash
+        timeout-minutes: 4
+        run: |
+          output="$RUNNER_TEMP/voice-ui-integration-shots"
+          mkdir -p "$output"
+          app="app/build/OpenSkyDrive.app/Contents/MacOS/OpenSkyDrive"
+          test -x "$app"
+          for pane in voice models overlay system logs; do
+            for theme in light dark; do
+              fixture="$output/settings-$pane-$theme.png"
+              "$app" --shot "settings-$pane" --theme "$theme" --png "$fixture"
+              test -s "$fixture"
+            done
+          done
+          count=$(find "$output" -type f -name '*.png' | wc -l | tr -d '[:space:]')
+          test "$count" -eq 10
+      - name: Upload synthetic integration fixtures
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: openskydrive-voice-ui-integration-fixtures
+          path: ${{ runner.temp }}/voice-ui-integration-shots
+          if-no-files-found: error
+          retention-days: 7
+
   secrets:
     name: Secret scan (gitleaks)
     runs-on: macos-latest
