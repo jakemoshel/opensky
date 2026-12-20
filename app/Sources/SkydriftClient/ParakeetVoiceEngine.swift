@@ -166,6 +166,8 @@ public final class ParakeetVoiceEngine: ObservableObject {
     public var onPartial: ((String) -> Void)?
     /// A local interruption consumes the partial before it can reach a preview.
     public var onControlPartial: ((String) -> Bool)?
+    /// The current final can hard-stop without waiting for focus or an AX tree.
+    var onFinalControl: ((String) -> Bool)?
     /// Long utterances only check their recent audio for an explicitly addressed Stop.
     var onAddressedControlPartial: ((String) -> Void)?
     /// Sends an Earlybird preview only during a deliberate utterance.
@@ -735,6 +737,9 @@ public final class ParakeetVoiceEngine: ObservableObject {
         }
         let stt = ContinuousClock.now - asked
         guard !text.isEmpty else { return note(u, "no words recognized") }
+        // Do not let a delayed final from an earlier utterance terminate
+        // newer work. This callback is only for local Stop, not steering.
+        if epoch == cancelEpoch, utteranceCount == u.id, onFinalControl?(text) == true { return }
         var context = VoiceContext(app: u.app, focused: await u.focused.value, deliberate: u.deliberate, utteranceID: u.id)
         let ax = await u.ax.value
         guard epoch == cancelEpoch else { return note(u, "cancelled after it was transcribed") }

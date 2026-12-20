@@ -198,6 +198,36 @@ import Testing
         e.turnOff()
     }
 
+    @Test func aShortFinalStopDoesNotNeedFocusOrAXPrefetch() async {
+        struct StopTranscriber: SpeechTranscribing {
+            func transcribe(_ samples: [Float]) async -> String { "Stop" }
+        }
+        let e = fakes.engine(loader: { _, _, _ in
+            VoiceModels(detector: VoiceEngineTests.FakeDetector(), transcriber: StopTranscriber())
+        })
+        let focus = DispatchSemaphore(value: 0)
+        defer { focus.signal(); e.turnOff() }
+        e.mode = .holdToTalk
+        e.focusedElement = { _ in
+            _ = focus.wait(timeout: .now() + 10)
+            return FocusedElement(isTextField: false, role: "AXWindow", title: "")
+        }
+        var stopped = false
+        e.onFinalControl = { [weak e] words in
+            guard words == "Stop" else { return false }
+            stopped = true
+            e?.cancel()
+            return true
+        }
+        e.onTranscript = { text, _, _ in log.finals.append(text) }
+        e.keyDown()
+        await fakes.wait("hold ready") { e.state == .hearing }
+        fakes.say([loud, loud])
+        e.keyUp()
+        await fakes.wait("final Stop before AX returns") { stopped }
+        #expect(log.finals.isEmpty && !e.isOn)
+    }
+
     @Test func withoutAListenerNothingExtraIsTranscribed() async {
         let e = await engine(partials: false)
         fakes.say(Array(repeating: loud, count: 12) + [quiet, quiet])

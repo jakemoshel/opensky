@@ -29,6 +29,16 @@ extension ClientSession {
             return self.hasVoiceInterruptibleWork || self.spokenCorrection != nil
         }
         voice.onControlPartial = { [weak self] text in self?.consumeSpokenPartialStop(text) == true }
+        voice.onFinalControl = { [weak self] text in
+            guard let self else { return false }
+            if self.spokenCorrection != nil {
+                // A replacement still needs its protected final context.
+                guard SpokenRunStop.isPlainNo(text) || SpokenRunStop.isLeadingStop(text) else { return false }
+                self.endSpokenCorrection(warn: false)
+                return true
+            }
+            return self.consumeSpokenStop(text)
+        }
         voice.onAddressedControlPartial = { [weak self] text in
             guard let self, SpokenRunStop.isAddressedAbort(text) else { return }
             if self.spokenCorrection != nil { self.endSpokenCorrection(warn: false) }
