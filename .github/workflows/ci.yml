@@ -69,7 +69,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/openskydrive-shots"
           app/build/OpenSkyDrive.app/Contents/MacOS/OpenSkyDrive --shots "$RUNNER_TEMP/openskydrive-shots"
           count="$(find "$RUNNER_TEMP/openskydrive-shots" -type f -name '*.png' | wc -l | tr -d ' ')"
-          test "$count" -eq 40
+          test "$count" -eq 42
       - name: Upload synthetic UI fixtures
         if: steps.ui_shots.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2

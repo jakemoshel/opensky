@@ -3,17 +3,20 @@ import SkydriftClient
 import SwiftUI
 
 /// Recovery actions that preserve the app's existing macOS grants.
+@MainActor
 struct PermissionRescueRow: View {
+    var visible = PermissionsModel.canRelaunch
+    var reveal: @MainActor () -> Void = { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
+    var reopen: @MainActor () -> Void = { PermissionsModel.relaunch() }
+
     var body: some View {
-        if PermissionsModel.canRelaunch {
+        if visible {
             HStack(spacing: Sky.Space.s) {
-                Button("Show in Finder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
-                }
-                .buttonStyle(SkyButton(pill: true))
-                .help("Find the installed OpenSkyDrive app to add in System Settings")
+                Button("Show in Finder") { reveal() }
+                    .buttonStyle(SkyButton(pill: true))
+                    .help("Find the installed OpenSkyDrive app to add in System Settings")
                 Spacer(minLength: 0)
-                Button("Reopen OpenSkyDrive") { PermissionsModel.relaunch() }
+                Button("Reopen OpenSkyDrive") { reopen() }
                     .buttonStyle(SkyButton(pill: true))
                     .help("Restart OpenSkyDrive so it can read the current macOS permissions")
             }
@@ -36,9 +39,9 @@ final class PermissionHelperController {
         self.kind = kind
         self.permissions = permissions
         self.dismissAt = nil
-        let view = PermissionHelperView(kind: kind, permissions: permissions, close: { [weak self] in self?.hide() })
+        let view = LivePermissionHelperView(kind: kind, permissions: permissions, close: { [weak self] in self?.hide() })
         let host = NSHostingView(rootView: view)
-        let size = CGSize(width: 356, height: PermissionsModel.canRelaunch ? 118 : 84)
+        let size = PermissionHelperView.size(showRescue: PermissionsModel.canRelaunch)
         host.frame = CGRect(origin: .zero, size: size)
 
         let p: NSPanel
@@ -118,12 +121,28 @@ final class PermissionHelperController {
     }
 }
 
-private struct PermissionHelperView: View {
+@MainActor
+private struct LivePermissionHelperView: View {
     let kind: PermissionsModel.Kind
     @ObservedObject var permissions: PermissionsModel
     let close: () -> Void
 
-    private var allowed: Bool { permissions.granted.contains(kind) }
+    var body: some View {
+        PermissionHelperView(kind: kind, allowed: permissions.granted.contains(kind),
+                             rescue: PermissionRescueRow(), close: close)
+    }
+}
+
+@MainActor
+struct PermissionHelperView: View {
+    let kind: PermissionsModel.Kind
+    let allowed: Bool
+    let rescue: PermissionRescueRow
+    let close: () -> Void
+
+    static func size(showRescue: Bool) -> CGSize {
+        CGSize(width: 356, height: showRescue ? 118 : 84)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.s) {
@@ -158,7 +177,7 @@ private struct PermissionHelperView: View {
             } else {
                 Text("Grant access in System Settings to continue.")
                     .font(Sky.small).foregroundStyle(Sky.ink2)
-                PermissionRescueRow()
+                rescue
             }
         }
         .padding(Sky.Space.m)
