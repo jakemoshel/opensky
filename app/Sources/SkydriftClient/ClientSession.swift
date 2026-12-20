@@ -71,6 +71,14 @@ public final class ClientSession {
     var supportsSpeechGate = false
     public private(set) var supportsWakeShortcutPreview = false
     public private(set) var supportsHeldShortcutPreview = false
+    var supportsStopBarrier = false
+    var stopBarrier = StopBarrier()
+    private var queuedAfterStop: DeferredAfterStop?
+    private var queuedAfterStopID: UUID?
+    private enum DeferredAfterStop {
+        case text(String, BoundApp?)
+        case voice(String, VoiceContext)
+    }
     public private(set) var busy = false
     public private(set) var stopped = false
     var capturer: ScreenCapturer?
@@ -187,13 +195,16 @@ public final class ClientSession {
         connection.connect()
         overlay?.model.onStop = { [weak self] in self?.userStop() }
         overlay?.model.onConfirm = { [weak self] id, ok in
-            self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok))
+            guard let self else { return }
+            self.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok && !self.stopped))
         }
         installCrashRelease()
     }
 
     public func close() {
         stopped = true
+        queuedAfterStop = nil
+        queuedAfterStopID = nil
         connection.onEvent = nil
         connection.onOpen = nil
         connection.onClose = nil
@@ -228,6 +239,11 @@ public final class ClientSession {
     }
 
     func opened() {
+        // The action-generation namespace belongs to one brain connection.
+        stopBarrier = StopBarrier()
+        queuedAfterStop = nil
+        queuedAfterStopID = nil
+        supportsStopBarrier = false
         let displays = Displays.all().map(Displays.info)
         let create = SessionCreate(displays: displays, mode: config.mode, inputBackend: executor.inputBackend, targetApp: config.targetApp)
         var data = (try? JSONValue.from(create)) ?? [:]
@@ -399,6 +415,7 @@ public final class ClientSession {
     }
 
     public func resumeInput() {
+        guard stopBarrier.pendingID == nil else { return }
         stopped = false
         tap?.resetKillSwitch()
     }
@@ -407,6 +424,10 @@ public final class ClientSession {
     public func sendText(_ text: String) { sendText(text, app: utteranceApp()) }
 
     func sendText(_ text: String, app: BoundApp?) {
+        if let stopID = stopBarrier.pendingID {
+            holdAfterStop(.text(text, app), stopID: stopID)
+            return
+        }
         // What is left of the last request must not land in `app`.
         if busy {
             bargeIn(app: app)
@@ -559,10 +580,13 @@ public final class ClientSession {
                 supportsSpeechGate = c.speech_gate == true
                 supportsWakeShortcutPreview = c.wake_shortcut_preview == true
                 supportsHeldShortcutPreview = c.held_shortcut_preview == true
+                supportsStopBarrier = c.stop_barrier == true
                 events.connected(c)
             }
+        case EventType.stopAck:
+            if let ack = try? env.payload(StopAck.self) { acknowledgeStop(ack) }
         case EventType.labelUpdated:
-            guard !stopped else { return }
+            guard !stopped, stopBarrier.pendingID == nil else { return }
             if let l = try? env.payload(LabelUpdated.self) {
                 if l.label == "Paused" || l.label == "Listening" {
                     let next = l.label == "Paused" ? nextApp : nil
@@ -578,9 +602,10 @@ public final class ClientSession {
             }
         case EventType.commands:
             if let c = try? env.payload(CommandsEvent.self) {
-                if stopped {
+                if stopped || !stopBarrier.acceptsAction(env.data["action_generation"]) {
+                    let error = stopped ? "stopped" : "stale_action"
                     send(EventType.commandResults, CommandResults(results: c.cmds.map {
-                        CommandResult(cmdID: $0.cmd_id, ok: false, at: clock.now(), error: "stopped")
+                        CommandResult(cmdID: $0.cmd_id, ok: false, at: clock.now(), error: error)
                     }))
                     return
                 }
@@ -595,7 +620,7 @@ public final class ClientSession {
             }
         case EventType.confirmRequest:
             if let r = try? env.payload(ConfirmRequest.self) {
-                if stopped {
+                if stopped || !stopBarrier.acceptsAction(env.data["action_generation"]) {
                     send(EventType.confirmReply, ConfirmReply(confirmID: r.confirm_id, approved: false))
                 } else {
                     confirm(r)
@@ -838,6 +863,9 @@ public final class ClientSession {
     /// Esc twice or Stop: nothing runs, nothing is held, the microphone is
     /// off and every callout is gone.
     public func userStop() {
+        queuedAfterStop = nil
+        queuedAfterStopID = nil
+        if supportsStopBarrier && connection.isOpen { stopBarrier.begin() }
         stopped = true
         label = nil
         voiceInterruptedRun = false
@@ -846,6 +874,67 @@ public final class ClientSession {
         stopVoice?()
         overlay?.model.stopAll()
         events.stopped()
+    }
+
+    /// A held key is an explicit redirect. Freeze old brain actions now,
+    /// but keep the microphone open to capture the replacement.
+    func beginSteeringBarrier() -> String? {
+        // A newer deliberate request supersedes a buffered replacement.
+        queuedAfterStop = nil
+        queuedAfterStopID = nil
+        guard supportsStopBarrier, connection.isOpen, !stopped,
+              working || stopBarrier.pendingID != nil else { return nil }
+        stopBarrier.begin()
+        label = nil
+        overlay?.model.setLabel("Paused")
+        return stopBarrier.pendingID
+    }
+
+    /// Preserve only the newest explicit request briefly. If the brain never
+    /// acknowledges the stop, fail closed instead of replaying it later.
+    private func holdAfterStop(_ request: DeferredAfterStop, stopID: String) {
+        let requestID = UUID()
+        queuedAfterStop = request
+        queuedAfterStopID = requestID
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+            guard let self, self.stopBarrier.pendingID == stopID, self.queuedAfterStopID == requestID else { return }
+            self.queuedAfterStop = nil
+            self.queuedAfterStopID = nil
+            self.overlay?.model.showError("Stopped. Wait before retrying.")
+        }
+    }
+
+    @discardableResult func holdTranscriptIfStopping(_ text: String, _ context: VoiceContext) -> Bool {
+        guard let stopID = stopBarrier.pendingID else { return false }
+        // A general hands-free utterance near a stop must not become a queued
+        // request. Typed text and a deliberate hold are explicitly addressed.
+        if context.deliberate { holdAfterStop(.voice(text, context), stopID: stopID) }
+        return true
+    }
+
+    private func acknowledgeStop(_ ack: StopAck) {
+        guard supportsStopBarrier, stopBarrier.acknowledge(ack) else { return }
+        let next = queuedAfterStop
+        queuedAfterStop = nil
+        queuedAfterStopID = nil
+        switch next {
+        case .text(let text, let app):
+            guard let app, app.pid == utteranceApp()?.pid else {
+                overlay?.model.showError("App changed. Try the request again.")
+                return
+            }
+            sendText(text, app: app)
+        case .voice(let text, let context):
+            guard let app = context.app, app.pid == utteranceApp()?.pid else {
+                overlay?.model.showError("App changed. Try the request again.")
+                return
+            }
+            executor.bind(to: app.pid)
+            followDisplay(of: app.pid)
+            _ = sendTranscript(text, context: context, ax: nil)
+        case nil:
+            break
+        }
     }
 
     private let follower = MarkFollower()
@@ -871,7 +960,8 @@ public final class ClientSession {
         let released = executor.releaseAll()
         guard let scope else { return }
         if !ids.isEmpty || scope == .escape || !released.isEmpty {
-            send(EventType.inputNack, InputNack(scope: scope, cmdIDs: ids, released: released))
+            send(EventType.inputNack, InputNack(scope: scope, cmdIDs: ids, released: released,
+                                                stopID: scope == .escape ? stopBarrier.pendingID : nil))
             events.log("nack \(scope.rawValue) cmds=\(ids) released=\(released)")
         }
     }

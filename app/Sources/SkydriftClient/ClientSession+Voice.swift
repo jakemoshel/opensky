@@ -69,6 +69,7 @@ extension ClientSession {
 
     /// A new request: stop the running action and aim what follows at `app`.
     public func bargeIn(app: BoundApp?, deliberate: Bool = false, utteranceID: Int? = nil) {
+        let redirect = deliberate ? beginSteeringBarrier() : nil
         halt(nack: nil)
         voice.flush()
         executor.bind(to: app?.pid)
@@ -83,6 +84,7 @@ extension ClientSession {
             }
             publishState()  // bind readiness to the current app, not the last periodic tick
         }
+        if let redirect { info["stop_id"] = .string(redirect) }
         send(EventType.inputBargeIn, info)
     }
 
@@ -106,7 +108,8 @@ extension ClientSession {
 
     public func sendSpeechPreview(_ text: String, app: BoundApp?, stablePrefix: String = "", gateOnly: Bool = false,
                                   focus: FocusedElement = .none) {
-        guard supportsSpeechPreviews, connection.isOpen, !working, let app, !gateOnly || supportsSpeechGate else { return }
+        guard supportsSpeechPreviews, connection.isOpen, stopBarrier.pendingID == nil, !working,
+              let app, !gateOnly || supportsSpeechGate else { return }
         voicePreviewDispatched = true
         struct Preview: Encodable {
             let text: String
@@ -131,7 +134,8 @@ extension ClientSession {
     public func sendWakeShortcutPreview(_ text: String, app: BoundApp?, focus: FocusedElement, utteranceID: Int,
                                        deliberate: Bool = false) -> Bool {
         guard (deliberate ? supportsHeldShortcutPreview : supportsWakeShortcutPreview), connection.isOpen, !working, !stopped,
-              config.mode == .drive, config.targetApp == nil, let app, let display = captureDisplay,
+              stopBarrier.pendingID == nil, config.mode == .drive, config.targetApp == nil,
+              let app, let display = captureDisplay,
               latest?.display.id == display, !focus.isTextField, !focus.isAddressBar,
               focus.role != "AXSecureTextField", focus.selectedText?.isEmpty != false else { return false }
         voicePreviewDispatched = true
@@ -166,6 +170,8 @@ extension ClientSession {
     @discardableResult
     public func sendTranscript(_ text: String, context: VoiceContext, ax: AXResult?) -> Bool {
         if consumeSpokenStop(text) { return true }
+        if stopped && SpokenRunStop.matches(text) { return true }
+        if holdTranscriptIfStopping(text, context) { return true }
         voiceInterruptedRun = false
         voicePreviewDispatched = false
         guard connection.isOpen else { return false }

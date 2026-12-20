@@ -155,8 +155,9 @@ def stale(cmd, frame, latest, now):
 
 
 class WireGate(SafetyGate):
-    def __init__(self, session, decider):
+    def __init__(self, session, decider, *, source_generation=None):
         self.s = session
+        self.source_generation = session.generation if source_generation is None else source_generation
         cfg = session.cfg
         super().__init__(
             decider,
@@ -215,7 +216,11 @@ class WireGate(SafetyGate):
 
     async def ask(self, cmd, verdict):
         s = self.s
+        barrier = s.stop_barrier_enabled
+        if barrier and self.source_generation != s.generation:
+            return False
         key = uuid.uuid4().hex
+        cmd_id = s.cmd_id
         await s.label("Waiting for you")
         names = dict.fromkeys(n for n in (cmd.said_label, cmd.target_label) if n)
         label_part = f" [{' in '.join(names)}]" if names else ""
@@ -225,10 +230,13 @@ class WireGate(SafetyGate):
             "confirm.request",
             60,
             confirm_id=key,
-            cmd_id=s.cmd_id,
+            cmd_id=cmd_id,
             summary=cmd.raw + label_part + held_part,
             countdown_s=10,
+            **({"source_generation": self.source_generation} if barrier else {}),
         )
+        if barrier and self.source_generation != s.generation:
+            return False
         s.log("confirm_reply", approved=approved is True, timed_out=approved is None)
         await s.label("Working")
         cmd.approved = approved is True
@@ -333,9 +341,10 @@ def scripted(spec: str | None) -> bool:
 
 
 class WireSink(Executor):
-    def __init__(self, session, scripted=False):
+    def __init__(self, session, scripted=False, *, source_generation=None):
         super().__init__(DryRunBackend(), session.clock)
         self.s = session
+        self.source_generation = session.generation if source_generation is None else source_generation
         # Set when a scripted planner drives this sink: its lines never leave dry-run.
         self.scripted = scripted
         self.observed = {}  # what the client reported for the last command; values are strings
@@ -344,6 +353,8 @@ class WireSink(Executor):
     async def execute(self, cmd, frame):
         s = self.s
         self.observed = {}
+        if s.stop_barrier_enabled and self.source_generation != s.generation:
+            return ExecResult(cmd, error="cancelled")
         ink = {} if frame is None else {"frame_seq": frame.seq}
         if self.scripted and not s.scripted_ok(s.mode):
             return ExecResult(cmd, error="dry_run_only")
@@ -512,12 +523,19 @@ class WireSink(Executor):
             item["target"] = point
         elif cmd.verb in POINTER and "x" in cmd.args and "y" in cmd.args:
             item["target"] = dict(x=cmd.args["x"], y=cmd.args["y"], display=s.display)
+        cmd_id = item["cmd_id"]
+        barrier = s.stop_barrier_enabled
         await s.label("Working")
         before_launch = (s.ring.newest() or frame) if cmd.verb in LAUNCH_COMMANDS else None
-        generation = s.generation
-        reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
+        generation = self.source_generation if barrier else s.generation
+        reply = await s.request(
+            cmd_id, "computer.commands", 30, cmds=[item],
+            **({"source_generation": generation} if barrier else {}),
+        )
+        if barrier and generation != s.generation:
+            return ExecResult(cmd, error="cancelled")
         if not reply:
-            s.log("result", cmd_id=s.cmd_id, ok=False, error="no acknowledgement")
+            s.log("result", cmd_id=cmd_id, ok=False, error="no acknowledgement")
         if not reply or reply.get("ok") is not True:
             return ExecResult(
                 cmd, error=(reply or {}).get("error") or "no acknowledgement"

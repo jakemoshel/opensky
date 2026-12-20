@@ -1,0 +1,62 @@
+import Testing
+@testable import SkydriftClient
+@testable import SkydriftCore
+
+@Suite struct StopBarrierTests {
+    @Test func legacySessionHasNoWireFence() {
+        let fence = StopBarrier()
+        #expect(fence.accepts(nil))
+    }
+
+    @Test func exactAckIsRequiredAndRejectsOlderActions() {
+        var fence = StopBarrier()
+        fence.begin(id: "stop_one")
+        #expect(!fence.accepts(999))
+        #expect(!fence.acknowledge(StopAck(stopID: "different", generation: 20)))
+        #expect(!fence.acknowledge(StopAck(stopID: "stop_one", generation: -1)))
+        #expect(fence.acknowledge(StopAck(stopID: "stop_one", generation: 20)))
+        #expect(!fence.accepts(nil) && !fence.accepts(19) && !fence.accepts(20.5))
+        #expect(!fence.accepts(.infinity))
+        #expect(fence.accepts(20) && fence.accepts(21))
+        #expect(!fence.acceptsAction(.string("21")) && fence.acceptsAction(.number(21)))
+        #expect(!fence.acknowledge(StopAck(stopID: "stop_one", generation: 100)))
+    }
+
+    @MainActor @Test func staleCommandsAndConfirmationsCannotCrossAnAcknowledgedStop() throws {
+        var config = SessionConfig()
+        config.autoConfirm = true
+        let session = ClientSession(config: config)
+        session.handle(Envelope(type: EventType.sessionCreated, ts: 0, data: ["session": "s", "stop_barrier": true]))
+        session.userStop()
+        session.stopBarrier.begin(id: "stop_test")
+        session.resumeInput()
+        #expect(session.stopped)
+        let ack = StopAck(stopID: "stop_test", generation: 7)
+        session.handle(Envelope(type: EventType.stopAck, ts: 0, data: try JSONValue.from(ack)))
+        session.resumeInput()
+        #expect(!session.stopped)
+        var logged: [String] = []
+        var processed: [String] = []
+        session.events.log = { logged.append($0) }
+        session.events.commandDone = { command, _ in processed.append(command.cmd_id) }
+        let confirmation: JSONValue = ["confirm_id": "stale", "summary": "An old prompt", "countdown_s": 5, "action_generation": 6]
+        session.handle(Envelope(type: EventType.confirmRequest, ts: 0, data: confirmation))
+        let stale: JSONValue = ["action_generation": 6, "cmds": [["cmd_id": "old", "line": "press a", "mode": "dry-run"]]]
+        session.handle(Envelope(type: EventType.commands, ts: 0, data: stale))
+        #expect(logged.isEmpty && processed.isEmpty && session.queue.isEmpty)
+    }
+
+    @Test func aSecondStopSupersedesTheFirstAck() {
+        var fence = StopBarrier()
+        fence.begin(id: "old")
+        fence.begin(id: "new")
+        #expect(!fence.acknowledge(StopAck(stopID: "old", generation: 5)))
+        #expect(!fence.accepts(9))
+        #expect(fence.acknowledge(StopAck(stopID: "new", generation: 10)))
+        #expect(!fence.accepts(9))
+        fence.begin(id: "last")
+        #expect(!fence.acknowledge(StopAck(stopID: "last", generation: 8)))
+        #expect(fence.acknowledge(StopAck(stopID: "last", generation: 11)))
+        #expect(!fence.accepts(10) && fence.accepts(11))
+    }
+}

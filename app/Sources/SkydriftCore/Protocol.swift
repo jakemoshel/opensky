@@ -32,6 +32,7 @@ public enum EventType {
     public static let axQuery = "ax.query"
     public static let sessionCreated = "session.created"
     public static let labelUpdated = "computer.label.updated"
+    public static let stopAck = "computer.stop.ack"
     public static let commands = "computer.commands"
     public static let safetyStarted = "computer.safety.started"
     public static let safetyFinished = "computer.safety.finished"
@@ -347,10 +348,22 @@ public struct InputNack: Codable, Equatable, Sendable {
     public var scope: NackScope
     public var cmd_ids: [String]
     public var released: [String]
-    public init(scope: NackScope, cmdIDs: [String], released: [String]) {
+    public var stop_id: String?
+    public init(scope: NackScope, cmdIDs: [String], released: [String], stopID: String? = nil) {
         self.scope = scope
         self.cmd_ids = cmdIDs
         self.released = released
+        stop_id = stopID
+    }
+}
+
+public struct StopAck: Codable, Equatable, Sendable {
+    public var stop_id: String
+    public var generation: Int
+
+    public init(stopID: String, generation: Int) {
+        stop_id = stopID
+        self.generation = generation
     }
 }
 
@@ -422,6 +435,7 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     public var speech_gate: Bool?
     public var wake_shortcut_preview: Bool?
     public var held_shortcut_preview: Bool?
+    public var stop_barrier: Bool?
 }
 
 public enum AgentLabel: String, Codable, CaseIterable, Sendable {
@@ -591,5 +605,5 @@ public enum Skydrift {
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"
-    public static let capabilities = ["ax.query", "ax.read", "live", "voice.out"]
+    public static let capabilities = ["ax.query", "ax.read", "live", "voice.out", "stop_barrier"]
 }

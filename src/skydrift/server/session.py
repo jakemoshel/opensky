@@ -70,6 +70,8 @@ from .dispatch import (
 
 HEADER = struct.Struct(">BdI")
 MODES = {"dry-run", "background", "drive"}
+STOP_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+STOP_ACKS_KEPT = 64
 PAGE_CHARS = 40_000  # of a page the planner reads, about 10,000 tokens
 
 
@@ -323,6 +325,8 @@ class Session:
         self.serial = 0
         self.pending = {}
         self._shortcut_wire_checks: dict[str, Callable[[], bool]] = {}
+        self._pending_action_generations: dict[str, int] = {}
+        self._stop_acks: dict[str, int | None] = {}
         self.audio = bytearray()
         self.job = None
         self.current = None
@@ -474,18 +478,32 @@ class Session:
             self.status = value
             await self.emit("computer.label.updated", label=value)
 
-    async def request(self, key, kind, timeout, **data):
+    @property
+    def stop_barrier_enabled(self):
+        return "stop_barrier" in self.capabilities
+
+    async def request(self, key, kind, timeout, *, source_generation=None, **data):
+        action = self.stop_barrier_enabled and kind in ("computer.commands", "confirm.request")
+        cancelled = {"ok": False, "error": "cancelled"} if kind == "computer.commands" else None
+        if action and source_generation != self.generation:
+            return cancelled
         if kind == "computer.commands" and (check := self._shortcut_wire_checks.get(key)) is not None and not check():
             raise ShortcutNotSent
+        if action:
+            data["action_generation"] = source_generation
+            self._pending_action_generations[key] = source_generation
         future = self.pending[key] = asyncio.get_running_loop().create_future()
         try:
             if not await self.emit(kind, **data):
                 return None
-            return await asyncio.wait_for(future, timeout)
+            reply = await asyncio.wait_for(future, timeout)
+            return cancelled if action and source_generation != self.generation else reply
         except TimeoutError:
             return None
         finally:
-            self.pending.pop(key, None)
+            if self.pending.get(key) is future:
+                self.pending.pop(key, None)
+                self._pending_action_generations.pop(key, None)
 
     def resolve(self, key, value):
         future = self.pending.get(key)
@@ -535,6 +553,7 @@ class Session:
             speech_gate=True,
             wake_shortcut_preview=True,
             held_shortcut_preview=True,
+            **({"stop_barrier": True} if self.stop_barrier_enabled else {}),
         )
         await self.emit("computer.label.updated", label=self.status)
         self._maybe_prewarm_codex()
@@ -647,9 +666,13 @@ class Session:
     def guard_tripped(self):
         return self.frame_guard is not None and bool(self.frame_guard.tripped)
 
-    async def listen(self, pcm):
+    async def listen(self, pcm, source_generation=None):
+        if source_generation is None:
+            source_generation = self.generation
         try:
             text = await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000)
+            if self.stop_barrier_enabled and source_generation != self.generation:
+                return
             if is_stop_phrase(text):
                 await self.stop_spoken()
             elif text.strip() and not self.guard_tripped():
@@ -697,7 +720,7 @@ class Session:
                     and not self.transcription.done()
                 ):
                     raise ValueError("missing audio or busy")
-                self.transcription = asyncio.create_task(self.listen(bytes(self.audio)))
+                self.transcription = asyncio.create_task(self.listen(bytes(self.audio), self.generation))
                 self.audio.clear()
             case "input.text.preview":
                 if "wake_only" in d or "shortcut_only" in d:
@@ -773,20 +796,7 @@ class Session:
                         d = {**d, "text": "Hey OpenSkyDrive, " + clause}
                     self._hear(d)
             case "input.barge_in":
-                self.log("barge_in")
-                # A request that is still being understood stays: the sound may be a cough.
-                # If it is a new request, `_hear` replaces the old one.
-                if d.get("deliberate") is True or (not self._routing and self._queued_utterance is None):
-                    self._drop_utterances()
-                self._barge_in_asked()
-                self._save_paused_task()
-                if self._shortcut_probe is None and self._early_action is None:
-                    # Ordinary hands-free finals can finish transcribing after
-                    # the next sound starts; arming alone must not discard them.
-                    self._shortcut_speech = None
-                await self.stop()
-                self._deliberate_preview = d.get("deliberate") is True
-                self._arm_shortcut_speech(d)
+                await self._barge_in(d)
             case "auth.chatgpt.status" | "auth.chatgpt.login":
                 task = asyncio.create_task(self._handle_auth_event(event["type"], d))
                 self._auth_tasks.add(task)
@@ -823,13 +833,7 @@ class Session:
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
                     self.resolve(d["confirm_id"], d["approved"] is True)
             case "computer.input.nack":
-                self.log("user_stop", scope=d.get("scope"))
-                self._drop_utterances()  # one still being routed must not start a task now
-                self._typed_into = None
-                self._clear_asked()
-                await self.stop()
-                if d.get("scope") == "escape":
-                    await self.live_stop()  # Esc twice ends the live session too
+                await self._stop_from_input(d)
             case "live.start":
                 await self.live_start(d.get("provider"))
             case "live.stop":
@@ -857,6 +861,92 @@ class Session:
                     await self.publish_tasks()
             case _:
                 raise ValueError("unknown event")
+
+    def _barrier_stop_id(self, value):
+        if self.stop_barrier_enabled and isinstance(value, str) and STOP_ID_RE.fullmatch(value):
+            return value
+        return None
+
+    async def _claim_stop_id(self, stop_id):
+        if stop_id is None:
+            return True
+        if stop_id in self._stop_acks:
+            generation = self._stop_acks[stop_id]
+            if generation is not None:
+                await self.emit("computer.stop.ack", stop_id=stop_id, generation=generation)
+            return False
+        self._stop_acks[stop_id] = None
+        return True
+
+    def _cancel_pending_actions_before(self, generation):
+        for key, source in list(self._pending_action_generations.items()):
+            if source < generation and (future := self.pending.get(key)) is not None and not future.done():
+                future.cancel()
+
+    async def _publish_stop_ack(self, stop_id, generation):
+        if stop_id is None:
+            return
+        self._stop_acks[stop_id] = generation
+        if len(self._stop_acks) > STOP_ACKS_KEPT:
+            oldest_completed = next((key for key, value in self._stop_acks.items() if value is not None), None)
+            if oldest_completed is not None:
+                self._stop_acks.pop(oldest_completed)
+        await self.emit("computer.stop.ack", stop_id=stop_id, generation=generation)
+
+    async def _stop_from_input(self, data):
+        scope = data.get("scope")
+        stop_id = self._barrier_stop_id(data.get("stop_id")) if scope == "escape" else None
+        if not await self._claim_stop_id(stop_id):
+            return
+
+        self.log("user_stop", scope=scope)
+        self._drop_utterances()  # one still being routed must not start a task now
+        generation = self.generation
+        self._cancel_pending_actions_before(generation)
+        self._typed_into = None
+        self._clear_asked()
+        try:
+            await self.stop()
+            if scope == "escape":
+                await self.live_stop()  # Esc twice ends the live session too
+        except BaseException:
+            if stop_id is not None:
+                self._stop_acks.pop(stop_id, None)
+            raise
+        await self._publish_stop_ack(stop_id, generation)
+
+    async def _barge_in(self, data):
+        deliberate = data.get("deliberate") is True
+        stop_id = self._barrier_stop_id(data.get("stop_id")) if deliberate else None
+        if not await self._claim_stop_id(stop_id):
+            return
+
+        self.log("barge_in")
+        # A request that is still being understood stays: the sound may be a cough.
+        # If it is a new request, `_hear` replaces the old one.
+        if deliberate or (not self._routing and self._queued_utterance is None):
+            self._drop_utterances()
+        generation = self.generation
+        if stop_id is not None:
+            self._cancel_pending_actions_before(generation)
+        self._barge_in_asked()
+        self._save_paused_task()
+        if self._shortcut_probe is None and self._early_action is None:
+            # An ordinary final can finish transcribing after the next sound
+            # starts; arming alone must not discard it.
+            self._shortcut_speech = None
+        try:
+            await self.stop()
+        except BaseException:
+            if stop_id is not None:
+                self._stop_acks.pop(stop_id, None)
+            raise
+        if stop_id is None or generation == self.generation:
+            self._deliberate_preview = deliberate
+            self._arm_shortcut_speech(data)
+        # Unlike Escape, this fences a particular pause; Live and the
+        # microphone stay on as they did for ordinary barge-in.
+        await self._publish_stop_ack(stop_id, generation)
 
     def _log_heard(self, d, typed=False):
         """A new request. One spoken into a password field is not written down,
@@ -1251,12 +1341,14 @@ class Session:
     ) -> list[str]:
         """Run Tier 0 / Tier 1 / dictation commands through SafetyGate + WireSink.
         Errors in `handled` are left to the caller; the user is told about the others."""
+        if self.stop_barrier_enabled and gen != self.generation:
+            return []
         self.validate_mode(self.mode)
         self.stopping = False
         decider = self.decider()
-        gate = WireGate(self, decider)
+        gate = WireGate(self, decider, source_generation=gen)
         gate.request = request
-        sink = WireSink(self)
+        sink = WireSink(self, source_generation=gen)
         frame = self.ring.newest()
         outcomes: list[str] = []
         try:
@@ -2437,16 +2529,23 @@ class Session:
 
     async def live_act(self, lines):
         """Live tool `act`: the same path as MCP act (safety gate, modes)."""
+        source_generation = self.generation
+        live = self.live
+        if self.stop_barrier_enabled and (live is None or asyncio.current_task() not in live.tasks):
+            return ["cancelled"]
         if self.job and not self.job.done():
             return ["busy: a delegated task is running (task stop to cancel it)"]
         self.validate_mode(self.mode)
         if self.live is not None and scripted(self.live.backend.name) and not self.scripted_ok(self.mode):
             return ["denied: " + DryRunOnly.MESSAGE]
         await self.fresh()
+        if self.stop_barrier_enabled and (source_generation != self.generation or self.live is not live):
+            return ["cancelled"]
         try:
             return await self.brain().raw(lines)
         finally:
-            await self.label("Listening")
+            if not self.stop_barrier_enabled or source_generation == self.generation:
+                await self.label("Listening")
 
     def _task_running(self) -> bool:
         return self.job is not None and not self.job.done()
@@ -2547,9 +2646,15 @@ class Session:
                 self.idle()
                 self.validate_mode(self.mode)
 
+                source_generation = self.generation
+
                 async def act():
                     await self.fresh()
+                    if self.stop_barrier_enabled and source_generation != self.generation:
+                        raise ValueError("interrupted")
                     await self.refresh_ax()
+                    if self.stop_barrier_enabled and source_generation != self.generation:
+                        raise ValueError("interrupted")
                     return await self.brain().raw(args["lines"])
 
                 self.job = asyncio.create_task(act())
@@ -2560,7 +2665,8 @@ class Session:
                         raise
                     raise ValueError("interrupted")
                 finally:
-                    await self.label("Listening")
+                    if not self.stop_barrier_enabled or source_generation == self.generation:
+                        await self.label("Listening")
             case "decide":
                 decider = get_decider(self.cfg.decider, self.cfg)
                 if not getattr(decider, "supports_images", False):
