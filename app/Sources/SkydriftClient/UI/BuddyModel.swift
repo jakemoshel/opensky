@@ -193,7 +193,7 @@ public final class BuddyModel: ObservableObject {
         if s != .working { acting = nil }
         if s != .waiting { confirm = nil }
         if s != .working && s != .waiting && flight == nil { showsCursor = false }
-        stateReset = s == .error || s == .done ? Self.now + 4 : nil
+        stateReset = s == .done ? Self.now + 0.35 : (s == .error ? Self.now + 4 : nil)
         onWake?()
     }
 

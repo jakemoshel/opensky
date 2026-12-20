@@ -23,7 +23,7 @@ struct CommandBar: View {
     @ObservedObject var state: AppState
     @ObservedObject var buddy: BuddyModel
     @Binding var text: String
-    var prompt = "Ask anything…"
+    var prompt = "What should I do?"
     var focus: RequestFieldFocus?
     let send: () -> Void
     @State private var height = RequestEditor.height(lines: 1)
@@ -46,16 +46,20 @@ struct CommandBar: View {
                 Text("\(ms) ms").font(Sky.data).foregroundStyle(Sky.ink2).fixedSize().frame(height: Self.button)
                     .help("From your request to the first finished action")
             }
-            RoundButton(symbol: state.isOn ? "mic.fill" : "mic", tint: state.isOn ? Sky.live : Sky.ink2, fill: state.isOn ? Sky.selected : Sky.quiet) {
-                state.toggle()
+            Button(action: state.toggle) {
+                Label(state.canStop ? "Stop" : "Speak", systemImage: state.canStop ? "stop.fill" : "mic.fill")
+                    .font(Sky.strong).fixedSize()
+                    .padding(.horizontal, 12).frame(height: Self.button)
+                    .foregroundStyle(state.canStop ? Sky.onFill : Sky.ink)
+                    .background(state.canStop ? Sky.live : Sky.quiet, in: RoundedRectangle(cornerRadius: 8))
             }
-            .accessibilityLabel("Microphone")
-            .accessibilityValue(state.isOn ? "On" : "Off")
-            .help("\(state.isOn ? "Stop listening" : "Start listening"), \(state.shortcut.text)")
-            RoundButton(symbol: "arrow.up", tint: empty ? Sky.ink2 : Sky.onFill, fill: empty ? Sky.quiet : Sky.live, action: send)
-                .disabled(empty)
-                .accessibilityLabel("Send")
-                .help("Send, Return")
+            .buttonStyle(.plain)
+            .help(state.canStop ? "Stop this task (tap Command)" : "Start listening")
+            if !empty {
+                RoundButton(symbol: "arrow.up", tint: Sky.onFill, fill: Sky.live, action: send)
+                    .accessibilityLabel("Send")
+                    .help("Send, Return")
+            }
         }
         .padding(.vertical, Self.inset)
         .padding(.trailing, Self.inset)

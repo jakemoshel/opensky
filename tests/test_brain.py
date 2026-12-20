@@ -202,3 +202,11 @@ def test_done_with_low_step_done_keeps_going_in_live_mode():
     assert len(provider.calls) == 2
     assert "not done yet" in provider.calls[1]["messages"][1].content
     assert result.status == "unverified" and "no turns left" in result.error
+
+
+def test_done_stops_reading_and_ignores_trailing_actions():
+    brain, provider, backend, _ = make('done "ready"\nclick 5 5\n')
+    provider.chunk = 1024
+    result = asyncio.run(brain.run("finish"))
+    assert result.status == "done"
+    assert not backend.posted

@@ -4,39 +4,39 @@ import SwiftUI
 
 /// The command panel, with shortcuts above and routing controls below.
 struct PopoverView: View {
-    static let width: CGFloat = 440
+    static let width: CGFloat = 456
 
     @ObservedObject var state: AppState
     @ObservedObject var buddy: BuddyModel
     let field: RequestFieldFocus
     var open: (AppWindow) -> Void = { _ in }
     /// The app menu is open because Background needs an app.
+    @State private var expanded = false
     @State private var pickingApp = false
     @State private var backgroundWaits = false
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: Sky.Space.s) {
-                Image(nsImage: StatusIcon.image(.on)).foregroundStyle(Sky.live).accessibilityHidden(true)
-                Text("OpenSkyDrive").font(Sky.strong).foregroundStyle(Sky.ink)
-                Spacer()
-                StripButton(symbol: "clock.arrow.circlepath") { open(.history) }
-                    .accessibilityLabel("History").help("History")
-                StripButton(symbol: "list.bullet.rectangle") { openSettings(.logs) }
-                    .accessibilityLabel("Model Logs").help("Model Logs")
-                StripButton(symbol: "gearshape") { open(.settings) }
-                    .accessibilityLabel("Settings").help("Settings")
-            }
-            .padding(.horizontal, Sky.Space.m)
-            .frame(height: 34)
-            Hairline()
             CommandBar(state: state, buddy: buddy, text: $state.draft, focus: field, send: send)
+                .padding(8)
+            if let problem { notice(problem) }
             Hairline()
-            if let problem {
-                notice(problem)
-                Hairline()
+            HStack(spacing: 16) {
+                Button { expanded.toggle() } label: {
+                    Label(expanded ? "Hide controls" : (state.mode == .drive ? "Use pointer" : "Background"),
+                          systemImage: expanded ? "chevron.up" : "chevron.down")
+                }
+                Spacer()
+                Button("Tasks") { open(.history) }
+                Button("Activity") { openSettings(.logs) }
+                Button("Settings") { open(.settings) }
             }
-            strip
+            .buttonStyle(.plain).font(Sky.body).foregroundStyle(Sky.ink)
+            .padding(.horizontal, 18).frame(height: 38)
+            if expanded {
+                Hairline()
+                strip.padding(8).background(Sky.raised)
+            }
         }
         .skySurface(radius: Sky.Radius.panel)
         .frame(width: Self.width)

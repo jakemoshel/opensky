@@ -11,6 +11,11 @@ public enum ModelCallLog {
 
     public struct Entry: Identifiable, Equatable, Sendable {
         public let id: String
+        public let requestNumber: Int?
+        public var groupID: String {
+            guard let requestNumber else { return "ungrouped" }
+            return String(id.prefix { $0 != "/" }) + "/task-\(requestNumber)"
+        }
         public let date: Date?
         public let location: Location
         public let model: String
@@ -33,6 +38,7 @@ public enum ModelCallLog {
         var type: String
         var t: Double
         var call_id: String?
+        var request_number: Int?
         var location: Location
         var model: String
         var operation: String
@@ -91,18 +97,19 @@ public enum ModelCallLog {
         try handle.seek(toOffset: offset)
         let tail = try handle.read(upToCount: Int(end - offset)) ?? Data()
         let marker = Data("\"model_call".utf8)
+        let action = Data("\"local_action\"".utf8)
         let lines = tail.split(separator: 10, omittingEmptySubsequences: false)
         var seen = Set<String>()
         let session = url.deletingPathExtension().lastPathComponent
 
         // Walk backwards so a completion supersedes its matching start.
         return lines.dropFirst(offset == 0 ? 0 : 1).reversed().compactMap { line in
-            guard line.range(of: marker) != nil,
+            guard line.range(of: marker) != nil || line.range(of: action) != nil,
                   let row = try? decoder.decode(Record.self, from: Data(line)),
-                  row.type == "model_call" || row.type == "model_call_started" else { return nil }
+                  row.type == "model_call" || row.type == "model_call_started" || row.type == "local_action" else { return nil }
             let id = session + "/" + (row.call_id ?? "\(row.t)/\(row.operation)")
             guard seen.insert(id).inserted else { return nil }
-            return Entry(id: id, date: epoch.map { Date(timeIntervalSince1970: $0 + row.t) },
+            return Entry(id: id, requestNumber: row.request_number, date: epoch.map { Date(timeIntervalSince1970: $0 + row.t) },
                          location: row.location, model: row.model, operation: row.operation, outcome: row.outcome,
                          milliseconds: row.ms, firstTokenMilliseconds: row.ttft_ms, inputTokens: row.input_tokens,
                          outputTokens: row.output_tokens, cachedInputTokens: row.cached_input_tokens, images: row.images)

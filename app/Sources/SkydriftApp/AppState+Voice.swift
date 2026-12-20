@@ -8,7 +8,11 @@ import Foundation
 extension AppState {
     var isOn: Bool { live || voice.isOn }
 
-    func toggle() { isOn ? turnOff() : turnOn() }
+    var canStop: Bool {
+        isOn || voice.state == .transcribing || session?.working == true || !pendingText.isEmpty
+    }
+
+    func toggle() { canStop ? turnOff() : turnOn() }
 
     func turnOn() {
         guard !isOn else { return }
@@ -19,25 +23,20 @@ extension AppState {
         syncPill()
     }
 
-    /// Off also stops what runs. In hold mode, off ends the sentence and sends it.
+    /// Explicit Stop discards pending speech. Only releasing a held key submits it.
     func turnOff() {
-        if live {
-            endLive()
-        } else if voice.isOn {
-            if voice.mode == .holdToTalk {
-                shortcutUp()
-                return
-            }
-            voice.turnOff()
+        pendingText.removeAll()
+        if live { endLive() }
+        if let session {
+            session.userStop()
+        } else {
+            voice.cancel()
+            overlay.model.stopAll()
         }
-        if session?.busy == true { session?.userStop() }
         syncPill()
     }
 
-    /// The shortcut: one tap toggles, or hold it while you talk.
-    func shortcutDown() {
-        if activation == .handsFree || liveVideo { toggle() } else { turnOn() }
-    }
+    func shortcutDown() { toggle() }
 
     func shortcutUp() {
         guard activation == .holdToTalk, !liveVideo, !live else { return }

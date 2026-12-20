@@ -2,7 +2,11 @@
 
 <img src="docs/assets/openskydrive.png" alt="OpenSkyDrive app icon" width="96" height="96">
 
-Local-first voice and screen annotations for Apple Silicon Macs. Forked from [Skydrift / OpenSkydive](https://github.com/Heman10x-NGU/skydrift-openskydive).
+Speak or type a request from the menu bar. OpenSkyDrive can point to controls, mark up your screen and carry out tasks on Apple Silicon Macs.
+
+[Install](#install-from-source) · [Agent setup](AGENTS.md) · [Local MLX models](docs/local-mlx.md) · [Safety](docs/safety.md) · [Contribute](CONTRIBUTING.md)
+
+**[v0.2.0 preview](https://github.com/jakemoshel/opensky/releases/tag/v0.2.0)** for macOS 14 and later. Built on [Skydrift / OpenSkydive](https://github.com/Heman10x-NGU/skydrift-openskydive).
 
 ## Things to say
 
@@ -18,28 +22,37 @@ Local-first voice and screen annotations for Apple Silicon Macs. Forked from [Sk
 
 ## Install from source
 
-An agent can run the commands below on an Apple Silicon Mac with macOS 14+, Apple's Command Line Tools, Git, and Python 3.11+ or uv. Clone into a local development directory outside file-sync folders.
+You need Apple Silicon, macOS 14+, Apple’s Command Line Tools with Swift 6, Git and either [uv](https://docs.astral.sh/uv/) or Python 3.11+. If the developer tools are missing, run `xcode-select --install` first.
 
-```bash
+Use a stable local folder outside synced storage. The app runs its Python service from this checkout. Building registers the checkout in `~/Library/Application Support/Skydrift/brain.json` and can replace a previous registration.
+
+```sh
 git clone https://github.com/jakemoshel/opensky.git
 cd opensky
 make app
 open app/build/OpenSkyDrive.app
 ```
 
-The source build is locally signed or ad hoc signed. It is not notarized. An agent can build and launch it, but you grant Microphone, Screen Recording, and Accessibility in System Settings. Follow macOS's approval flow if it blocks the first launch. Enter any provider key in OpenSkyDrive's Model settings. The default speech engine works without the optional Phonon manifest.
+The first build may ask to create a signing certificate in your login keychain so macOS can remember permissions between builds. This preview builds locally and has no Apple notarization. Keep macOS security protections enabled.
 
-For Phonon Nano, the OpenDive 23M timing checkpoint, and Kinglet vision, run `scripts/setup-local-ai.sh` and then `scripts/run-local-ai.sh`. See [local model setup](docs/decision-models.md#use-nano-and-kinglet-together). Model weights are downloaded separately under their publishers' terms.
+### First run
 
-### The first run
+1. Choose **Allow** beside each feature you want. Accessibility enables clicks and typing. Screen Recording enables visual guidance. Microphone is optional for speaking. Approve each request in macOS and reopen the app if asked.
+2. Download voice recognition if you want to speak. Select a planner or finish and return to **Settings → Models** later. Cloud providers can receive requests and screenshots.
+3. Open the menu bar panel and type **Open Calculator**. Try **Circle the black box** with a dark rectangle visible. Press **Esc twice** to stop an active task.
 
-Three screens help you allow the permissions, download the two local models (about 2.2 GB), and connect your AI plan. Then press <kbd>⌃</kbd><kbd>Space</kbd> and talk.
+Use **Permissions…** in the app menu to revisit setup. If access is missing, check **Settings → System** and run `make doctor`. [Agent instructions and troubleshooting](AGENTS.md)
 
-Press <kbd>Esc</kbd> twice to stop everything.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/onboarding-dark.png">
+  <img src="docs/assets/onboarding-light.png" alt="OpenSkyDrive setup showing the three macOS permission controls and optional voice input." width="600">
+</picture>
 
-`make app` creates a signing certificate on your Mac once, so it may ask for your Mac password. To look around first without a key or any permission, run `make demo`.
+### Optional local decisions
 
-To build the installer yourself, run `make dmg` (it needs uv). It writes `app/build/OpenSkyDrive.dmg`, which carries its own Python.
+The [8-bit Nano](https://huggingface.co/jakemoshel/opendecider-nano-mlx-8bit) and [4-bit Kinglet decoder](https://huggingface.co/jakemoshel/kinglet-2b-mlx-4bit) handle text and screenshot choices. Both servers together used about **3 GiB** after warmup on one M4 Mac. They are optional and download separately. [Setup, model licenses, measurements and rollback](docs/local-mlx.md)
+
+For the original servers and optional Phonon speech engine, see [decision models](docs/decision-models.md#use-nano-and-kinglet-together).
 
 ## How it works
 
@@ -48,7 +61,7 @@ To build the installer yourself, run `make dmg` (it needs uv). It writes `app/bu
   <img src="docs/assets/flow-light.svg" alt="You speak. Your Mac turns it into text. Then instant rules, a small local model, or your own AI model decide what to do. Every step passes a safety check before your Mac does it." width="100%">
 </picture>
 
-Skydrift tries the fastest way first. Instant rules handle what they know, a small local model handles near matches, and your AI model gets only the work that needs real thinking.
+OpenSkyDrive tries the fastest way first. Instant rules handle what they know, a small local model handles near matches, and your AI model gets only the work that needs real thinking.
 
 ## Speed
 
@@ -57,7 +70,7 @@ Skydrift tries the fastest way first. Instant rules handle what they know, a sma
   <img src="docs/assets/speed-light.svg" alt="Measured on an Apple M4: a shortcut takes 7.6 ms, speech to text 38 ms, the local model 54 ms, and ChatGPT looking at the screen and clicking 2.9 seconds." width="100%">
 </picture>
 
-The pause that tells Skydrift you have finished talking adds about 0.66 seconds. [How each number was measured, with raw samples](docs/latency.md).
+The pause that tells OpenSkyDrive you have finished talking adds about 0.66 seconds. [How each number was measured, with raw samples](docs/latency.md).
 
 ### Try Earlybird while holding the talk key
 
@@ -69,18 +82,18 @@ Use [uv](https://docs.astral.sh/uv/) and a local [Earlybird checkout](https://gi
 scripts/setup-earlybird.sh ../earlybird
 ```
 
-Reopen Skydrift, use the English speech model, and select **Hold to talk**. Removing the optional manifest restores the standard speech pipeline.
+Reopen OpenSkyDrive, use the English speech model, and select **Hold to talk**. Removing the optional manifest restores the standard speech pipeline.
 
 ## Use the plan you have
 
 | You have | How it connects |
 |---|---|
 | ChatGPT Plus or Pro | Sign in from the app. It uses your plan through the Codex CLI |
-| Claude Pro or Max | Claude Code uses Skydrift as its tool. One command |
+| Claude Pro or Max | Claude Code uses OpenSkyDrive as its tool. One command |
 | Claude Max, Ultra, or Team | Your monthly API credits, with an API key |
-| Google Antigravity | The Antigravity CLI uses Skydrift as its tool. One command |
+| Google Antigravity | The Antigravity CLI uses OpenSkyDrive as its tool. One command |
 | An API key | OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, or Vercel AI Gateway |
-| None of these | A local model through [Ollama](https://ollama.com/). Nothing leaves your Mac |
+| None of these | A local model through [Ollama](https://ollama.com/). Choose a local endpoint for local inference |
 
 To connect your own agent, run its line from this folder:
 
@@ -107,19 +120,17 @@ Open **Settings → Model Logs** to see recent calls, filter by **Local** or **C
 - <kbd>Esc</kbd> twice stops everything, and so does moving your mouse in Drive mode.
 - It asks before it sends, posts, buys, or deletes something. You can turn the questions off in Settings.
 - It refuses `sudo`, `rm -rf`, and scripts piped into a shell.
-- It never reads password fields, and it has no telemetry.
+- Keep passwords and private content off screen while using visual guidance.
 - With a cloud model, screenshots and the text of a page you ask about go to the provider you pick. With a local model they stay on your Mac.
 
 [All the safety rules, and what leaves your Mac](docs/safety.md).
 
 ## Status
 
-This is version 0.1.0. If something breaks, [open an issue](https://github.com/Heman10x-NGU/skydrift-openskydive/issues). `.venv/bin/skydrift log` shows what happened in your last session.
+Report bugs in [OpenSkyDrive issues](https://github.com/jakemoshel/opensky/issues). Include your macOS version, build and a minimal reproduction. Remove private text, screenshots, tokens and paths. Use [private reporting](SECURITY.md) for vulnerabilities.
 
 To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md) and run `make test`. More detail is in [decision models](docs/decision-models.md) and [latency](docs/latency.md).
 
 ## License
 
-[MIT](LICENSE). Notices for third-party code are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Skydrift is an independent project and is not affiliated with OpenAI.
-
-<p align="center"><b>If you like the repo, <a href="https://github.com/Heman10x-NGU/skydrift-openskydive">give it a star ⭐</a></b><br>It helps other people find it.</p>
+[MIT](LICENSE). Notices for third-party code are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). OpenSkyDrive is an independent project and is not affiliated with OpenAI.

@@ -4,7 +4,7 @@ import SwiftUI
 
 /// First-run setup for macOS permissions and the model connection.
 struct OnboardingView: View {
-    static let size = CGSize(width: 600, height: 518)
+    static let size = CGSize(width: 600, height: 556)
     private static let steps = 2
 
     @ObservedObject var state: AppState
@@ -13,18 +13,14 @@ struct OnboardingView: View {
     private var step: Int { min(max(0, state.onboardingStep), Self.steps - 1) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Sky.Space.l + Sky.Space.xs) {
-            VStack(alignment: .leading, spacing: Sky.Space.m) {
-                HStack {
-                    Image(nsImage: StatusIcon.image(.on)).foregroundStyle(Sky.live).accessibilityHidden(true)
-                    Text("Set up OpenSkyDrive").font(Sky.strong).foregroundStyle(Sky.ink)
-                    Spacer()
-                    Text("Step \(step + 1) of \(Self.steps)").font(Sky.data).foregroundStyle(Sky.ink2)
-                }
-                StopsLine(step: step, count: Self.steps).accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: Sky.Space.m) {
+            HStack {
+                Text(step == 0 ? "Set up access" : "Choose a model")
+                    .font(.system(size: 21, weight: .semibold)).foregroundStyle(Sky.ink)
+                Spacer()
+                Text("\(step + 1) / \(Self.steps)").font(Sky.data).foregroundStyle(Sky.ink2)
             }
-            .padding(Sky.Space.m)
-            .skyCard()
+            ProgressView(value: Double(step + 1), total: Double(Self.steps)).tint(Sky.live)
             ScrollView {
                 Group {
                     switch step {
@@ -48,11 +44,17 @@ struct OnboardingView: View {
     private var buttons: some View {
         HStack(spacing: Sky.Space.s) {
             if step > 0 { Button("Back") { state.onboardingStep = step - 1 }}
+            if step == 0 {
+                let count = state.permissions.granted.count
+                Label("\(count) of \(PermissionsModel.Kind.allCases.count) allowed",
+                      systemImage: state.permissions.missing ? "lock.shield" : "checkmark.circle.fill")
+                    .font(Sky.body).foregroundStyle(Sky.live)
+            }
             Spacer()
             if step == 0 {
                 main("Continue") { state.onboardingStep = 1 }
             } else {
-                main("Finish") {
+                main("Get started") {
                     state.onboarded = true
                     state.onboardingStep = 0
                     finish()
@@ -72,45 +74,6 @@ struct OnboardingView: View {
     }
 }
 
-/// The Line across the top with one stop per screen: lit behind you, dots ahead.
-private struct StopsLine: View {
-    let step: Int
-    let count: Int
-
-    var body: some View {
-        GeometryReader { area in
-            let dot: CGFloat = 7
-            SkyLine(.progress(Double(step) / Double(count - 1)), color: Sky.live)
-                .frame(height: 3)
-                .frame(maxHeight: .infinity)
-            ForEach(0..<count, id: \.self) { i in
-                Circle().fill(i <= step ? Sky.live : Sky.panel)
-                    .overlay { if i > step { Circle().strokeBorder(Sky.wave, lineWidth: Sky.lineWidth) } }
-                    .frame(width: dot, height: dot)
-                    .padding(3)
-                    .background(Sky.panel)
-                    .position(x: dot / 2 + (area.size.width - dot) * CGFloat(i) / CGFloat(count - 1), y: area.size.height / 2)
-            }
-        }
-        .frame(height: Sky.Space.m)
-        .accessibilityElement()
-        .accessibilityLabel("Step \(step + 1) of \(count)")
-    }
-}
-
-/// A heading with one line under it.
-private struct Heading: View {
-    let title: String
-    let text: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Sky.Space.xs) {
-            Text(title).font(Sky.title).foregroundStyle(Sky.ink).accessibilityAddTraits(.isHeader)
-            Text(text).font(Sky.body).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-}
-
 // MARK: - Permissions
 
 private struct PermissionsStep: View {
@@ -118,22 +81,27 @@ private struct PermissionsStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) {
-            Heading(title: "Get help right on your screen",
-                    text: "OpenSkyDrive can point to things, answer questions, and act on your request.")
+            Text(state.permissions.missing
+                 ? "Choose Allow, then turn on OpenSkyDrive in macOS if prompted. You can change access later in Settings."
+                 : "All permissions are on. You can change them in System Settings under Privacy & Security.")
+                .font(Sky.body).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
             VStack(spacing: Sky.Space.s) {
                 ForEach(PermissionsModel.Kind.allCases) { kind in
                     PermissionRow(kind: kind, permissions: state.permissions)
                     if kind != PermissionsModel.Kind.allCases.last { Hairline() }
                 }
-                if !state.permissions.granted.contains(.accessibility) || !state.permissions.granted.contains(.screen) {
+                if PermissionsModel.canRelaunch && (!state.permissions.granted.contains(.accessibility) || !state.permissions.granted.contains(.screen)) {
                     Hairline()
-                    PermissionRescueRow()
+                    DisclosureGroup("Can’t find the app or still waiting for access?") {
+                        PermissionRescueRow().padding(.top, Sky.Space.s)
+                    }
+                    .font(Sky.body)
                 }
             }
             .padding(Sky.Space.m)
             .skyCard()
             if state.voice.modelState == .idle, !state.voiceOnDisk {
-                SettingRow(title: "Voice input", note: "Download speech recognition for this Mac.") {
+                SettingRow(title: "Voice input", note: "Optional. Download speech recognition to speak instead of typing.") {
                     Button("Download") { state.prepareVoice() }
                 }
                 .padding(Sky.Space.m)
@@ -162,8 +130,8 @@ private struct BrainStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) {
-            Heading(title: "Connect a model",
-                    text: "OpenSkyDrive can send your request and screen images to the model you choose.")
+            Text("Cloud models can receive requests and screenshots. You can also connect later in Settings → Models.")
+                .font(Sky.body).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
             SkySegments("Model connection", selection: Binding(get: { choice }, set: select),
                         options: [(.chatGPT, "ChatGPT"), (.claude, "Claude"), (.other, "API key or local")])
             VStack(alignment: .leading, spacing: Sky.Space.m) {
@@ -182,8 +150,8 @@ private struct BrainStep: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .skyCard()
             Label {
-                RowLabel(title: "Try “Circle the search button”",
-                         note: "Open the menu bar panel to type, or use \(state.shortcut.text) to speak.")
+                RowLabel(title: "Try “Open Calculator”",
+                         note: "Open the menu bar panel to type, or use \(state.shortcut.text) to speak. Press Esc twice to stop.")
             } icon: {
                 Image(systemName: "viewfinder")
                     .foregroundStyle(Sky.live).frame(width: 24)

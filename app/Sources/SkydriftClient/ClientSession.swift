@@ -162,6 +162,7 @@ public final class ClientSession {
             guard let self, interrupts else { return false }
             return self.busy || !self.executor.held.isEmpty
         }
+        t.planning = { [weak self] in interrupts && self?.working == true }
         t.onDecision = { [weak self] d, input in
             guard d == .killAll || self?.isTakeover(input) == true else { return }
             DispatchQueue.main.async { self?.userInput(d) }
@@ -795,6 +796,7 @@ public final class ClientSession {
         switch d {
         case .ignore: return
         case .interrupt:
+            label = nil
             halt(nack: .userInput)
             overlay?.model.takeOver()
         case .killAll: userStop()
@@ -805,6 +807,7 @@ public final class ClientSession {
     /// off and every callout is gone.
     public func userStop() {
         stopped = true
+        label = nil
         halt(nack: .escape)
         stopVoice?()
         overlay?.model.stopAll()
@@ -833,7 +836,7 @@ public final class ClientSession {
         executor.cancel()
         let released = executor.releaseAll()
         guard let scope else { return }
-        if !ids.isEmpty || scope == .escape || !released.isEmpty {
+        if !ids.isEmpty || scope == .escape || scope == .userInput || !released.isEmpty {
             send(EventType.inputNack, InputNack(scope: scope, cmdIDs: ids, released: released))
             events.log("nack \(scope.rawValue) cmds=\(ids) released=\(released)")
         }

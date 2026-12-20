@@ -24,6 +24,7 @@ from typing import Any
 from PIL import Image, ImageChops
 
 from ..commands import COORDINATE_VERBS, GRID, POINTER, Command, Rejected, grid_to_frame, parse_line
+from ..brain.prompt import OVERLAY_GUIDANCE
 from ..decide.base import Question
 from ..types import Frame, ToolSpec
 from .base import LiveBackend, LiveEvent, Usage
@@ -47,7 +48,7 @@ Tools:
 - say(text): show a short message on screen (for things the user must read).
 - task(op, text): op "delegate" hands long or multi-app jobs to the planner (it works while you keep talking; you get a note when it ends), "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
 
-If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("A B C") mean that exact word."""
+If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("A B C") mean that exact word.""" + "\n" + OVERLAY_GUIDANCE
 
 TOOLS = [
     ToolSpec(

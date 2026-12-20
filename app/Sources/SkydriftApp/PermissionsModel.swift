@@ -11,11 +11,19 @@ final class PermissionsModel: ObservableObject {
         case accessibility = "Accessibility", screen = "Screen Recording", microphone = "Microphone"
         var id: String { rawValue }
 
+        var symbol: String {
+            switch self {
+            case .accessibility: return "cursorarrow.click"
+            case .screen: return "display"
+            case .microphone: return "mic"
+            }
+        }
+
         var reason: String {
             switch self {
             case .accessibility: return "Clicks, types, and scrolls for you."
-            case .screen: return "Sees what you are looking at."
-            case .microphone: return "Hears your requests."
+            case .screen: return "Reads the screen to locate and mark controls."
+            case .microphone: return "Optional for voice. You can always type."
             }
         }
 
@@ -45,13 +53,15 @@ final class PermissionsModel: ObservableObject {
     /// Called with the permissions that were granted or taken away.
     var onChange: ((Set<Kind>) -> Void)?
     private let defaults: UserDefaults
+    private let sample: Bool
     private let helper = PermissionHelperController()
     private var timer: Timer?
     private var viewers = 0
 
-    init(defaults: UserDefaults) {
+    init(defaults: UserDefaults, sample: Bool = false) {
         self.defaults = defaults
-        granted = Self.current()
+        self.sample = sample
+        granted = sample ? [] : Self.current()
     }
 
     var missing: Bool { granted.count < Kind.allCases.count }
@@ -67,6 +77,7 @@ final class PermissionsModel: ObservableObject {
     }
 
     func refresh() {
+        guard !sample else { return }
         let now = Self.current()
         let relaunch = !now.contains(.screen) && asked(.screen) && Self.seesOtherWindows()
         if relaunch != needsRelaunch { needsRelaunch = relaunch }
@@ -93,12 +104,14 @@ final class PermissionsModel: ObservableObject {
         timer = nil
     }
 
-    private func asked(_ kind: Kind) -> Bool { defaults.bool(forKey: "asked.\(kind.rawValue)") }
+    func asked(_ kind: Kind) -> Bool { defaults.bool(forKey: "asked.\(kind.rawValue)") }
 
     /// The macOS prompt the first time, which also lists Skydrift in System
     /// Settings; the exact Settings pane after that, since macOS asks once.
     func allow(_ kind: Kind) {
+        guard !sample else { return }
         let first = kind == .microphone ? Permissions.microphoneStatus == .notDetermined : !asked(kind)
+        objectWillChange.send()
         defaults.set(true, forKey: "asked.\(kind.rawValue)")
         guard first else {
             NSWorkspace.shared.open(kind.pane)
@@ -153,8 +166,11 @@ struct PermissionRow: View {
 
     var body: some View {
         HStack(spacing: Sky.Space.m) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(kind.rawValue).font(Sky.body).foregroundStyle(Sky.ink)
+            Image(systemName: kind.symbol)
+                .font(.system(size: 16, weight: .medium)).foregroundStyle(Sky.live)
+                .frame(width: 24).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Sky.Space.xs) {
+                Text(kind.rawValue).font(Sky.strong).foregroundStyle(Sky.ink)
                 Text(kind.reason).font(Sky.small).foregroundStyle(Sky.ink2)
             }
             Spacer(minLength: 0)
@@ -171,12 +187,14 @@ struct PermissionButton: View {
 
     var body: some View {
         if permissions.granted.contains(kind) {
-            Done("Allowed")
+            Done("Allowed").accessibilityLabel("\(kind.rawValue) allowed")
         } else if kind == .screen, permissions.needsRelaunch, PermissionsModel.canRelaunch {
             Button("Relaunch") { PermissionsModel.relaunch() }
-                .help("macOS applies this permission when Skydrift starts again")
+                .help("macOS applies this permission when OpenSkyDrive starts again")
         } else {
-            Button("Allow") { permissions.allow(kind) }.accessibilityLabel("Allow \(kind.rawValue)")
+            let title = permissions.asked(kind) ? "Open Settings" : "Allow"
+            Button(title) { permissions.allow(kind) }
+                .accessibilityLabel("\(title) for \(kind.rawValue)")
         }
     }
 }

@@ -11,6 +11,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var statusItem: NSStatusItem?
     private var windows: [AppWindow: NSWindow] = [:]
     private var hotkey: Hotkey?
+    private var commandMonitors: [Any] = []
+    private var commandDown: TimeInterval?
+
+    private func watchStopGesture() {
+        let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let handle: (NSEvent) -> Void = { [weak self] event in
+            guard let self else { return }
+            guard event.type == .flagsChanged, [54, 55].contains(event.keyCode) else {
+                commandDown = nil
+                return
+            }
+            let flags = event.modifierFlags.intersection(Shortcut.shortcutFlags)
+            if flags == .command {
+                commandDown = state.canStop || popover.panel.isVisible ? event.timestamp : nil
+                return
+            }
+            defer { commandDown = nil }
+            guard flags.isEmpty, let down = commandDown, event.timestamp - down < 0.45 else { return }
+            if state.canStop { state.turnOff() }
+            if popover.panel.isVisible { popover.close() }
+        }
+        commandMonitors = [
+            NSEvent.addGlobalMonitorForEvents(matching: mask, handler: handle),
+            NSEvent.addLocalMonitorForEvents(matching: mask) { event in
+                handle(event)
+                return event
+            }
+        ].compactMap { $0 }
+    }
     private var changes: Set<AnyCancellable> = []
     private var icon: PillState.Icon?
 
@@ -31,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         state.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.state.syncPill() }.store(in: &changes)
         state.changeShortcut = { [weak self] in self?.register($0) }
         register(state.shortcut)
+        watchStopGesture()
         if state.voiceOnDisk { state.prepareVoice() }
         updateIcon()
 
@@ -91,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// The same items in every state; also on a right click on the pill.
     private func contextMenu() -> NSMenu {
         let menu = NSMenu()
-        let toggle = menu.addItem(withTitle: state.isOn ? "Turn Off" : "Turn On", action: #selector(toggleOn), keyEquivalent: state.shortcut.menuKey)
+        let toggle = menu.addItem(withTitle: state.canStop ? "Stop" : "Start listening", action: #selector(toggleOn), keyEquivalent: state.shortcut.menuKey)
         toggle.keyEquivalentModifierMask = state.shortcut.flags
         menu.addItem(.separator())
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")

@@ -4,7 +4,7 @@ A decision model answers small typed questions ("how risky is this click?", "is 
 
 ## Install the default
 
-`make decider` creates a separate environment (`~/.skydrift/decider-venv`), downloads OpenDecider nano (0.8 GB for the model and 0.8 GB for the software that runs it), and serves it on `http://127.0.0.1:8000`. The first-run screens in the app do the same.
+`make decider` creates a separate environment (`~/.skydrift/decider-venv`), downloads OpenDecider nano (0.8 GB for the model and 0.8 GB for the software that runs it), and serves it on `http://127.0.0.1:8000`. You can also install Nano in Settings → Models. For the optional low-memory profile, follow [MLX setup](local-mlx.md).
 
 - After that, the app starts the model on launch and stops it when you quit. If a server already runs at that address, the app uses it and leaves it running.
 - Until the model runs, the built-in rules answer instead, and nothing waits for it.
@@ -197,7 +197,7 @@ Use the existing OpenDive checkout and Python environment to serve the cached Li
 PYTHONPATH=../opendive ../opendive/.venv/bin/python scripts/serve-kinglet.py
 ```
 
-In **Settings > Model**, select the local decision server and set its address to `http://127.0.0.1:8001?images=1`. For a terminal brain, set `SKYDRIFT_DECIDER='systemone:http://127.0.0.1:8001?images=1'`. Kinglet handles bounded decisions, including questions about screenshots. Keep a planner selected for tasks that need generated command sequences.
+In **Settings > Models**, select the local decision server and set its address to `http://127.0.0.1:8001?images=1`. For a terminal brain, set `SKYDRIFT_DECIDER='systemone:http://127.0.0.1:8001?images=1'`. Kinglet handles bounded decisions, including questions about screenshots. Keep a planner selected for tasks that need generated command sequences.
 
 ### Use Nano and Kinglet together
 

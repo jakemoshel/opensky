@@ -5,12 +5,13 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 command -v uv >/dev/null || { echo "Install uv first." >&2; exit 1; }
 models="$root/.local-models"
+export HF_HUB_CACHE="$models/hub"
 dive="$models/opendive"
 speech="$models/fermion"
 mkdir -p "$models" "$speech"
 if [ ! -d "$dive/.git" ]; then
   git clone https://github.com/sahilmahendrakar/opendive.git "$dive"
-  git -C "$dive" checkout --detach e9e71e0
+  git -C "$dive" checkout --detach e9e71e06c66e8935154cc4015626950b9ede0bd5
 fi
 uv venv --allow-existing --python 3.12 "$dive/.venv"
 uv pip install --python "$dive/.venv/bin/python" -r "$dive/requirements.txt"

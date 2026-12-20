@@ -56,12 +56,14 @@ class FakeProvider:
         if self.first_token_s:
             await asyncio.sleep(self.first_token_s)
         self.timing.mark_headers()
-        for i in range(0, len(text), self.chunk):
-            if self.delay_s:
-                await asyncio.sleep(self.delay_s)
-            self.timing.mark_token()
-            yield text[i : i + self.chunk]
-        self.timing.mark_done()
+        try:
+            for i in range(0, len(text), self.chunk):
+                if self.delay_s:
+                    await asyncio.sleep(self.delay_s)
+                self.timing.mark_token()
+                yield text[i : i + self.chunk]
+        finally:
+            self.timing.mark_done()
 
 
 def create(model: str, config) -> FakeProvider:

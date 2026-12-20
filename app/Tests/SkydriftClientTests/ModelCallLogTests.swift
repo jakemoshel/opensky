@@ -11,7 +11,7 @@ struct ModelCallLogTests {
         {"type":"session","at":1700000000.0}
         {"type":"heard","text":"private transcript"}
         {"type":"model_call_started","t":1,"call_id":"a","location":"cloud","model":"kimi","operation":"plan"}
-        {"type":"model_call","t":2,"call_id":"a","location":"cloud","model":"kimi","operation":"plan","ms":800,"outcome":"ok","images":1,"cached_input_tokens":64,"text":"ignore me"}
+        {"type":"model_call","t":2,"request_number":7,"call_id":"a","location":"cloud","model":"kimi","operation":"plan","ms":800,"outcome":"ok","images":1,"cached_input_tokens":64,"text":"ignore me"}
         {"type":"model_call_started","t":3,"call_id":"b","location":"local","model":"opendive-23m","operation":"speech_timing"}
         {"type":"model_call",
         """
@@ -22,6 +22,8 @@ struct ModelCallLogTests {
 
         #expect(rows.map(\.model) == ["opendive-23m", "kimi"])
         #expect(rows.map(\.location) == [.local, .cloud])
+        #expect(rows[0].groupID == "ungrouped")
+        #expect(rows[1].groupID == "s_a/task-7")
         #expect(rows[0].outcome == nil)
         #expect(rows[1].outcome == "ok")
         #expect(rows[1].cachedInputTokens == 64)

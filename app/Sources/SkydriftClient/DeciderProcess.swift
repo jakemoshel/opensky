@@ -64,6 +64,10 @@ public final class DeciderProcess: @unchecked Sendable {
         var env = ProcessInfo.processInfo.environment
         env["HF_HUB_OFFLINE"] = "1"  // without the model on disk it exits instead of downloading 0.8 GB unasked
         env["PYTHONUNBUFFERED"] = "1"
+        // Right-size Metal heaps for large tensors without changing model precision.
+        if env["PYTORCH_ALLOC_CONF"] == nil {
+            env["PYTORCH_ALLOC_CONF"] = "mps_large_alloc_threshold_mb:10"
+        }
         p.environment = env
         p.standardInput = FileHandle.nullDevice
         FileManager.default.createFile(atPath: logURL.path, contents: nil)

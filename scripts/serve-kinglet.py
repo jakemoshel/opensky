@@ -95,7 +95,12 @@ def main():
     parser.add_argument("--port", type=int, default=8001)
     parser.add_argument("--adapter", help="Path to an OpenDive Kinglet adapter")
     parser.add_argument("--timing-gate", help="Path to the OpenDive 23M timing checkpoint")
+    parser.add_argument("--mlx", action="store_true", help="Use 4-bit MLX decoder layers")
     args = parser.parse_args()
+    if args.mlx and args.adapter:
+        parser.error("MLX weights already include the Kinglet action adapter")
+    # Keep large Metal tensors out of PyTorch's default 1 GiB heaps.
+    os.environ.setdefault("PYTORCH_ALLOC_CONF", "mps_large_alloc_threshold_mb:10")
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ.setdefault("FASTCU_QUERY", "heard")
     from fastcu.models.d1_2b import D1TwoBPicker
@@ -108,6 +113,13 @@ def main():
         server.timing_lock = Lock()
         server.vision_lock = Lock()
         picker.load()
+        if args.mlx:
+            import gc
+            import torch
+            from king_mlx import convert
+            convert(picker.model)
+            gc.collect()
+            torch.mps.empty_cache()
         server.model = picker.model
         server.timing = timing_model(args.timing_gate) if args.timing_gate else None
         # Warm the vision path before advertising readiness.

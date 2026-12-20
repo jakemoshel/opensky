@@ -242,6 +242,11 @@ NEW_WINDOW_MS = 500  # a browser needs this long before a page opens in its new 
 EXPLICIT_SCHEME_RE = re.compile(r"^([a-z][a-z0-9+.-]*):", re.I)
 
 STATIC_SHORTCUTS: list[tuple[re.Pattern[str], list[str]]] = [
+    (re.compile(r"^select all(?: text)?$", re.I), ["cmd", "a"]),
+    (re.compile(r"^redo(?: that| it)?$", re.I), ["cmd", "shift", "z"]),
+    (re.compile(r"^(?:focus|select) (?:the )?address bar$", re.I), ["cmd", "l"]),
+    (re.compile(r"^(?:go to |switch to )?(?:the )?next tab$", re.I), ["ctrl", "tab"]),
+    (re.compile(r"^(?:go to |switch to )?(?:the )?previous tab$", re.I), ["ctrl", "shift", "tab"]),
     (re.compile(r"^(?:open\s+(?:a\s+)?)?new\s+tab$", re.I), ["cmd", "t"]),
     (re.compile(r"^close\s+(?:this\s+|the\s+)?tab$", re.I), ["cmd", "w"]),
     (

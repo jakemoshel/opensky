@@ -557,7 +557,10 @@ class Brain:
         turn_nav_stage = 0
         turn_typed: str | None = None  # typed by the line before; None until the turn has one
 
+        terminal = False
+
         def handle(parsed: list, now: float, ls: float | None) -> None:
+            nonlocal terminal
             nonlocal n_cmds, turn_nav_stage, turn_typed
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
@@ -566,6 +569,8 @@ class Brain:
                     self.print(f"rejected: {p.raw!r} ({p.reason})")
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
                     self._log("rejected", raw=p.raw, reason=p.reason)
+                    continue
+                if terminal and not (p.verb == "say" and is_question(p.args["text"])):
                     continue
                 if p.verb == "wait":
                     pass
@@ -608,6 +613,8 @@ class Brain:
                 assessment = asyncio.create_task(self.gate.assess(p, frame, context))
                 assessments.append(assessment)
                 queue.put_nowait((p, t, assessment))
+                if p.verb == "done":
+                    terminal = True
 
         try:
             async for chunk in stream:
@@ -621,6 +628,18 @@ class Brain:
                 if "\n" in chunk:
                     parsed = parser.feed(chunk)
                     handle(parsed, now, line_start)
+                    if terminal:
+                        # A trailing clarification can supersede done. Never wait for a slow stream tail.
+                        grace = asyncio.timeout(0.1)
+                        try:
+                            async with grace:
+                                async for tail in stream:
+                                    handle(parser.feed(tail), self.clock.now(), line_start)
+                                handle(parser.flush(), self.clock.now(), line_start)
+                        except TimeoutError:
+                            if not grace.expired():
+                                raise
+                        break
                     line_start = now if parser.buffer.strip() else None
                 else:
                     parser.feed(chunk)
@@ -647,7 +666,7 @@ class Brain:
             if cancel_task:
                 cancel_task.cancel()
             aclose = getattr(stream, "aclose", None)
-            if stopped and aclose:
+            if (stopped or terminal) and aclose:
                 try:
                     await aclose()
                 except Exception:

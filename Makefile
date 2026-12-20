@@ -48,7 +48,7 @@ $(PY):
 brain: $(PY)
 	$(CLI) serve
 
-# Everything `make decider` needs, without starting it. The app's first run does the same.
+# Everything `make decider` needs, without starting it. Also available in Settings → Models.
 decider-install: $(PY)
 	$(PY) -m skydrift.decider_install
 

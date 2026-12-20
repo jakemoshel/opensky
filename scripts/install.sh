@@ -48,9 +48,9 @@ step() { printf '\n==> %s\n' "$1"; }
 fail() { printf '\nerror: %s\n' "$1" >&2; exit 1; }
 START=$(date +%s)
 
-[ "$(uname -s)" = Darwin ] || fail "Skydrift runs on macOS only."
+[ "$(uname -s)" = Darwin ] || fail "OpenSkyDrive runs on macOS only."
 MACOS_MAJOR=$(sw_vers -productVersion | cut -d. -f1)
-[ "$MACOS_MAJOR" -ge 14 ] || fail "Skydrift needs macOS 14 or newer (this Mac has $(sw_vers -productVersion))."
+[ "$MACOS_MAJOR" -ge 14 ] || fail "OpenSkyDrive needs macOS 14 or newer (this Mac has $(sw_vers -productVersion))."
 
 # ---------------------------------------------------------------- Python brain
 step "Python brain (.venv)"
@@ -84,13 +84,6 @@ fi
 "$VENV/bin/python" -m skydrift.cli --version >/dev/null || fail "the brain did not import; see the pip output above"
 echo "    brain installed (pinned dependencies)"
 
-# Tell the app where its brain is. Paths only, never keys.
-SUPPORT="$HOME/Library/Application Support/Skydrift"
-mkdir -p "$SUPPORT"
-"$VENV/bin/python" -c 'import json, sys; json.dump({"python": sys.argv[1], "root": sys.argv[2]}, open(sys.argv[3], "w"), indent=2)' \
-  "$VENV/bin/python" "$ROOT" "$SUPPORT/brain.json"
-echo "    recorded in $SUPPORT/brain.json"
-
 # ---------------------------------------------------------------- Swift app
 if [ "$APP_BUILD" = 1 ]; then
   step "OpenSkyDrive.app (Swift)"
@@ -104,6 +97,13 @@ if [ "$APP_BUILD" = 1 ]; then
   fi
   "$ROOT/app/scripts/bundle.sh"
 fi
+
+# Tell the app where its brain is. Paths only, never keys.
+SUPPORT="$HOME/Library/Application Support/Skydrift"
+mkdir -p "$SUPPORT"
+"$VENV/bin/python" -c 'import json, sys; json.dump({"python": sys.argv[1], "root": sys.argv[2]}, open(sys.argv[3], "w"), indent=2)' \
+  "$VENV/bin/python" "$ROOT" "$SUPPORT/brain.json"
+echo "    recorded in $SUPPORT/brain.json"
 
 # ---------------------------------------------------------------- done
 END=$(date +%s)

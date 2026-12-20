@@ -21,42 +21,42 @@ extension NSColor {
 /// OpenSkyDrive's shared native interface and overlay tokens.
 ///
 /// Neutrals carry the interface and a light sky blue, anchored on #D6ECFB and
-/// #6DB3E3, is the only accent. State is told by the Line's shape and by words.
+/// #38BDF8, is the only accent. State is told by the Line's shape and by words.
 /// Red marks failures and deletion. Green marks completed calls and reachable local servers.
 public enum Sky {
-    public static let panel = Color(light: 0xF6F7F9, dark: 0x101216)
-    public static let ink = Color(light: 0x171A20, dark: 0xF1F3F7)
-    public static let ink2 = Color(light: 0x505965, dark: 0xA9B1BE)
-    public static let live = Color(light: 0x17598A, dark: 0x8CCBF2)
+    public static let panel = Color(light: 0xF6F7F8, dark: 0x111316)
+    public static let ink = Color(light: 0x17191C, dark: 0xF8FAFC)
+    public static let ink2 = Color(light: 0x50555D, dark: 0xB1B7C0)
+    public static let live = Color(light: 0x005C80, dark: 0x38BDF8)
     public static let delete = Color(light: 0xA32A24, dark: 0xF58A7E)
     /// A dot next to words that say the same, never text.
-    public static let running = Color(light: 0x2A855C, dark: 0x3FCF8E)
+    public static let running = Color(light: 0x005C80, dark: 0x38BDF8)
     /// Text on a `live` or `delete` fill.
-    public static let onFill = Color(light: 0xFFFFFF, dark: 0x0B1620)
+    public static let onFill = Color(light: 0xFFFFFF, dark: 0x111316)
     /// Cards and fields that sit on `panel`.
-    public static let raised = Color(light: 0xFFFFFF, dark: 0x191C22)
+    public static let raised = Color(light: 0xFFFFFF, dark: 0x1D2024)
 
     /// The Line's own tones, never used for text: its body, and its peak.
-    public static let wave = Color(light: 0x6DB3E3, dark: 0x6DB3E3)
-    public static let crest = Color(light: 0x17598A, dark: 0xD6ECFB)
+    public static let wave = Color(light: 0x38BDF8, dark: 0x38BDF8)
+    public static let crest = Color(light: 0x005C80, dark: 0xD6ECFB)
 
     /// Borders and dividers: `ink` at 12%, or 45% with Increase Contrast.
     public static func hairline(increasedContrast: Bool) -> Color {
-        Color(light: 0x171A20, dark: 0xF1F3F7, lightAlpha: increasedContrast ? 0.45 : 0.12,
+        Color(light: 0x17191C, dark: 0xF8FAFC, lightAlpha: increasedContrast ? 0.45 : 0.12,
               darkAlpha: increasedContrast ? 0.45 : 0.12)
     }
 
     /// The resting fill of round buttons and segmented tracks.
-    public static let quiet = Color(light: 0x171A20, dark: 0xF1F3F7, lightAlpha: 0.06, darkAlpha: 0.09)
+    public static let quiet = Color(light: 0x17191C, dark: 0xF8FAFC, lightAlpha: 0.06, darkAlpha: 0.09)
     /// The fill of a selected segment, a sidebar row or a lit button, under `ink` or `live`.
-    public static let selected = Color(light: 0x6DB3E3, dark: 0x6DB3E3, lightAlpha: 0.26, darkAlpha: 0.26)
+    public static let selected = Color(light: 0x38BDF8, dark: 0x38BDF8, lightAlpha: 0.26, darkAlpha: 0.26)
 
     /// Callouts and answer cards sit on other apps, so their colors ignore the appearance.
     public static let captionPanel = Color(nsColor: NSColor(hex: 0x15171D))
-    public static let captionInk = Color(nsColor: NSColor(hex: 0xF1F3F7))
+    public static let captionInk = Color(nsColor: NSColor(hex: 0xF8FAFC))
     /// Notes beside marked words: light, like a paper slip, on light and dark pages alike.
     public static let notePanel = Color(nsColor: NSColor(hex: 0xEAF5FD))
-    public static let noteInk = Color(nsColor: NSColor(hex: 0x171A20))
+    public static let noteInk = Color(nsColor: NSColor(hex: 0x17191C))
     /// Subtle edge on dark overlay cards (`AnswerCard`, `CaptionView`), stronger with Increase Contrast.
     public static func captionBorder(increasedContrast: Bool = false) -> Color {
         Color(nsColor: NSColor(hex: 0xFFFFFF, alpha: increasedContrast ? 0.45 : 0.14))
@@ -80,7 +80,7 @@ public enum Sky {
     public static let lineWidth: CGFloat = 1.5
 
     public enum Radius {
-        public static let panel: CGFloat = 12, control: CGFloat = 7
+        public static let panel: CGFloat = 16, control: CGFloat = 8
     }
 
     public enum Space {
@@ -127,7 +127,7 @@ public enum OverlayColor: String, CaseIterable, Identifiable, Sendable {
 
     public var hex: UInt32 {
         switch self {
-        case .cyan: return 0x8CCBF2
+        case .cyan: return 0x38BDF8
         case .emerald: return 0x3FCF8E
         case .amber: return 0xF0B83A
         case .rose: return 0xFF7C93

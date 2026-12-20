@@ -12,6 +12,15 @@ struct LogsPane: View {
         entries.filter { location == nil || $0.location == location }
     }
 
+    private var groups: [TaskTrace] {
+        let grouped = Dictionary(grouping: entries, by: \.groupID)
+        var seen = Set<String>()
+        return visible.compactMap { entry in
+            guard seen.insert(entry.groupID).inserted, let calls = grouped[entry.groupID] else { return nil }
+            return TaskTrace(id: entry.groupID, calls: Array(calls.reversed()))
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) {
             HStack {
@@ -25,18 +34,28 @@ struct LogsPane: View {
             if failed {
                 message("Model logs are unavailable", "OpenSkyDrive will retry while this view is open.", "exclamationmark.circle")
             } else if !loaded {
-                ProgressView().controlSize(.small).accessibilityLabel("Loading model calls")
+                ProgressView().controlSize(.small).accessibilityLabel("Loading activity")
             } else if visible.isEmpty {
-                message("No \(location.map { $0.rawValue + " " } ?? "")model calls",
-                        "Calls appear here as OpenSkyDrive uses a model.", "list.bullet.rectangle")
+                message("No \(location.map { $0.rawValue + " " } ?? "")activity",
+                        "Run a task to see its steps.", "list.bullet.rectangle")
             } else {
-                LazyVStack(spacing: 0) {
-                    ForEach(visible) { entry in
-                        if entry.id != visible.first?.id { Hairline() }
-                        ModelCallRow(entry: entry)
+                LazyVStack(spacing: 12) {
+                    ForEach(groups) { group in
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack {
+                                Text(group.title).font(Sky.strong)
+                                Spacer()
+                                Text(group.route).font(Sky.small).foregroundStyle(Sky.ink2)
+                            }
+                            .padding(12).background(Sky.quiet)
+                            ForEach(group.calls.filter { location == nil || $0.location == location }) { entry in
+                                Hairline()
+                                ModelCallRow(entry: entry)
+                            }
+                        }
+                        .skyCard()
                     }
                 }
-                .skyCard()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -57,7 +76,7 @@ struct LogsPane: View {
                     failed = true
                 }
                 loaded = true
-                try? await Task.sleep(for: .seconds(3))
+                try? await Task.sleep(for: .seconds(1))
             }
         }
     }
@@ -71,6 +90,24 @@ struct LogsPane: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Sky.Space.l)
         .skyCard()
+    }
+}
+
+private struct TaskTrace: Identifiable {
+    let id: String
+    let calls: [ModelCallLog.Entry]
+
+    var title: String {
+        guard let number = calls.first?.requestNumber else { return "Other activity" }
+        let start = calls.first?.date?.formatted(date: .omitted, time: .standard) ?? ""
+        return "Task \(number) · \(start)"
+    }
+
+    var route: String {
+        guard id != "ungrouped" else { return "" }
+        var stages: [String] = []
+        for call in calls where stages.last != call.location.title { stages.append(call.location.title) }
+        return stages.joined(separator: " → ")
     }
 }
 

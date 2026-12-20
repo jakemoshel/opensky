@@ -1,16 +1,62 @@
-# OpenSky
+# Set up OpenSkyDrive for a Mac user
 
-OpenSky is the macOS interface for a local voice-and-screen agent. The Swift app captures speech and screen frames. The Python brain routes intent, checks commands and emits screen annotations. Keep routing and timing inside the existing task and action entry points.
+OpenSkyDrive is a menu bar app for voice control and on-screen guidance. Swift handles permissions, speech, screen capture, Accessibility and overlays. The Python service handles planning, routing and safety checks. Some internal names still use Skydrift.
 
-## Build and verify
+## 1. Check the Mac and the checkout
 
-- On Apple Silicon with macOS 14 or later, install Apple's Command Line Tools, Git and Python 3.11+ or uv. From a local clone run `make app`, then launch `app/build/OpenSky.app`.
-- Start with `make brain-only` for Python work. Run `.venv/bin/python -m pytest -q` and `swift test --package-path app` for verification. A short local path avoids fixture shebang issues.
-- The source build is not notarized. Have the user grant Microphone, Screen Recording and Accessibility, and enter their own model key. Avoid changing global Gatekeeper settings.
-- For optional Phonon, the OpenDive timing gate and Kinglet, follow [decision-model setup](docs/decision-models.md#use-nano-and-kinglet-together). Keep model weights, API keys, local settings, and model transcripts out of the repository.
-- For early execution changes, verify model wait/ready responses, cancellation, stale-frame rejection, and that the final transcript does not replay a drawing.
+Run these in the repo root. If you still need the source, clone https://github.com/jakemoshel/opensky.git into a stable, space-free local path outside synced folders. Do not replace a working checkout.
 
-## Language boundaries
+```sh
+uname -m
+sw_vers -productVersion
+xcode-select -p
+swift --version
+git status --short
+command -v uv || python3 --version
+```
 
-- The JSON Render overlay uses TypeScript. Keep model output constrained to its existing catalog.
-- Swift owns the macOS capture, Accessibility, shortcuts, and overlay windows. Python owns the model workers and task routing. Keep these boundaries when improving the UI or latency. Consider Rust only for an isolated bottleneck after profiling identifies it.
+Use Apple Silicon, macOS 14 or newer, Swift 6, Git and either uv or Python 3.11+. If developer tools are missing, run `xcode-select --install` and let the user finish Apple's installer. Use uv for the optional MLX profile.
+
+Check whether OpenSkyDrive is already running and whether `~/Library/Application Support/Skydrift/brain.json` exists. Both `make app` and `make brain-only` register the current checkout in that file. If it points elsewhere, preserve the working install and confirm which checkout should own the service before switching it. For an isolated build use `SKYDRIFT_SIGN_ID=- app/scripts/bundle.sh` from the root. That builds only the app. It leaves the service registration alone.
+
+## 2. Build and launch
+
+```sh
+make app
+codesign --verify --deep --strict app/build/OpenSkyDrive.app
+.venv/bin/python -m skydrift.cli --version
+open app/build/OpenSkyDrive.app
+```
+
+The first source build may ask for a local signing certificate. The user handles Keychain prompts. Keep the checkout and its virtual environment in place. The source build needs them on the next launch. Never disable Gatekeeper, reset privacy grants, or grant access through automation.
+
+## 3. Hand the permission prompts to the user
+
+Explain one permission at a time. On the first setup screen, choose **Allow** for the features the user wants. The user must approve the prompts in macOS.
+
+| Permission | What it enables | If declined |
+| --- | --- | --- |
+| Accessibility | Find controls, click, scroll and type | Desktop actions are limited |
+| Screen Recording | Read screen content and place visual guidance | Screenshot-based guidance is limited |
+| Microphone | Speak requests | Type in the menu bar panel instead |
+
+If a prompt was dismissed, use **Open Settings** beside that permission. In System Settings → Privacy & Security, enable the exact app that was launched. If missing, reveal the bundle with **Show in Finder** and add it where macOS offers a plus button. Follow the macOS relaunch prompt. Recheck **Permissions…** from the app menu. Do not quit an active task without the user's consent.
+
+Download speech recognition if voice is wanted. On the second screen the user chooses a planner and enters credentials privately. Cloud providers can receive requests and screenshots. Do not collect credentials in chat, shell history, config commits or logs. The user can finish setup and choose a planner later in Settings → Models.
+
+## 4. Verify a first task
+
+Run `make doctor` locally. The terminal's grants may differ from the app's grants. Check the app's own permission rows. With the user's consent, try typing “Open Calculator” in the menu bar panel, then “Circle the black box” with a clear target visible. Confirm the mark appears without clicking it. Esc twice stops an active task. Check Settings → Model Logs for the route and duration. Do not paste private screen data or transcripts in issues.
+
+Optional accelerated decisions are described in [local MLX setup](docs/local-mlx.md). Ask before large downloads. Start the two servers before the app, verify both health responses and preserve existing config keys. These models handle bounded decisions. A planner is still needed for free-form work.
+
+## 5. Troubleshoot and hand back
+
+- If the service fails after a move, rebuild from the intended checkout and verify the registered root and Python executable.
+- If ports 8000 or 8001 are occupied, identify their owners. Reuse compatible servers or coordinate with the user. Do not kill unrelated listeners.
+- If test fixture scripts report “No such file or directory”, check for spaces in the Python shebang. Run the tests from a short local path.
+- Report the app path, verification results, outstanding user prompts, optional downloads and how to stop anything you started.
+
+## Development checks
+
+Run `make test-python` and `app/scripts/test.sh`. Follow [DESIGN.md](DESIGN.md) and keep JSON Render output inside the existing TypeScript catalog. Keep routing and timing in the established task and action entry points. For early execution, verify wait and ready decisions, cancellation, stale-frame rejection and no duplicate drawing on the final transcript. Preserve safety checks. Keep model weights, user settings, captures, keys and transcripts out of Git.

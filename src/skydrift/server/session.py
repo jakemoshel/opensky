@@ -49,7 +49,7 @@ from ..safety.gate import is_browser_app
 from ..safety.request import is_ai_chat_app, message_for_here, shows_canvas
 from ..tasks import TaskStore
 from ..types import Frame
-from ..telemetry import model_call
+from ..telemetry import model_call, request_number
 from .dispatch import (
     APP_NOT_INSTALLED,
     MISSED_CLICK,
@@ -329,6 +329,8 @@ class Session:
         self.guard_stopped = False
         self.telemetry = None  # also set by the bench for planner runs
         self.generation = 0
+        self.request_count = 0
+        self.preview_request = None
         self.paused_task = None  # 1-slot resume memory for interrupted tasks
         self.bound_pid = None  # utterance-bound app PID from client
         self.fastpath = FastPath()
@@ -625,6 +627,21 @@ class Session:
         d = event["data"]
         if not isinstance(d, dict):
             raise ValueError("invalid event data")
+        kind = event["type"]
+        if kind not in {"input.text.preview", "input.text.append", "input.text.final"}:
+            return await self._dispatch_input(event, d)
+        if kind == "input.text.append" or self.preview_request is None:
+            self.request_count += 1
+            self.preview_request = self.request_count
+        token = request_number.set(self.preview_request)
+        if kind != "input.text.preview" or not d.get("text"):
+            self.preview_request = None
+        try:
+            return await self._dispatch_input(event, d)
+        finally:
+            request_number.reset(token)
+
+    async def _dispatch_input(self, event, d):
         match event["type"]:
             case "media.frame.meta":
                 if type(d["seq"]) is not int or ("display" in d and display_id(d["display"]) is None):
@@ -1100,6 +1117,7 @@ class Session:
         self._queued_utterance = {
             **data,
             "generation": self.generation,
+            "request_number": request_number.get(),
             "explicit": explicit,
             "arrived_at": self.clock.now(),
         }
@@ -1119,7 +1137,11 @@ class Session:
                 gen = item["generation"]
                 if gen != self.generation:
                     continue
-                step = asyncio.create_task(self._process_utterance(item, gen))
+                token = request_number.set(item.get("request_number"))
+                try:
+                    step = asyncio.create_task(self._process_utterance(item, gen))
+                finally:
+                    request_number.reset(token)
                 self._active_utterance_step = step
                 try:
                     await step
@@ -1170,7 +1192,10 @@ class Session:
                     if not verdict.reason.endswith("(not confirmed)"):
                         await self._command_failed(cmd, f"blocked for safety ({verdict.reason})")
                     break
+                started = self.clock.now()
                 res = await sink.execute(cmd, frame)
+                self.log("local_action", location="local", model="Built-in action", operation=cmd.verb,
+                         outcome="error" if res.error else "ok", ms=round((self.clock.now() - started) * 1000, 1))
                 if res.error:
                     outcomes.append(f"{cmd.raw} (error: {res.error})")
                     # A missing app or split view goes to the planner instead (_process_utterance),
@@ -1420,6 +1445,8 @@ class Session:
                 element = await choose_element(decider, target, elements, timeout_s=0.35)
                 source = "local text"
         if element is None and gen == self.generation and (vision := self.vision_decider()) is not None:
+            if self.telemetry:
+                vision = LoggedDecider(vision, self.log)
             element = await choose_element(vision, target, elements, timeout_s=1.5, frame=frame)
             source = "local vision"
         newest = self.ring.newest()

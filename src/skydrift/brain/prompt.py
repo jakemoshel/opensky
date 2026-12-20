@@ -3,6 +3,11 @@ from __future__ import annotations
 
 from ..types import Frame
 
+OVERLAY_GUIDANCE = """When a visible detail helps answer a question, mark it even if the user didn't ask you to draw.
+For example, circle the control that fixes an error or box the two values being compared. Keep labels short and clear of the target.
+Use the latest frame. Skip marks for ordinary actions, off-screen or uncertain targets, or when the user wants text only.
+A mark never authorizes a click. Avoid repeating a mark already shown for this request."""
+
 SYSTEM_PROMPT = """You are Skydrift, an agent that operates a macOS computer for the user by emitting short command lines. Each line is executed the moment you finish writing it, while you keep writing.
 
 Reply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.
@@ -90,7 +95,7 @@ def system_prompt(space: str = "pixels", *, pointer: bool = False) -> str:
     pointer: add the `point "..."` line. Its instruction carries no
     coordinates, so it reads the same in every space.
     """
-    prompt = SYSTEM_PROMPT
+    prompt = SYSTEM_PROMPT + "\n" + OVERLAY_GUIDANCE
     if space == "norm1000":
         prompt = prompt.replace("coordinates are pixels in the attached screenshot, origin top-left", GRID_NOTE)
     return prompt + (POINT_PROMPT if pointer else "")

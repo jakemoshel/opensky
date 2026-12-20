@@ -135,7 +135,7 @@ final class AppState: ObservableObject {
     init(defaults: UserDefaults = .standard, history: HistoryStore? = .standard) {
         self.defaults = defaults
         self.history = history
-        permissions = PermissionsModel(defaults: defaults)
+        permissions = PermissionsModel(defaults: defaults, sample: history == nil)
         deciderInstaller = history == nil ? DeciderInstaller(python: { nil }, weights: URL(fileURLWithPath: "/nowhere")) : DeciderInstaller()
         func stored<T: RawRepresentable>(_ key: String, _ fallback: T) -> T where T.RawValue == String {
             defaults.string(forKey: key).flatMap(T.init(rawValue:)) ?? fallback

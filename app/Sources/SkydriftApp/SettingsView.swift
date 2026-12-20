@@ -26,26 +26,19 @@ struct SettingsView: View {
     var openHistory: () -> Void = {}
 
     var body: some View {
-        NavigationSplitView(columnVisibility: .constant(.all)) {
-            SettingsSidebar(pane: $state.settingsPane)
-                .toolbar(removing: .sidebarToggle)
-                .navigationSplitViewColumnWidth(min: 184, ideal: 184, max: 184)
-        } detail: {
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: Sky.Space.xs) {
-                    Label(state.settingsPane.rawValue, systemImage: state.settingsPane.symbol)
-                        .font(Sky.title).foregroundStyle(Sky.ink)
-                        .accessibilityAddTraits(.isHeader)
-                    if state.settingsPane == .logs {
-                        Text("On-device records of local and cloud model calls.")
-                            .font(Sky.small).foregroundStyle(Sky.ink2)
-                    }
+        VStack(spacing: 0) {
+            Picker("Settings", selection: $state.settingsPane) {
+                ForEach(Pane.allCases) { pane in
+                    Text(pane == .logs ? "Activity" : pane.rawValue).tag(pane)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Sky.Space.xl)
-                .padding(.vertical, Sky.Space.m)
-                .background(Sky.raised)
-                Hairline()
+            }
+            .pickerStyle(.segmented).labelsHidden().padding(16)
+            Hairline()
+            VStack(alignment: .leading, spacing: 0) {
+                Text(state.settingsPane == .logs ? "Task activity" : state.settingsPane.rawValue)
+                    .font(.system(size: 23, weight: .semibold))
+                    .foregroundStyle(Sky.ink).accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 20).padding(.top, 16)
                 ScrollView {
                     VStack(spacing: Sky.Space.m) {
                         switch state.settingsPane {
@@ -64,7 +57,7 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Sky.panel)
         }
-        .navigationSplitViewStyle(.balanced)
+        .background(Sky.raised)
         .font(Sky.body)
         .tint(Sky.live)
         .buttonStyle(SkyButton())
@@ -74,56 +67,6 @@ struct SettingsView: View {
             state.refreshAccount()
         }
         .onDisappear { state.permissions.unwatch() }
-    }
-}
-
-/// The list of panes. Drawn here because the system's selection takes the
-/// accent color of the Mac.
-private struct SettingsSidebar: View {
-    @Binding var pane: SettingsView.Pane
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Settings").font(Sky.strong).foregroundStyle(Sky.ink2)
-                .padding(.leading, Sky.Space.s).padding(.bottom, Sky.Space.s)
-                .accessibilityAddTraits(.isHeader)
-            ForEach(SettingsView.Pane.allCases) { item in
-                let on = item == pane
-                Button { pane = item } label: {
-                    HStack(spacing: Sky.Space.s) {
-                        Image(systemName: item.symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(on ? Sky.live : Sky.ink2).frame(width: 20)
-                        Text(item.rawValue).font(on ? Sky.strong : Sky.body).foregroundStyle(Sky.ink).lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, Sky.Space.s)
-                    .frame(height: 30)
-                    .background { if on { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.selected) } }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(Pressable())
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 10)
-        .padding(.top, Sky.Space.m)
-        .background { Sky.raised.ignoresSafeArea() }
-        .focusable()
-        .focusEffectDisabled()
-        .focused($focused)
-        .onAppear { focused = true }
-        .onMoveCommand(perform: move)
-    }
-
-    private func move(_ direction: MoveCommandDirection) {
-        let all = SettingsView.Pane.allCases
-        guard let i = all.firstIndex(of: pane) else { return }
-        switch direction {
-        case .up: pane = all[max(0, i - 1)]
-        case .down: pane = all[min(all.count - 1, i + 1)]
-        default: break
-        }
     }
 }
 
@@ -337,7 +280,7 @@ private struct OverlayPane: View {
     @State private var server = ""
     @State private var showsAdvanced = false
 
-    private static let decisionDocs = URL(string: "https://github.com/Heman10x-NGU/skydrift-openskydive/blob/main/docs/decision-models.md")!
+    private static let decisionDocs = URL(string: "https://github.com/jakemoshel/opensky/blob/main/docs/decision-models.md")!
 
     var body: some View {
         Card {

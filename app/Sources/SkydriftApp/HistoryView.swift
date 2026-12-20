@@ -31,7 +31,8 @@ struct HistoryView: View {
                 }
             }
             .searchable(text: $query, placement: .sidebar, prompt: "Search tasks")
-            .navigationSplitViewColumnWidth(230)
+            .navigationTitle("Tasks")
+            .navigationSplitViewColumnWidth(min: 200, ideal: 250)
         } detail: {
             if let task = filtered.first(where: { $0.id == selection }) ?? filtered.first {
                 detail(task)
@@ -65,8 +66,14 @@ struct HistoryView: View {
         let longest = max(1, t.steps.map(\.totalMs).max() ?? 1)
         return ScrollView {
             VStack(alignment: .leading, spacing: Sky.Space.m) {
-                Text(t.title).font(Sky.title).foregroundStyle(Sky.ink)
-                Text("\(Self.day(t.started)) \(t.started.formatted(date: .omitted, time: .shortened)), \(t.mode), \(t.steps.count) actions\(t.duration.map { ", " + Self.seconds($0) } ?? "")")
+                HStack {
+                    Label(t.state.capitalized, systemImage: t.state == "done" ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(Sky.live).font(Sky.strong)
+                    Spacer()
+                    Text(t.mode.capitalized).font(Sky.data).foregroundStyle(Sky.ink2)
+                }
+                Text(t.title).font(.system(size: 22, weight: .semibold)).foregroundStyle(Sky.ink)
+                Text("\(Self.day(t.started)) \(t.started.formatted(date: .omitted, time: .shortened)), \(t.steps.count) actions\(t.duration.map { ", " + Self.seconds($0) } ?? "")")
                     .font(Sky.small).foregroundStyle(Sky.ink2)
                 if !t.notes.isEmpty { Text(t.notes.joined(separator: " ")).font(Sky.body).foregroundStyle(Sky.ink).textSelection(.enabled) }
                 if !t.steps.isEmpty {

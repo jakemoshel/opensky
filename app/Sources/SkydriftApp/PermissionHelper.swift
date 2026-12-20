@@ -10,10 +10,10 @@ struct PermissionRescueRow: View {
                 Button("Show in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
                 }
-                .help("Find the installed Skydrift app to add in System Settings")
+                .help("Find the installed OpenSkyDrive app to add in System Settings")
                 Spacer(minLength: 0)
-                Button("Reopen Skydrift") { PermissionsModel.relaunch() }
-                    .help("Restart Skydrift so it can read the current macOS permissions")
+                Button("Reopen OpenSkyDrive") { PermissionsModel.relaunch() }
+                    .help("Restart OpenSkyDrive so it can read the current macOS permissions")
             }
         }
     }
@@ -36,7 +36,7 @@ final class PermissionHelperController {
         self.dismissAt = nil
         let view = PermissionHelperView(kind: kind, permissions: permissions, close: { [weak self] in self?.hide() })
         let host = NSHostingView(rootView: view)
-        let size = CGSize(width: 340, height: PermissionsModel.canRelaunch ? 150 : 104)
+        let size = CGSize(width: 376, height: PermissionsModel.canRelaunch ? 150 : 104)
         host.frame = CGRect(origin: .zero, size: size)
 
         let p: NSPanel
@@ -138,9 +138,11 @@ private struct PermissionHelperView: View {
                 .accessibilityLabel("Close permission helper")
             }
             if !allowed {
+                Text("Turn on OpenSkyDrive in the list. If it’s missing, use + to add the app from Finder.")
+                    .font(Sky.body).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
                 PermissionRescueRow()
             } else {
-                Text("Skydrift is ready to use \(kind.rawValue).").font(Sky.small).foregroundStyle(Sky.ink2)
+                Text("OpenSkyDrive is ready to use \(kind.rawValue).").font(Sky.small).foregroundStyle(Sky.ink2)
             }
         }
         .padding(Sky.Space.m)

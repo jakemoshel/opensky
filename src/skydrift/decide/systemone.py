@@ -72,6 +72,7 @@ class SystemOneDecider:
         response = await self.send(body)
         response.raise_for_status()
         reply = response.json()
+        self.reported_model = reply.get("model")
         result = answers(questions, wire_answers(reply), self.name, start)
         for question, answer in zip(questions, result):
             if question.name == "risk":
