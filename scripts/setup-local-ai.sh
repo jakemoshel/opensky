@@ -7,7 +7,11 @@ command -v uv >/dev/null || { echo "Install uv first." >&2; exit 1; }
 models="$root/.local-models"
 export HF_HUB_CACHE="$models/hub"
 dive="$models/opendive"
-speech="$models/fermion"
+voice_models="$HOME/Library/Application Support/Skydrift/models"
+if [ -L "$voice_models" ] && [ ! -e "$voice_models" ]; then
+  rm "$voice_models"
+fi
+speech="$voice_models/fermion"
 mkdir -p "$models" "$speech"
 if [ ! -d "$dive/.git" ]; then
   git clone https://github.com/sahilmahendrakar/opendive.git "$dive"
@@ -41,18 +45,19 @@ small = pair(DEFAULT_PAIR)["small_ckpt"]
 repo, revision = small_backbone(str(root / small / "best/config.yaml"))
 snapshot_download(repo, revision=revision)
 PY
-"$speech/.venv/bin/python" - "$root" "$speech" <<'PY'
+cp "$root/src/skydrift/phonon_worker.py" "$speech/phonon_worker.py"
+"$speech/.venv/bin/python" - "$voice_models" "$speech" <<'PY'
 import json, sys
 from pathlib import Path
-root, speech = map(Path, sys.argv[1:])
-models = Path.home() / "Library/Application Support/Skydrift/models"
-models.mkdir(parents=True, exist_ok=True)
+
+models, speech = map(Path, sys.argv[1:])
 manifest = models / "phonon-nano.json"
-if not manifest.exists():
-    manifest.write_text(json.dumps({
-        "python": str(speech / ".venv/bin/python"),
-        "worker": str(root / "src/skydrift/phonon_worker.py"),
-        "model": str(speech),
-    }, indent=2) + "\n")
+pending = manifest.with_suffix(".json.tmp")
+pending.write_text(json.dumps({
+    "python": str(speech / ".venv/bin/python"),
+    "worker": str(speech / "phonon_worker.py"),
+    "model": str(speech),
+}, indent=2) + "\n")
+pending.replace(manifest)
 PY
 echo "Models ready. Run scripts/run-local-ai.sh in a separate terminal and set the loopback endpoints in docs/decision-models.md."

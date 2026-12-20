@@ -25,6 +25,7 @@ from ..commands import GRID, MUTATING, NORM1000, Command, LineParser, Rejected, 
 from ..decide import base as dq
 from ..decide.base import Decider
 from ..live.resolve import _sanitize_text
+from ..providers import DisabledPlanner
 from ..providers.base import Message, Provider
 from ..safety.gate import SafetyGate, Verdict, _norm_keys
 from ..safety.killswitch import KillSwitch
@@ -807,6 +808,8 @@ class Brain:
 
     # -------------------------------------------------------------------- run
     async def run(self, task: str) -> RunResult:
+        if isinstance(self.provider, DisabledPlanner):
+            return RunResult("error", error="This request needs a planner. Cloud backup is off.")
         self.task = task
         start = self.clock.now()
         if self.tasks.active() is None:

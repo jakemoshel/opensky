@@ -78,5 +78,5 @@ class DisabledPlanner:
     supports_images = False
     supports_audio_in = False
 
-    async def stream(self, messages, *, images=(), tools=(), max_tokens=800):
-        yield 'done "Kinglet could not handle that request locally."\n'
+    def stream(self, messages, *, images=(), tools=(), max_tokens=800):
+        raise RuntimeError("Cloud backup is off.")

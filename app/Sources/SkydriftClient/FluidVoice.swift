@@ -6,7 +6,7 @@ import Foundation
 /// Parakeet transcription, both CoreML on the Neural Engine.
 public enum FluidVoice {
     public static let load: VoiceModelLoader = { version, folder, progress in
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try prepareModelDirectory(folder)
         let detector = try await VadManager(config: VadConfig(defaultThreshold: 0.90), modelDirectory: folder)
         let report: ProgressHandler = { p in
             // Downloading is the first half of FluidAudio's scale; compiling takes
@@ -30,6 +30,16 @@ public enum FluidVoice {
             try await manager.loadModels(models)
             return VoiceModels(detector: SileroDetector(detector), transcriber: ParakeetTranscriber(manager: manager))
         }
+    }
+
+    static func prepareModelDirectory(_ folder: URL) throws {
+        let files = FileManager.default
+        if !files.fileExists(atPath: folder.path),
+           (try? files.destinationOfSymbolicLink(atPath: folder.path)) != nil {
+            // Older source installs could link the cache to a checkout that was moved.
+            try files.removeItem(at: folder)
+        }
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 }
 
