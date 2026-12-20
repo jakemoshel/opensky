@@ -9,8 +9,9 @@ import time
 import traceback
 import uuid
 from collections import deque
+from collections.abc import Callable
 from contextlib import aclosing
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from io import BytesIO
 
 import httpx
@@ -60,8 +61,11 @@ from .dispatch import (
     WireSink,
     display_id,
     error_code,
+    launch_view_ready,
+    pending_launch,
     same_display,
     scripted,
+    wait_for_launch_view,
 )
 
 HEADER = struct.Struct(">BdI")
@@ -86,6 +90,9 @@ AX_TURN_TIMEOUT_S = 0.5  # the snapshot before a planner turn: never hold the tu
 OWN_APPS = {"opensky", "skydrift", "skydriftapp"}  # our own windows are never the app being worked in
 STOP_RE = re.compile(r"^(?:stop|cancel|never\s*mind|wait|abort)(?:\s+(?:it|that|everything))?[.!?]*$", re.I)
 EXC_PREFIX_RE = re.compile(r"^[A-Z]\w*:\s*")
+_EARLY_OPEN_RE = re.compile(r"(?:open|launch|switch to) ([a-z]+)", re.I | re.ASCII)
+_EARLY_OPEN_APPS = {name.casefold(): name for name in ("Calculator", "Calendar", "Finder", "Notes", "TextEdit")}
+_SHORTCUT_WAKE_RE = re.compile(r"^\s*(?:hey|hi|okay|ok)[,\s]+(?:open\s*sky\s*drive|skydrift)\b[\s,:—–-]+", re.I)
 _EXPLICIT_KEY_TARGET_RE = re.compile(
     r"^(?:enter|return|escape|esc|tab|space|delete|backspace|up|down|left|right|"
     r"home|end|page\s*up|page\s*down|f\d{1,2}|(?:cmd|command|ctrl|control|alt|option|shift)(?:[\s+]\S+)+)$",
@@ -162,6 +169,25 @@ class Exchange:
     said: str = ""
     status: str = ""
     outcome: str = ""
+
+
+@dataclass
+class EarlySpeechAction:
+    pid: int
+    clause: str
+    task: asyncio.Task
+    exact_app_open: bool = False
+    wake_utterance_id: int | None = None
+
+
+@dataclass(frozen=True)
+class WakeSpeech:
+    utterance_id: int
+    pid: int
+    display: int
+    app: str
+    started: float
+    generation: int
 
 
 def _clean_text(text: str, limit: int) -> str:
@@ -322,6 +348,7 @@ class Session:
         self.last_ax_app = ""
         self.last_ax_t = 0.0  # session time of that snapshot
         self.opened_app = ""  # opened by a command, until the client reports a new frontmost app
+        self.launch_context: tuple[int, str, Frame | None] | None = None
         self.bound_app = ""  # app the current utterance was spoken into
         self.focused_is_address_bar = False  # True when current utterance started in a browser URL bar
         self._restore_to = None  # session mode to return to after a task with its own mode
@@ -347,9 +374,15 @@ class Session:
         self._judging = set()
         self._speech_plan: tuple[str, int, Frame, str, float, asyncio.Queue[str | None], asyncio.Task] | None = None
         self._deliberate_preview = False
-        self._early_action: tuple[int, str, asyncio.Task] | None = None
+        self._early_action: EarlySpeechAction | None = None
+        self._timing_candidate: tuple[int, str, str | None] | None = None
         self._timing_probe: asyncio.Task | None = None
-        self._timing_clause: str | None = None
+        self._speech_final_ids: deque[str] = deque(maxlen=64)
+        self._closed_wake_utterances: deque[int] = deque(maxlen=64)
+        self._last_wake_utterance_id = -1
+        self._wake_speech: WakeSpeech | None = None
+        self._wake_probe: asyncio.Task | None = None
+        self._wake_pending_clause: str | None = None
         self._published_tasks: dict[int, tuple[str, str, tuple[str, ...], bool]] = {}
         if getattr(cfg, "log_sessions", False):
             from ..telemetry import Telemetry
@@ -491,6 +524,7 @@ class Session:
             decider=self.cfg.decider,
             speech_previews=True,
             speech_gate=True,
+            wake_shortcut_preview=True,
         )
         await self.emit("computer.label.updated", label=self.status)
         self._maybe_prewarm_codex()
@@ -658,11 +692,19 @@ class Session:
             case "input.text.preview":
                 if d.get("text") == "":
                     self._cancel_speech_plan()
+                    if self._early_action is not None:
+                        self._drop_utterances()
                     self._cancel_early_action()
+                elif d.get("wake_only") is True:
+                    self._prepare_wake_shortcut(d)
                 else:
                     self._prepare_speech(d)
             case "input.text.append":
                 self._cancel_speech_plan()
+                if self._early_action is not None and self._early_action.wake_utterance_id is not None:
+                    self._cancel_early_action()
+                else:
+                    self._cancel_wake_speech()
                 if not isinstance(d.get("text"), str):
                     raise ValueError("invalid text")
                 self._log_heard(d, typed=True)
@@ -670,6 +712,29 @@ class Session:
             case "input.text.final":
                 if not isinstance(d.get("text"), str):
                     raise ValueError("invalid text")
+                utterance_id = d.get("utterance_id")
+                if type(utterance_id) is not int:
+                    utterance_id = None
+                if utterance_id is not None and utterance_id in self._closed_wake_utterances:
+                    return
+                wake = self._wake_speech
+                early_wake = self._early_action is not None and self._early_action.wake_utterance_id is not None
+                wake_prefix = _SHORTCUT_WAKE_RE.match(d["text"]) if wake is not None or early_wake else None
+                spoken_stop = is_stop_phrase(d["text"]) or (
+                    wake_prefix is not None and is_stop_phrase(d["text"][wake_prefix.end():])
+                )
+                if early_wake and utterance_id != self._early_action.wake_utterance_id and not spoken_stop:
+                    return  # an older final must not take ownership of the active wake command
+                event_id = event.get("id")
+                if isinstance(event_id, str) and 0 < len(event_id) <= 128:
+                    if event_id in self._speech_final_ids:
+                        return
+                    self._speech_final_ids.append(event_id)
+                if wake is not None and (utterance_id == wake.utterance_id or spoken_stop):
+                    self._closed_wake_utterances.append(wake.utterance_id)
+                    self._wake_speech = None
+                    if not early_wake:
+                        self._cancel_wake_probe()
                 if self._speech_plan and self._speech_plan[:2] != (self._as_meant(d["text"]), d.get("app_pid")):
                     self._cancel_speech_plan()
                 self._log_heard(d)
@@ -677,11 +742,19 @@ class Session:
                 early, self._early_action = self._early_action, None
                 if early is None and self._timing_probe is not None:
                     self._timing_probe.cancel()
-                if early is not None:
+                if spoken_stop and (early is not None or wake is not None):
+                    self._drop_utterances()
+                    await self.stop_spoken()
+                elif early is not None:
                     final = asyncio.create_task(self._complete_early_speech(d, early, self.generation))
                     self._judging.add(final)
                     final.add_done_callback(self._judging.discard)
                 else:
+                    clause = self._wake_shortcut_clause(d["text"]) if wake is not None and utterance_id == wake.utterance_id else None
+                    if clause is not None:
+                        # Give the ordinary final route the standard wake spelling
+                        # even when the stable preview missed its fresh-frame window.
+                        d = {**d, "text": "Hey OpenSkyDrive, " + clause}
                     self._hear(d)
             case "input.barge_in":
                 self.log("barge_in")
@@ -691,8 +764,13 @@ class Session:
                     self._drop_utterances()
                 self._barge_in_asked()
                 self._save_paused_task()
+                if self._wake_probe is None and self._early_action is None:
+                    # Ordinary hands-free finals can finish transcribing after
+                    # the next sound starts; arming alone must not discard them.
+                    self._wake_speech = None
                 await self.stop()
                 self._deliberate_preview = d.get("deliberate") is True
+                self._arm_wake_speech(d)
             case "auth.chatgpt.status" | "auth.chatgpt.login":
                 task = asyncio.create_task(self._handle_auth_event(event["type"], d))
                 self._auth_tasks.add(task)
@@ -717,6 +795,7 @@ class Session:
                 if "drive_consent" in d:
                     self.consent = d["drive_consent"] is True
                     if not self.consent and self.mode == "drive":
+                        self._drop_utterances()
                         await self.stop()
                         self.mode = "dry-run"
             case "computer.command.results":
@@ -1144,7 +1223,10 @@ class Session:
                     if self._active_utterance_step is step:
                         self._active_utterance_step = None
 
-    async def _run_direct_commands(self, commands: list[Command], gen: int, *, handled: frozenset[str] = frozenset(), request: str = "") -> list[str]:
+    async def _run_direct_commands(
+        self, commands: list[Command], gen: int, *, handled: frozenset[str] = frozenset(),
+        request: str = "", still_current: Callable[[], bool] | None = None,
+    ) -> list[str]:
         """Run Tier 0 / Tier 1 / dictation commands through SafetyGate + WireSink.
         Errors in `handled` are left to the caller; the user is told about the others."""
         self.validate_mode(self.mode)
@@ -1157,13 +1239,13 @@ class Session:
         outcomes: list[str] = []
         try:
             for cmd in commands:
-                if gen != self.generation:
+                if gen != self.generation or (still_current is not None and not still_current()):
                     break
                 self.serial += 1
                 self.cmd_id = f"c_{self.serial:012d}"
                 await self.emit("computer.safety.started", cmd_id=self.cmd_id)
                 verdict = await gate.check(cmd, frame=frame)
-                if gen != self.generation:
+                if gen != self.generation or (still_current is not None and not still_current()):
                     break
                 if verdict.action == "deny":
                     outcomes.append(f"{cmd.raw} (denied: {verdict.reason})")
@@ -1212,16 +1294,20 @@ class Session:
         )
 
     async def _complete_early_speech(self, data, pending, generation):
-        pid, clause, task = pending
-        final_text = strip_utterance(data["text"])
-        if data.get("app_pid") == pid and final_text.casefold() == clause.casefold():
+        pid, clause, task = pending.pid, pending.clause, pending.task
+        text = data["text"]
+        wake_prefix = _SHORTCUT_WAKE_RE.match(text) if pending.wake_utterance_id is not None else None
+        final_text = strip_utterance(text[wake_prefix.end():] if wake_prefix else text)
+        matching_final = data.get("app_pid") == pid and final_text.casefold() == clause.casefold()
+        if matching_final and not pending.exact_app_open:
             # The running task already has the same request and its screen context.
             return
         split = self._speech_clause(final_text)
-        same_clause = split and split[0].casefold() == clause.casefold() and data.get("app_pid") == pid
+        same_clause = matching_final or (split and split[0].casefold() == clause.casefold() and data.get("app_pid") == pid)
         if not same_clause:
             if generation == self.generation:
                 self._judging.discard(asyncio.current_task())
+                self._drop_utterances()
                 await self.stop(notify=False, require_fresh=False)
                 await self.emit("say", text="The request changed after I started. Say the remaining step again.")
                 await self.label("Listening")
@@ -1235,6 +1321,15 @@ class Session:
         if generation != self.generation:
             return
         self._judging.discard(asyncio.current_task())
+        if pending.exact_app_open and outcomes and outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})"):
+            if pending.wake_utterance_id is not None:
+                await self.emit("say", text="I couldn't find that app on this Mac.")
+            else:
+                # No app was opened. Only the confirmed transcript may use the normal fallback.
+                self._hear(data)
+            return
+        if matching_final:
+            return
         if not outcomes or not outcomes[-1].endswith("(ok)"):
             await self.emit("say", text="I couldn't verify the first step. Say the remaining step again.")
             return
@@ -1247,7 +1342,13 @@ class Session:
                     "focused_is_address_bar", "selected_text",
                 }}
                 data["app_name"] = app
+            launch_context = self.launch_context
             self._hear({**data, "text": remaining})
+            if pending.exact_app_open and launch_context is not None and launch_context[0] == generation:
+                # The remainder belongs to the same request even though _hear
+                # re-enqueues it under a new generation. Keep waiting for the
+                # launched window rather than treating the old frame as current.
+                self.launch_context = (self.generation, *launch_context[1:])
 
     @staticmethod
     def _speech_clause(text):
@@ -1269,7 +1370,131 @@ class Session:
             return "box", match[1].strip()
         return None
 
-    def _gate_speech(self, data, text, pid, frame):
+    def _arm_wake_speech(self, data):
+        utterance_id, pid = data.get("utterance_id"), data.get("app_pid")
+        display = display_id(data.get("display"))
+        app = str(self.state.get("frontmost_app") or "").strip()
+        if (
+            data.get("deliberate") is not False or type(utterance_id) is not int
+            or not self._last_wake_utterance_id < utterance_id <= 2**63 - 1
+            or type(pid) is not int or pid <= 0 or display is None
+            or not app or app.casefold() in OWN_APPS
+            or (data.get("app_name") is not None and data["app_name"] != app)
+        ):
+            return
+        self._last_wake_utterance_id = utterance_id
+        self._wake_speech = WakeSpeech(utterance_id, pid, display, app, self.clock.now(), self.generation)
+
+    def _wake_context_is_current(self, wake):
+        return (
+            self._wake_speech is wake and wake.generation == self.generation
+            and self.mode == "drive" and self.mode in self.modes and self.consent and not self.target_app
+            and not self.guard_tripped() and not self.stopping and not self._routing and not self._task_running()
+            and self.current is None and self._early_action is None and self.asked_at is None and self.live is None
+            and self.status in ("Listening", "Paused")
+            and not scripted(self.cfg.provider) and not scripted(self.cfg.decider)
+            and str(self.state.get("frontmost_app") or "").strip() == wake.app
+        )
+
+    @staticmethod
+    def _wake_shortcut_clause(text):
+        match = _SHORTCUT_WAKE_RE.match(text)
+        if match is None:
+            return None
+        clause = " ".join(text[match.end():].strip().rstrip(".!?").split())
+        normalized = clause.casefold()
+        if normalized in ("scroll up", "scroll down") or (
+            normalized.startswith("open ") and normalized[5:] in _EARLY_OPEN_APPS
+        ):
+            return clause
+        return None
+
+    def _prepare_wake_shortcut(self, data):
+        """Ambient speech can only reach this local, explicitly addressed, exact-command lane."""
+        wake = self._wake_speech
+        if wake is None or data.get("utterance_id") != wake.utterance_id:
+            return
+        # A newer incompatible revision withdraws the earlier preview, not the final transcript.
+        text = data.get("text")
+        eligible = (
+            isinstance(text, str) and 1 <= len(text) <= 150 and data.get("stable_prefix") == text
+            and data.get("gate_only") is True and type(data.get("utterance_id")) is int
+            and type(data.get("app_pid")) is int and data["app_pid"] == wake.pid
+            and not data.get("focused_is_text") and not data.get("focused_is_address_bar")
+            and data.get("focused_role") != "AXSecureTextField" and not data.get("selected_text")
+            and self._wake_context_is_current(wake) and not self.fastpath.has_negation(text)
+        )
+        clause = self._wake_shortcut_clause(text) if eligible else None
+        target_app = self._early_open_app(clause, data) if clause else None
+        scroll = clause is not None and clause.casefold() in ("scroll down", "scroll up") and self._as_meant(clause) == clause
+        if target_app is None and not scroll:
+            if self._early_action is None:
+                self._cancel_wake_probe()
+            return
+        if self._wake_probe is not None and not self._wake_probe.done():
+            if self._wake_pending_clause == clause:
+                return
+            # New stable words supersede the old candidate.
+            self._cancel_wake_probe()
+        self._wake_pending_clause = clause
+        self._wake_probe = asyncio.create_task(self._run_wake_shortcut(wake, clause, target_app))
+
+    def _cancel_wake_probe(self):
+        if self._wake_probe is not None and self._wake_probe is not asyncio.current_task():
+            self._wake_probe.cancel()
+        self._wake_probe = None
+        self._wake_pending_clause = None
+
+    def _cancel_wake_speech(self):
+        wake, self._wake_speech = self._wake_speech, None
+        if wake is not None:
+            self._closed_wake_utterances.append(wake.utterance_id)
+        self._cancel_wake_probe()
+
+    async def _run_wake_shortcut(self, wake, clause, target_app):
+        def fresh(frame):
+            return frame.t >= wake.started and display_id(frame.meta.get("display")) == wake.display
+
+        frame = self.ring.newest()
+        if frame is None or not fresh(frame):
+            # Screen capture already runs during speech. Allow a frame that's
+            # on its way, but don't hold the ordinary final path open.
+            await self.ring.wait_for(fresh, 0.25)
+            frame = self.ring.newest()
+        if (
+            self._wake_probe is not asyncio.current_task() or not self._wake_context_is_current(wake)
+            or frame is None or not fresh(frame) or self.clock.now() - frame.t > 1.25
+            or self.want_display not in (None, wake.display)
+        ):
+            return
+        if target_app is not None:
+            command = parse_line(f'open_app "{target_app}"')
+        else:
+            match = self.fastpath.match(clause, app=wake.app, center=(frame.width // 2, frame.height // 2))
+            if match is None or len(match.commands) != 1 or match.commands[0].verb != "scroll":
+                return
+            command = match.commands[0]
+        pinned_frame = replace(frame, meta=dict(frame.meta))
+
+        def still_current():
+            current = self.ring.newest()
+            return (
+                self._wake_probe is asyncio.current_task() and self.mode == "drive" and self.consent
+                and not self.guard_tripped() and not self.stopping
+                and str(self.state.get("frontmost_app") or "").strip() == wake.app
+                and current is not None and self.clock.now() - current.t <= 1.25 and pinned_frame.same_view(current)
+            )
+
+        self._cancel_speech_plan()
+        self.bound_app, self.bound_pid = wake.app, wake.pid
+        self._early_action = EarlySpeechAction(
+            wake.pid, clause, asyncio.current_task(),
+            exact_app_open=target_app is not None, wake_utterance_id=wake.utterance_id,
+        )
+        self.log("speech_gate_action", verb=command.verb, timing_model="explicit_wake")
+        return await self._run_direct_commands([command], wake.generation, request=clause, still_current=still_current)
+
+    def _gate_speech(self, data, text, pid, frame, previous_candidate):
         stable = data.get("stable_prefix")
         url = self.cfg.timing_gate_url
         if (
@@ -1285,13 +1510,23 @@ class Session:
         if len(clause.split()) < 2:
             return False
         annotation = self._annotation_request(clause)
-        self._timing_clause = clause
+        app_open = self._early_open_app(clause, data)
+        candidate = (pid, clause, app_open)
+        self._timing_candidate = candidate
         self._cancel_speech_plan()
+        if self._timing_probe is not None and previous_candidate != candidate:
+            self._timing_probe.cancel()
+            self._timing_probe = None
         if self._timing_probe is None or self._timing_probe.done():
+            # Frame metadata is attached after image receipt. Pin the geometry
+            # used at the start rather than comparing a mutable object to itself.
+            frame = replace(frame, meta=dict(frame.meta))
             if annotation is not None:
                 probe = self._draw_when_ready(url, pid, clause, annotation, frame, self.generation)
+            elif app_open is not None:
+                probe = self._open_app_when_ready(url, pid, clause, app_open, frame, self.generation)
             else:
-                probe = self._route_when_ready(url, pid, clause, data, self.generation)
+                probe = self._route_when_ready(url, pid, clause, data, frame, self.generation)
             self._timing_probe = asyncio.create_task(probe)
         return True
 
@@ -1307,7 +1542,60 @@ class Session:
             self.log("speech_gate_error", error=type(exc).__name__)
             return False
 
-    async def _route_when_ready(self, url, pid, clause, context, gen):
+    def _timing_still_current(self, pid, clause, frame, app, gen):
+        """A result is valid only for the live probe and the view it was asked about."""
+        newest = self.ring.newest()
+        return (
+            self._timing_probe is asyncio.current_task()
+            and self._timing_candidate is not None and self._timing_candidate[:2] == (pid, clause)
+            and gen == self.generation and self._deliberate_preview and not self.guard_tripped()
+            and not self.stopping and not self._routing and not self._task_running() and self.current is None
+            and self.status in ("Listening", "Paused") and self.current_app() == app
+            and self.live is None and self.asked_at is None and self.want_display is None
+            and newest is not None and frame.same_view(newest)
+        )
+
+    def _early_open_app(self, clause, context):
+        """Only exact, reversible app navigation can skip reading the old app's controls."""
+        if (
+            self.mode != "drive" or self.mode not in self.modes or not self.consent or self.target_app
+            or scripted(self.cfg.decider)
+            or context.get("focused_is_text") or context.get("focused_is_address_bar")
+            or context.get("focused_role") == "AXSecureTextField" or context.get("selected_text")
+            or self._as_meant(clause) != clause
+        ):
+            return None
+        match = _EARLY_OPEN_RE.fullmatch(clause)
+        return _EARLY_OPEN_APPS.get(match[1].casefold()) if match else None
+
+    async def _open_app_when_ready(self, url, pid, clause, target_app, frame, gen):
+        app = self.current_app()
+        if not await self._timing_ready(url, clause, [target_app, "Carry out the spoken request"], app):
+            return []
+        newest = self.ring.newest()
+        if (
+            not self._timing_still_current(pid, clause, frame, app, gen)
+            or self.mode != "drive" or self.mode not in self.modes or not self.consent or self.target_app
+            or newest is None or not frame.same_view(newest)
+            or (self.fresh_after is not None and newest.t <= self.fresh_after)
+        ):
+            return []
+        command = parse_line(f'open_app "{target_app}"')
+        self._early_action = EarlySpeechAction(pid, clause, asyncio.current_task(), exact_app_open=True)
+        self.log("speech_gate_action", verb="open_app", timing_model="opendive-23m")
+        # A readiness prediction isn't authorization. Use the normal WireGate
+        # and never start a planner on a partial if this specific command fails.
+        def still_current():
+            current = self.ring.newest()
+            return (
+                self._timing_probe is asyncio.current_task() and self.mode == "drive" and self.consent
+                and not self.guard_tripped() and not self.stopping and self.current_app() == app
+                and current is not None and frame.same_view(current)
+            )
+
+        return await self._run_direct_commands([command], gen, request=clause, still_current=still_current)
+
+    async def _route_when_ready(self, url, pid, clause, context, frame, gen):
         app = self.current_app()
         try:
             snapshot = await asyncio.wait_for(self._fetch_ax_snapshot(), 0.2)
@@ -1324,13 +1612,9 @@ class Session:
         labels.append("Carry out the spoken request")
         if not await self._timing_ready(url, clause, labels, app):
             return []
-        if (
-            gen != self.generation or not self._deliberate_preview or self.guard_tripped()
-            or clause != self._timing_clause or self._task_running() or self.current is not None
-            or self.status not in ("Listening", "Paused") or self.current_app() != app
-        ):
+        if not self._timing_still_current(pid, clause, frame, app, gen):
             return []
-        self._early_action = (pid, clause, asyncio.current_task())
+        self._early_action = EarlySpeechAction(pid, clause, asyncio.current_task())
         self.log("speech_gate_action", verb="request", timing_model="opendive-23m")
         previous_job = self.job
         await self._process_utterance({
@@ -1348,6 +1632,7 @@ class Session:
 
     async def _draw_when_ready(self, url, pid, clause, annotation, frame, gen):
         verb, target = annotation
+        app = self.current_app()
         try:
             if target.casefold() in {"black box", "black rectangle"}:
                 rect = await asyncio.to_thread(dark_rectangle, frame)
@@ -1368,25 +1653,22 @@ class Session:
             x, y, w, h = rect
             if not (0 <= x < x + w <= frame.width and 0 <= y < y + h <= frame.height):
                 return []
-            if not await self._timing_ready(url, clause, [label], self.current_app()):
+            if not await self._timing_ready(url, clause, [label], app):
                 return []
         except Exception as exc:
             self.log("speech_gate_error", error=type(exc).__name__)
             return []
-        newest = self.ring.newest()
-        if (
-            gen != self.generation or not self._deliberate_preview or self.guard_tripped()
-            or clause != self._timing_clause or newest is None or not frame.same_view(newest)
-        ):
+        if not self._timing_still_current(pid, clause, frame, app, gen):
             return []
         command = parse_line(f"{verb} {x} {y} {w} {h}")
-        self._early_action = (pid, clause, asyncio.current_task())
+        self._early_action = EarlySpeechAction(pid, clause, asyncio.current_task())
         self.log("speech_gate_action", verb=verb, timing_model="opendive-23m")
         return await self._run_direct_commands([command], gen, request=clause)
 
     def _cancel_early_action(self):
         self._deliberate_preview = False
-        self._timing_clause = None
+        self._timing_candidate = None
+        self._cancel_wake_speech()
         if self._timing_probe is not None:
             self._timing_probe.cancel()
             self._timing_probe = None
@@ -1530,6 +1812,18 @@ class Session:
 
         if task_running:
             self._bind_utterance(item)
+
+        # A continuation of a launch may reach this point before the new
+        # window exists. Only that request inherits the launch context.
+        if launch := pending_launch(self):
+            ax_snapshot = None  # An utterance's prefetched controls may belong to the previous app.
+            await wait_for_launch_view(self)
+            if gen != self.generation or self.guard_tripped():
+                return
+            if launch_view_ready(self, launch, self.ring.newest()) and "ax.query" in self.capabilities:
+                ax_snapshot = await self.ax_query_raw(AX_TURN_TIMEOUT_S)
+                if gen != self.generation or self.guard_tripped():
+                    return
 
         # 4. Dictation fast-path: 0 screenshots, direct `type` through SafetyGate
         if decision.mode == "dictate":
@@ -1690,6 +1984,9 @@ class Session:
             self._speech_plan = None
 
     def _prepare_speech(self, data):
+        # A newer preview invalidates an in-flight result unless it also
+        # establishes the same stable clause, app, and timing lane.
+        previous_candidate, self._timing_candidate = self._timing_candidate, None
         text, pid = data.get("text"), data.get("app_pid")
         if not isinstance(text, str) or not 1 <= len(text) <= 500 or type(pid) is not int or pid <= 0:
             return
@@ -1701,7 +1998,7 @@ class Session:
         ):
             return
         if (
-            self._gate_speech(data, text, pid, frame) or data.get("gate_only") is True
+            self._gate_speech(data, text, pid, frame, previous_candidate) or data.get("gate_only") is True
             or self._early_action is not None or (self._deliberate_preview and is_loopback(self.cfg.timing_gate_url))
         ):
             return

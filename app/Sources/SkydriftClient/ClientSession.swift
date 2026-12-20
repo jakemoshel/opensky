@@ -69,6 +69,7 @@ public final class ClientSession {
     public private(set) var sessionID: String?
     var supportsSpeechPreviews = false
     var supportsSpeechGate = false
+    public private(set) var supportsWakeShortcutPreview = false
     public private(set) var busy = false
     public private(set) var stopped = false
     var capturer: ScreenCapturer?
@@ -90,6 +91,9 @@ public final class ClientSession {
     /// A deliberate interruption can pause the brain before a partial says "stop".
     var voiceInterruptedRun = false
     var voicePreviewDispatched = false
+    public var hasVoiceInterruptibleWork: Bool {
+        !stopped && (working || voiceInterruptedRun || voicePreviewDispatched || overlay?.model.confirm != nil)
+    }
     private static func isIdle(_ label: String?) -> Bool {
         label == nil || label == AgentLabel.listening.rawValue || label == AgentLabel.paused.rawValue
     }
@@ -547,6 +551,7 @@ public final class ClientSession {
                 sessionID = c.session
                 supportsSpeechPreviews = c.speech_previews == true
                 supportsSpeechGate = c.speech_gate == true
+                supportsWakeShortcutPreview = c.wake_shortcut_preview == true
                 events.connected(c)
             }
         case EventType.labelUpdated:

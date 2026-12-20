@@ -71,6 +71,12 @@ extension AppState {
             guard let self, !self.answering else { return }
             self.session?.sendSpeechPreview(text, app: app, stablePrefix: stable, gateOnly: gateOnly, focus: focus)
         }
+        voice.wakeShortcutsAvailable = { [weak self] in self?.session?.supportsWakeShortcutPreview == true }
+        voice.interruptibleWorkActive = { [weak self] in self?.session?.hasVoiceInterruptibleWork == true }
+        voice.onWakeShortcutPreview = { [weak self] text, app, focus, id in
+            guard let self, !self.answering else { return false }
+            return self.session?.sendWakeShortcutPreview(text, app: app, focus: focus, utteranceID: id) == true
+        }
         voice.onSpeechPreviewCancelled = { [weak self] in self?.session?.cancelSpeechPreview() }
         voice.onTranscript = { [weak self] text, context, ax in self?.transcribed(text, context, ax) }
         overlay.model.onCommitSpeech = { [weak self] in self?.commitSpeech() }
@@ -143,7 +149,7 @@ extension AppState {
         // asking until the words turn out to be meant for it.
         let deliberate = voice.mode == .holdToTalk
         if deliberate || session?.working != true { overlay.model.answerConfirm(false) }
-        session?.speechStarted(app: app, deliberate: deliberate)
+        session?.speechStarted(app: app, deliberate: deliberate, utteranceID: voice.activeUtteranceID)
     }
 
     private func transcribed(_ text: String, _ context: VoiceContext, _ ax: AXResult?) {

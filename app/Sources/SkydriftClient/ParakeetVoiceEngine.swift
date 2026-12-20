@@ -65,11 +65,13 @@ public struct VoiceContext: Equatable, Sendable {
     public var focused: FocusedElement
     public var heard: HeardTiming?
     public var deliberate: Bool
-    public init(app: BoundApp?, focused: FocusedElement, heard: HeardTiming? = nil, deliberate: Bool = false) {
+    public var utteranceID: Int?
+    public init(app: BoundApp?, focused: FocusedElement, heard: HeardTiming? = nil, deliberate: Bool = false, utteranceID: Int? = nil) {
         self.app = app
         self.focused = focused
         self.heard = heard
         self.deliberate = deliberate
+        self.utteranceID = utteranceID
     }
 }
 
@@ -164,6 +166,12 @@ public final class ParakeetVoiceEngine: ObservableObject {
     /// Sends an Earlybird preview only during a deliberate utterance.
     public var onSpeechPreview: ((String, BoundApp?, String, Bool, FocusedElement) -> Void)?
     public var onSpeechPreviewCancelled: (() -> Void)?
+    /// A separate, strictly bounded path for stable, wake-addressed shortcuts.
+    public var wakeShortcutsAvailable: () -> Bool = { false }
+    /// While work is active, check local partials sooner for a hard stop.
+    public var interruptibleWorkActive: () -> Bool = { false }
+    public var onWakeShortcutPreview: ((String, BoundApp?, FocusedElement, Int) -> Bool)?
+    public var activeUtteranceID: Int? { utterance?.id }
     /// Loudness 0...1, for the waveform.
     public var onLevel: ((Double) -> Void)?
     public var onError: ((String) -> Void)?
@@ -200,6 +208,9 @@ public final class ParakeetVoiceEngine: ObservableObject {
         var confidentPreview: String?
         var sentPrediction: String?
         var sentStablePrefix: String?
+        var wakeCandidate: String?
+        var wakeAddressed = false
+        var sentWakeShortcut = false
         /// The silence that ended it, seconds; nil when a key did.
         var pause: Double?
         var ended: ContinuousClock.Instant?
@@ -319,7 +330,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
     public func discardCurrentUtterance() {
         guard let u = utterance else { return }
         utterance = nil
-        if u.sentPrediction != nil { onSpeechPreviewCancelled?() }
+        if u.sentPrediction != nil || u.sentWakeShortcut { onSpeechPreviewCancelled?() }
         u.ax.cancel()
         u.focused.cancel()
         partial?.cancel()
@@ -413,7 +424,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
         pending = []
         preRoll = []
         utterance?.ax.cancel()
-        if utterance?.sentPrediction != nil { onSpeechPreviewCancelled?() }
+        if utterance?.sentPrediction != nil || utterance?.sentWakeShortcut == true { onSpeechPreviewCancelled?() }
         utterance = nil
         onLevel?(0)
         refreshState()
@@ -474,11 +485,11 @@ public final class ParakeetVoiceEngine: ObservableObject {
         let app = boundApp()
         let focusedElement = focusedElement
         let focused = Task.detached { app.map { focusedElement($0.pid) } ?? .none }
-        onSpeechStarted?(app)
         let prefetchAX = prefetchAX
         utteranceCount += 1
         // Detection lags the first sound, so the chunk before it is kept too.
         utterance = Utterance(id: utteranceCount, deliberate: mode == .holdToTalk, app: app, focused: focused, ax: Task { await prefetchAX?(app) }, samples: preRoll)
+        onSpeechStarted?(app)
         refreshState()
     }
 
@@ -488,7 +499,11 @@ public final class ParakeetVoiceEngine: ObservableObject {
         guard onPartial != nil, partial == nil, transcribing == 0, let models,
               let u = utterance, u.samples.count <= Self.maxPartialSamples else { return }
         let usesNano = version == .phononNano
-        let step = usesNano ? VoiceAudio.chunk : models.earlybird == nil ? Self.partialStep : Self.earlybirdStep
+        let wakeEnabled = !u.deliberate && onWakeShortcutPreview != nil && wakeShortcutsAvailable()
+        // Keep the normal cadence for ambient speech. Once a wake phrase is
+        // visible, sample each audio chunk to confirm the command sooner.
+        let step = usesNano || interruptibleWorkActive() || (wakeEnabled && u.wakeAddressed)
+            ? VoiceAudio.chunk : models.earlybird == nil ? Self.partialStep : Self.earlybirdStep
         guard u.samples.count - u.partialSamples >= step else { return }
         utterance?.partialSamples = u.samples.count
         let (mine, epoch) = (session, cancelEpoch)
@@ -524,6 +539,20 @@ public final class ParakeetVoiceEngine: ObservableObject {
                 self.utterance?.confidentPreview = nil
             }
             self.onPartial?(text)
+            // onPartial can synchronously hard-stop and clear this utterance.
+            guard self.utterance?.id == u.id, self.cancelEpoch == epoch, !Task.isCancelled else { return }
+            if wakeEnabled, self.utterance?.sentWakeShortcut != true {
+                let candidate = WakeShortcutSpeech.candidate(text)
+                let repeatCandidate = candidate != nil && self.utterance?.wakeCandidate == candidate
+                self.utterance?.wakeAddressed = WakeShortcutSpeech.isAddressed(text)
+                self.utterance?.wakeCandidate = candidate
+                if repeatCandidate,
+                   case let focus = await u.focused.value, !focus.isTextField, !focus.isAddressBar,
+                   focus.role != "AXSecureTextField", focus.selectedText?.isEmpty != false,
+                   self.utterance?.id == u.id, self.cancelEpoch == epoch, !Task.isCancelled {
+                    self.utterance?.sentWakeShortcut = self.onWakeShortcutPreview?(text, u.app, focus, u.id) == true
+                }
+            }
             let sentPrediction = self.utterance?.sentPrediction
             // Start on the first usable result. Revise after two matching
             // readings, so changing words don't restart inference on every chunk.
@@ -587,7 +616,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
         }
         let stt = ContinuousClock.now - asked
         guard !text.isEmpty else { return note(u, "no words recognized") }
-        var context = VoiceContext(app: u.app, focused: await u.focused.value, deliberate: u.deliberate)
+        var context = VoiceContext(app: u.app, focused: await u.focused.value, deliberate: u.deliberate, utteranceID: u.id)
         let ax = await u.ax.value
         guard epoch == cancelEpoch else { return note(u, "cancelled after it was transcribed") }
         context.heard = HeardTiming(speechMS: Self.milliseconds(u.samples), pauseMS: u.pause.map { Int(($0 * 1000).rounded()) },
@@ -601,4 +630,24 @@ public final class ParakeetVoiceEngine: ObservableObject {
 
     private static func milliseconds(_ samples: [Float]) -> Int { samples.count * 1000 / VoiceAudio.sampleRate }
     private static func milliseconds(_ d: Duration) -> Int { Int((d / .milliseconds(1)).rounded()) }
+}
+
+
+/// Match this narrow grammar on the Mac so ordinary conversations are never
+/// sent as wake previews. The brain independently rechecks the exact request.
+enum WakeShortcutSpeech {
+    private static let wake = #"(?i)^\s*(?:hey|hi|okay|ok)[,\s]+(?:open\s*sky\s*drive|skydrift)\b[,\s:—–-]*"#
+    private static let command = #"(?i)^(?:open\s+(?:calculator|calendar|finder|notes|textedit)|scroll\s+(?:up|down))[.!?]*$"#
+
+    static func isAddressed(_ text: String) -> Bool {
+        text.range(of: wake, options: .regularExpression) != nil
+    }
+
+    static func candidate(_ text: String) -> String? {
+        guard let wake = text.range(of: wake, options: .regularExpression) else { return nil }
+        let rest = text[wake.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard rest.range(of: command, options: .regularExpression) != nil else { return nil }
+        return rest.trimmingCharacters(in: CharacterSet(charactersIn: ".!?")).lowercased()
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
 }

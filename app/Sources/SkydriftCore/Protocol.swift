@@ -296,8 +296,11 @@ public struct InputTextFinal: Codable, Equatable, Sendable {
     public var selected_text: String?
     public var heard: HeardTiming?
     public var deliberate: Bool?
+    /// Pairs a hands-free wake preview with its final transcript.
+    public var utterance_id: Int?
     public init(text: String, focusedIsText: Bool, focusedRole: String, appName: String, appPID: Int32? = nil, axSnapshot: AXResult? = nil,
-                display: UInt32? = nil, focusedIsAddressBar: Bool? = nil, selectedText: String? = nil, heard: HeardTiming? = nil, deliberate: Bool? = nil) {
+                display: UInt32? = nil, focusedIsAddressBar: Bool? = nil, selectedText: String? = nil, heard: HeardTiming? = nil, deliberate: Bool? = nil,
+                utteranceID: Int? = nil) {
         self.text = text
         focused_is_text = focusedIsText
         focused_role = focusedRole
@@ -309,6 +312,7 @@ public struct InputTextFinal: Codable, Equatable, Sendable {
         selected_text = selectedText
         self.heard = heard
         self.deliberate = deliberate
+        utterance_id = utteranceID
     }
 }
 
@@ -416,6 +420,7 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     public var decider: String?
     public var speech_previews: Bool?
     public var speech_gate: Bool?
+    public var wake_shortcut_preview: Bool?
 }
 
 public enum AgentLabel: String, Codable, CaseIterable, Sendable {

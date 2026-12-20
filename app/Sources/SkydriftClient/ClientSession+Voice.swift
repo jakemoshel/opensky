@@ -11,10 +11,15 @@ extension ClientSession {
         voice.boundApp = { [weak self] in self?.utteranceApp() }
         voice.prefetchAX = { [weak self] app in await self?.prefetchAX(app) }
         voice.onSpeechStarted = { [weak self, weak voice] app in
-            self?.speechStarted(app: app, deliberate: voice?.mode == .holdToTalk)
+            self?.speechStarted(app: app, deliberate: voice?.mode == .holdToTalk, utteranceID: voice?.activeUtteranceID)
         }
         voice.onSpeechPreview = { [weak self] text, app, stable, gateOnly, focus in
             self?.sendSpeechPreview(text, app: app, stablePrefix: stable, gateOnly: gateOnly, focus: focus)
+        }
+        voice.wakeShortcutsAvailable = { [weak self] in self?.supportsWakeShortcutPreview == true }
+        voice.interruptibleWorkActive = { [weak self] in self?.hasVoiceInterruptibleWork == true }
+        voice.onWakeShortcutPreview = { [weak self] text, app, focus, id in
+            self?.sendWakeShortcutPreview(text, app: app, focus: focus, utteranceID: id) == true
         }
         voice.onSpeechPreviewCancelled = { [weak self] in self?.cancelSpeechPreview() }
         voice.onTranscript = { [weak self] text, context, ax in self?.sendTranscript(text, context: context, ax: ax) }
@@ -37,17 +42,17 @@ extension ClientSession {
     /// Something was said. While a task runs it may be meant for someone else,
     /// so the task goes on until the brain has read the words and says
     /// "Paused". Holding the talk key is meant for us: `deliberate`.
-    public func speechStarted(app: BoundApp?, deliberate: Bool) {
+    public func speechStarted(app: BoundApp?, deliberate: Bool, utteranceID: Int? = nil) {
         voiceInterruptedRun = working || overlay?.model.confirm != nil
         voicePreviewDispatched = false
-        if working, !deliberate { voice.flush() } else { bargeIn(app: app, deliberate: deliberate) }
+        if working, !deliberate { voice.flush() } else { bargeIn(app: app, deliberate: deliberate, utteranceID: utteranceID) }
     }
 
     /// Recognize a spoken abort locally, before waiting for a final transcript
     /// or sending anything to a decision model. The same hard stop releases
     /// input and rejects late commands; a fresh request can steer afterwards.
     @discardableResult public func consumeSpokenStop(_ text: String) -> Bool {
-        guard !stopped, (working || voiceInterruptedRun || voicePreviewDispatched || overlay?.model.confirm != nil),
+        guard hasVoiceInterruptibleWork,
               SpokenRunStop.matches(text) else { return false }
         voiceInterruptedRun = false
         voicePreviewDispatched = false
@@ -56,12 +61,22 @@ extension ClientSession {
     }
 
     /// A new request: stop the running action and aim what follows at `app`.
-    public func bargeIn(app: BoundApp?, deliberate: Bool = false) {
+    public func bargeIn(app: BoundApp?, deliberate: Bool = false, utteranceID: Int? = nil) {
         halt(nack: nil)
         voice.flush()
         executor.bind(to: app?.pid)
-        followDisplay(of: app?.pid)  // before `prefetchAX` maps the app's elements
-        send(EventType.inputBargeIn, ["deliberate": deliberate])
+        let display = followDisplay(of: app?.pid)  // before `prefetchAX` maps the app's elements
+        var info: [String: JSONValue] = ["deliberate": .bool(deliberate)]
+        if supportsWakeShortcutPreview, let utteranceID {
+            info["utterance_id"] = .number(Double(utteranceID))
+            info["display"] = .number(Double(display))
+            if let app {
+                info["app_pid"] = .number(Double(app.pid))
+                info["app_name"] = .string(app.name)
+            }
+            publishState()  // bind readiness to the current app, not the last periodic tick
+        }
+        send(EventType.inputBargeIn, info)
     }
 
     /// Read `app`'s elements while the user is still speaking.
@@ -105,6 +120,23 @@ extension ClientSession {
                                                selected_text: focus.role == "AXSecureTextField" ? nil : AXSearch.cleanSelectedText(focus.selectedText)))
     }
 
+    /// Do not send arbitrary hands-free partial text to the planner.
+    public func sendWakeShortcutPreview(_ text: String, app: BoundApp?, focus: FocusedElement, utteranceID: Int) -> Bool {
+        guard supportsWakeShortcutPreview, connection.isOpen, !working, !stopped,
+              config.mode == .drive, config.targetApp == nil, let app, !focus.isTextField, !focus.isAddressBar,
+              focus.role != "AXSecureTextField", focus.selectedText?.isEmpty != false else { return false }
+        voicePreviewDispatched = true
+        var info: [String: JSONValue] = [
+            "text": .string(text), "stable_prefix": .string(text), "app_pid": .number(Double(app.pid)),
+            "wake_only": .bool(true), "gate_only": .bool(true), "utterance_id": .number(Double(utteranceID)),
+            "focused_is_text": .bool(false), "focused_is_address_bar": .bool(false),
+            "focused_role": .string(focus.role),
+        ]
+        if let display = captureDisplay { info["display"] = .number(Double(display)) }
+        send(EventType.inputTextPreview, info)
+        return true
+    }
+
     public func cancelSpeechPreview() {
         voicePreviewDispatched = false
         guard supportsSpeechPreviews, connection.isOpen else { return }
@@ -146,7 +178,8 @@ extension ClientSession {
                               appName: context.app?.name ?? "", appPID: context.app?.pid,
                               axSnapshot: fits ? ax : nil, display: captureDisplay,
                               focusedIsAddressBar: context.focused.isAddressBar,
-                              selectedText: selected, heard: context.heard, deliberate: context.deliberate ? true : nil)
+                              selectedText: selected, heard: context.heard, deliberate: context.deliberate ? true : nil,
+                              utteranceID: supportsWakeShortcutPreview ? context.utteranceID : nil)
     }
 
     // MARK: - ChatGPT sign-in (the answers arrive in `events.auth`)
