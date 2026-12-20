@@ -56,6 +56,7 @@ from .dispatch import (
     MISSED_CLICK,
     NO_SPLIT,
     DryRunOnly,
+    LaunchContext,
     SessionBrain,
     WireGate,
     WireSink,
@@ -359,7 +360,8 @@ class Session:
         self.last_ax_app = ""
         self.last_ax_t = 0.0  # session time of that snapshot
         self.opened_app = ""  # opened by a command, until the client reports a new frontmost app
-        self.launch_context: tuple[int, str, Frame | None] | None = None
+        self.launch_context: LaunchContext | None = None
+        self.frontmost_since = 0.0
         self.bound_app = ""  # app the current utterance was spoken into
         self.focused_is_address_bar = False  # True when current utterance started in a browser URL bar
         self._restore_to = None  # session mode to return to after a task with its own mode
@@ -816,8 +818,10 @@ class Session:
                 before = self.state.get("frontmost_app")
                 self.state.update(d)
                 if self.state.get("frontmost_app") != before:
+                    self.frontmost_since = self.clock.now()
                     self.log("frontmost", app=self.state.get("frontmost_app"))
                     self._frontmost_changed()
+                    self.ring.notify()  # a visible launch can be waiting for activation, not a new image
                 if "drive_consent" in d:
                     self.consent = d["drive_consent"] is True
                     if not self.consent and self.mode == "drive":
