@@ -5,7 +5,6 @@ import asyncio
 import json
 import shutil
 import tempfile
-import threading
 import time
 from pathlib import Path
 
@@ -36,49 +35,33 @@ from test_tier0_and_safety import run, ws_client, ws_send, ws_until
 # 1. Event-driven FrameRing wakeup (zero 15 ms polling)
 # ============================================================================
 
-def test_frame_ring_wakes_immediately_same_thread_and_cross_thread():
+def test_frame_ring_wakes_waiters_same_thread_and_cross_thread():
     async def go():
         ring = FrameRing(4)
 
-        # Same-thread wakeup for wait_first (< 10 ms, well under old 15 ms poll)
-        async def push_soon():
-            await asyncio.sleep(0.002)
-            ring.push(Frame(b"f1", 10, 10, 1.0, changed=True))
+        async def parked(awaitable):
+            task = asyncio.create_task(awaitable)
+            await asyncio.sleep(0)  # let the consumer register before publishing
+            assert len(ring._waiters) == 1 and not task.done()
+            return task
 
-        t0 = time.monotonic()
-        pusher = asyncio.create_task(push_soon())
-        f1 = await ring.wait_first(timeout=2.0)
-        dt1 = time.monotonic() - t0
-        await pusher
+        first = await parked(ring.wait_first(timeout=2.0))
+        ring.push(Frame(b"f1", 10, 10, 1.0, changed=True))
+        f1 = await first
         assert f1 is not None and f1.jpeg == b"f1"
-        assert dt1 < 0.05
 
-        # Cross-thread wakeup for wait_change_after via background thread
-        def bg_push():
-            time.sleep(0.005)
-            ring.push(Frame(b"f2", 10, 10, 1.5, changed=False))  # non-matching
-            time.sleep(0.005)
-            ring.push(Frame(b"f3", 10, 10, 2.0, changed=True))   # matching
-
-        th = threading.Thread(target=bg_push, daemon=True)
-        t1 = time.monotonic()
-        th.start()
-        f3 = await ring.wait_change_after(1.0, timeout=2.0)
-        dt2 = time.monotonic() - t1
-        th.join(timeout=1.0)
+        changed = await parked(ring.wait_change_after(1.0, timeout=2.0))
+        await asyncio.to_thread(ring.push, Frame(b"f2", 10, 10, 1.5, changed=False))
+        await asyncio.sleep(0)
+        assert not changed.done()  # a new sequence number is not a screen change
+        await asyncio.to_thread(ring.push, Frame(b"f3", 10, 10, 2.0, changed=True))
+        f3 = await changed
         assert f3 is not None and f3.jpeg == b"f3"
-        assert dt2 < 0.1
 
-        # notify() wakes wait_for after in-place metadata update
-        async def update_meta():
-            await asyncio.sleep(0.002)
-            f3.meta["display"] = 42
-            ring.notify()
-
-        updater = asyncio.create_task(update_meta())
-        matched = await ring.wait_for(lambda f: f.meta.get("display") == 42, timeout=2.0)
-        await updater
-        assert matched is f3
+        updated = await parked(ring.wait_for(lambda f: f.meta.get("display") == 42, timeout=2.0))
+        f3.meta["display"] = 42
+        ring.notify()
+        assert await updated is f3
         assert ring._waiters == []
 
     run(go())

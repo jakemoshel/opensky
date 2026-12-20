@@ -30,6 +30,28 @@ jobs:
           sw_vers
           swift --version
           python3 --version
+      - name: Regenerate the release icon with CoreGraphics
+        id: native_icon
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.head.ref == 'jake/overlay-ui-preview-020'
+        working-directory: app
+        run: |
+          swift scripts/make_icon.swift
+          test -s Resources/AppIcon.icns
+          test -s ../docs/assets/openskydrive.png
+          sips -g pixelWidth -g pixelHeight ../docs/assets/openskydrive.png
+      - name: Upload the native icon assets for verification
+        if: steps.native_icon.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: openskydrive-native-icon-verification
+          path: |
+            app/Resources/AppIcon.icns
+            docs/assets/openskydrive.png
+          if-no-files-found: error
+          retention-days: 7
       - name: One-command install (brain + Skydrift.app, debug build)
         env:
           SKYDRIFT_SIGN_ID: "-"  # ad hoc: making a certificate asks for a password, and nobody is here to type it
@@ -38,6 +60,24 @@ jobs:
         run: make test-python
       - name: Swift tests
         run: app/scripts/test.sh
+      - name: Render light and dark UI fixtures
+        id: ui_shots
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 4
+        run: |
+          mkdir -p "$RUNNER_TEMP/openskydrive-shots"
+          app/build/OpenSkyDrive.app/Contents/MacOS/OpenSkyDrive --shots "$RUNNER_TEMP/openskydrive-shots"
+          count="$(find "$RUNNER_TEMP/openskydrive-shots" -type f -name '*.png' | wc -l | tr -d ' ')"
+          test "$count" -eq 42
+      - name: Upload synthetic UI fixtures
+        if: steps.ui_shots.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: openskydrive-ui-fixtures
+          path: ${{ runner.temp }}/openskydrive-shots
+          if-no-files-found: error
+          retention-days: 7
       - name: Swift build (all products)
         working-directory: app
         run: swift build
