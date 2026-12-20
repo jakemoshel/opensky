@@ -60,8 +60,6 @@ struct SettingsView: View {
                     .padding(.horizontal, Sky.Space.l + Sky.Space.xs)
                     .padding(.vertical, Sky.Space.m)
                 }
-                // Show the diagnostic rows below the ordinary controls in this fixture.
-                .defaultScrollAnchor(state.isSample && state.settingsPane == .system ? .bottom : nil)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Sky.panel)
@@ -352,7 +350,7 @@ private struct ModelsPane: View {
         }
         .onAppear {
             load()
-            install = BrainProcess.readInstall()
+            if !state.isSample { install = BrainProcess.readInstall() }
         }
         .onChange(of: state.brainID) { _, _ in load() }
         if state.brainID != "gemini" {
