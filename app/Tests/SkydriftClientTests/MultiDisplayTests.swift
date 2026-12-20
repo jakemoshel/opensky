@@ -495,6 +495,23 @@ import Testing
         #expect(opened1().count == 1)  // bad URLs never invoke NSWorkspace
     }
 
+    @Test func defaultBrowserLaunchDoesNotScanInstalledApps() {
+        let ex = Executor(mode: .background, poster: RecordingPoster())
+        let browser = URL(fileURLWithPath: "/Applications/Safari.app")
+        ex.bind(to: 99)
+        ex.appNameForPID = { $0 == 99 ? "Notes" : nil }
+        ex.installedApps = { Issue.record("Default browser lookup should not enumerate installed apps"); return [] }
+        ex.defaultBrowserURL = { _ in browser }
+        ex.isRunning = { _ in true }
+        ex.frontWindow = { _ in CGRect(x: 0, y: 0, width: 600, height: 400) }
+        ex.openURLInApp = { _, app in
+            #expect(app == browser)
+            return .success(5_050)
+        }
+        let result = ex.execute(.openURL(url: "https://example.com", app: nil), mapping: nil)
+        #expect(result.ok && result.observed["app"] == "Safari")
+    }
+
     @Test func openURLSwitchesDisplayAndHandlesStructuredWireCommand() async {
         let s = session([5050: leftHalfOfD3], mode: .background)
         let c = capturer(for: s)

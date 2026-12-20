@@ -214,22 +214,19 @@ extension Executor {
     private func openURL(_ urlString: String, app appName: String?) -> ExecOutcome {
         guard let url = SafeURL.validate(urlString) else { return failed("bad_url") }
         if cancelled { return cancelledOutcome([]) }
-        let apps = installedApps()
         let browser: AppCatalog.Entry?
         if let rawApp = appName?.trimmingCharacters(in: .whitespacesAndNewlines), !rawApp.isEmpty {
             guard AppName.isSafe(rawApp) else { return failed("bad_app_name") }
-            guard let match = AppName.match(rawApp, in: apps.map(\.name)),
-                  let entry = apps.first(where: { $0.name == match }) else {
-                return failed("app_not_installed")
-            }
+            guard let entry = installedBrowser(named: rawApp) else { return failed("app_not_installed") }
             browser = entry
         } else if let pid = targetPID(at: nil),
                   let currentName = appNameForPID(pid),
                   BrowserApps.isBrowser(currentName),
-                  let match = AppName.match(currentName, in: apps.map(\.name)),
-                  let entry = apps.first(where: { $0.name == match }) {
+                  let entry = installedBrowser(named: currentName) {
             browser = entry
         } else if let defaultAppURL = defaultBrowserURL(url) {
+            // LaunchServices already supplies the exact default bundle.
+            // Don't enumerate Applications when no name needs resolving.
             browser = AppCatalog.Entry(name: defaultAppURL.deletingPathExtension().lastPathComponent, url: defaultAppURL)
         } else {
             browser = nil
@@ -263,6 +260,12 @@ extension Executor {
         case .failure(let e):
             return failed(e.rawValue)
         }
+    }
+
+    private func installedBrowser(named name: String) -> AppCatalog.Entry? {
+        let apps = installedApps()
+        guard let match = AppName.match(name, in: apps.map(\.name)) else { return nil }
+        return apps.first { $0.name == match }
     }
 
     /// Compare launches with the frontmost app using the running process’s
