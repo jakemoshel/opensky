@@ -421,6 +421,7 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     public var speech_previews: Bool?
     public var speech_gate: Bool?
     public var wake_shortcut_preview: Bool?
+    public var held_shortcut_preview: Bool?
 }
 
 public enum AgentLabel: String, Codable, CaseIterable, Sendable {

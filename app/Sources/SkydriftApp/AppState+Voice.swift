@@ -72,6 +72,14 @@ extension AppState {
             self.session?.sendSpeechPreview(text, app: app, stablePrefix: stable, gateOnly: gateOnly, focus: focus)
         }
         voice.wakeShortcutsAvailable = { [weak self] in self?.session?.supportsWakeShortcutPreview == true }
+        voice.heldShortcutsAvailable = { [weak self] in self?.session?.supportsHeldShortcutPreview == true }
+        voice.onHeldShortcutPreview = { [weak self] text, app, focus, id in
+            guard let self, !self.answering else { return false }
+            return self.session?.sendWakeShortcutPreview(text, app: app, focus: focus, utteranceID: id, deliberate: true) == true
+        }
+        voice.onShortcutPreviewInvalidated = { [weak self] id, deliberate, app in
+            self?.session?.invalidateShortcutPreview(utteranceID: id, deliberate: deliberate, app: app)
+        }
         voice.interruptibleWorkActive = { [weak self] in self?.session?.hasVoiceInterruptibleWork == true }
         voice.onWakeShortcutPreview = { [weak self] text, app, focus, id in
             guard let self, !self.answering else { return false }

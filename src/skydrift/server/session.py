@@ -87,7 +87,7 @@ def fit_page(text: str) -> str:
 
 
 AX_TURN_TIMEOUT_S = 0.5  # the snapshot before a planner turn: never hold the turn up for longer
-OWN_APPS = {"opensky", "skydrift", "skydriftapp"}  # our own windows are never the app being worked in
+OWN_APPS = {"opensky", "openskydrive", "skydrift", "skydriftapp"}  # our own windows are never the app being worked in
 STOP_RE = re.compile(r"^(?:stop|cancel|never\s*mind|wait|abort)(?:\s+(?:it|that|everything))?[.!?]*$", re.I)
 EXC_PREFIX_RE = re.compile(r"^[A-Z]\w*:\s*")
 _EARLY_OPEN_RE = re.compile(r"(?:open|launch|switch to) ([a-z]+)", re.I | re.ASCII)
@@ -171,23 +171,29 @@ class Exchange:
     outcome: str = ""
 
 
+class ShortcutNotSent(Exception):
+    """A shortcut was withdrawn before a computer.commands envelope was attempted."""
+
+
 @dataclass
 class EarlySpeechAction:
     pid: int
     clause: str
     task: asyncio.Task
     exact_app_open: bool = False
-    wake_utterance_id: int | None = None
+    shortcut_utterance_id: int | None = None
+    wake_addressed: bool = False
 
 
 @dataclass(frozen=True)
-class WakeSpeech:
+class ShortcutSpeech:
     utterance_id: int
     pid: int
     display: int
     app: str
     started: float
     generation: int
+    deliberate: bool
 
 
 def _clean_text(text: str, limit: int) -> str:
@@ -316,6 +322,7 @@ class Session:
         self.consent = False
         self.serial = 0
         self.pending = {}
+        self._shortcut_wire_checks: dict[str, Callable[[], bool]] = {}
         self.audio = bytearray()
         self.job = None
         self.current = None
@@ -378,11 +385,11 @@ class Session:
         self._timing_candidate: tuple[int, str, str | None] | None = None
         self._timing_probe: asyncio.Task | None = None
         self._speech_final_ids: deque[str] = deque(maxlen=64)
-        self._closed_wake_utterances: deque[int] = deque(maxlen=64)
-        self._last_wake_utterance_id = -1
-        self._wake_speech: WakeSpeech | None = None
-        self._wake_probe: asyncio.Task | None = None
-        self._wake_pending_clause: str | None = None
+        self._closed_shortcut_utterances: deque[int] = deque(maxlen=64)
+        self._last_shortcut_utterance_id = -1
+        self._shortcut_speech: ShortcutSpeech | None = None
+        self._shortcut_probe: asyncio.Task | None = None
+        self._shortcut_pending_clause: str | None = None
         self._published_tasks: dict[int, tuple[str, str, tuple[str, ...], bool]] = {}
         if getattr(cfg, "log_sessions", False):
             from ..telemetry import Telemetry
@@ -468,6 +475,8 @@ class Session:
             await self.emit("computer.label.updated", label=value)
 
     async def request(self, key, kind, timeout, **data):
+        if kind == "computer.commands" and (check := self._shortcut_wire_checks.get(key)) is not None and not check():
+            raise ShortcutNotSent
         future = self.pending[key] = asyncio.get_running_loop().create_future()
         try:
             if not await self.emit(kind, **data):
@@ -525,6 +534,7 @@ class Session:
             speech_previews=True,
             speech_gate=True,
             wake_shortcut_preview=True,
+            held_shortcut_preview=True,
         )
         await self.emit("computer.label.updated", label=self.status)
         self._maybe_prewarm_codex()
@@ -690,21 +700,21 @@ class Session:
                 self.transcription = asyncio.create_task(self.listen(bytes(self.audio)))
                 self.audio.clear()
             case "input.text.preview":
-                if d.get("text") == "":
+                if "wake_only" in d or "shortcut_only" in d:
+                    self._prepare_shortcut(d)
+                elif d.get("text") == "":
                     self._cancel_speech_plan()
                     if self._early_action is not None:
                         self._drop_utterances()
                     self._cancel_early_action()
-                elif d.get("wake_only") is True:
-                    self._prepare_wake_shortcut(d)
                 else:
                     self._prepare_speech(d)
             case "input.text.append":
                 self._cancel_speech_plan()
-                if self._early_action is not None and self._early_action.wake_utterance_id is not None:
+                if self._early_action is not None and self._early_action.shortcut_utterance_id is not None:
                     self._cancel_early_action()
                 else:
-                    self._cancel_wake_speech()
+                    self._cancel_shortcut_speech()
                 if not isinstance(d.get("text"), str):
                     raise ValueError("invalid text")
                 self._log_heard(d, typed=True)
@@ -715,26 +725,29 @@ class Session:
                 utterance_id = d.get("utterance_id")
                 if type(utterance_id) is not int:
                     utterance_id = None
-                if utterance_id is not None and utterance_id in self._closed_wake_utterances:
+                if utterance_id is not None and utterance_id in self._closed_shortcut_utterances:
                     return
-                wake = self._wake_speech
-                early_wake = self._early_action is not None and self._early_action.wake_utterance_id is not None
-                wake_prefix = _SHORTCUT_WAKE_RE.match(d["text"]) if wake is not None or early_wake else None
+                shortcut = self._shortcut_speech
+                early_shortcut = self._early_action is not None and self._early_action.shortcut_utterance_id is not None
+                wake_addressed = (shortcut is not None and not shortcut.deliberate) or (
+                    early_shortcut and self._early_action.wake_addressed
+                )
+                wake_prefix = _SHORTCUT_WAKE_RE.match(d["text"]) if wake_addressed else None
                 spoken_stop = is_stop_phrase(d["text"]) or (
                     wake_prefix is not None and is_stop_phrase(d["text"][wake_prefix.end():])
                 )
-                if early_wake and utterance_id != self._early_action.wake_utterance_id and not spoken_stop:
-                    return  # an older final must not take ownership of the active wake command
+                if early_shortcut and utterance_id != self._early_action.shortcut_utterance_id and not spoken_stop:
+                    return  # an older final must not take ownership of the active shortcut
                 event_id = event.get("id")
                 if isinstance(event_id, str) and 0 < len(event_id) <= 128:
                     if event_id in self._speech_final_ids:
                         return
                     self._speech_final_ids.append(event_id)
-                if wake is not None and (utterance_id == wake.utterance_id or spoken_stop):
-                    self._closed_wake_utterances.append(wake.utterance_id)
-                    self._wake_speech = None
-                    if not early_wake:
-                        self._cancel_wake_probe()
+                if shortcut is not None and (utterance_id == shortcut.utterance_id or spoken_stop):
+                    self._closed_shortcut_utterances.append(shortcut.utterance_id)
+                    self._shortcut_speech = None
+                    if not early_shortcut:
+                        self._cancel_shortcut_probe()
                 if self._speech_plan and self._speech_plan[:2] != (self._as_meant(d["text"]), d.get("app_pid")):
                     self._cancel_speech_plan()
                 self._log_heard(d)
@@ -742,7 +755,7 @@ class Session:
                 early, self._early_action = self._early_action, None
                 if early is None and self._timing_probe is not None:
                     self._timing_probe.cancel()
-                if spoken_stop and (early is not None or wake is not None):
+                if spoken_stop and (early is not None or shortcut is not None):
                     self._drop_utterances()
                     await self.stop_spoken()
                 elif early is not None:
@@ -750,7 +763,10 @@ class Session:
                     self._judging.add(final)
                     final.add_done_callback(self._judging.discard)
                 else:
-                    clause = self._wake_shortcut_clause(d["text"]) if wake is not None and utterance_id == wake.utterance_id else None
+                    clause = (
+                        self._wake_shortcut_clause(d["text"])
+                        if shortcut is not None and not shortcut.deliberate and utterance_id == shortcut.utterance_id else None
+                    )
                     if clause is not None:
                         # Give the ordinary final route the standard wake spelling
                         # even when the stable preview missed its fresh-frame window.
@@ -764,13 +780,13 @@ class Session:
                     self._drop_utterances()
                 self._barge_in_asked()
                 self._save_paused_task()
-                if self._wake_probe is None and self._early_action is None:
+                if self._shortcut_probe is None and self._early_action is None:
                     # Ordinary hands-free finals can finish transcribing after
                     # the next sound starts; arming alone must not discard them.
-                    self._wake_speech = None
+                    self._shortcut_speech = None
                 await self.stop()
                 self._deliberate_preview = d.get("deliberate") is True
-                self._arm_wake_speech(d)
+                self._arm_shortcut_speech(d)
             case "auth.chatgpt.status" | "auth.chatgpt.login":
                 task = asyncio.create_task(self._handle_auth_event(event["type"], d))
                 self._auth_tasks.add(task)
@@ -1252,7 +1268,15 @@ class Session:
                     if not verdict.reason.endswith("(not confirmed)"):
                         await self._command_failed(cmd, f"blocked for safety ({verdict.reason})")
                     break
-                res = await sink.execute(cmd, frame)
+                cmd_id = self.cmd_id
+                if still_current is not None:
+                    self._shortcut_wire_checks[cmd_id] = still_current
+                try:
+                    res = await sink.execute(cmd, frame)
+                except ShortcutNotSent:
+                    break
+                finally:
+                    self._shortcut_wire_checks.pop(cmd_id, None)
                 if res.error:
                     outcomes.append(f"{cmd.raw} (error: {res.error})")
                     # A missing app or split view goes to the planner instead (_process_utterance),
@@ -1296,10 +1320,11 @@ class Session:
     async def _complete_early_speech(self, data, pending, generation):
         pid, clause, task = pending.pid, pending.clause, pending.task
         text = data["text"]
-        wake_prefix = _SHORTCUT_WAKE_RE.match(text) if pending.wake_utterance_id is not None else None
+        wake_prefix = _SHORTCUT_WAKE_RE.match(text) if pending.wake_addressed else None
         final_text = strip_utterance(text[wake_prefix.end():] if wake_prefix else text)
         matching_final = data.get("app_pid") == pid and final_text.casefold() == clause.casefold()
-        if matching_final and not pending.exact_app_open:
+        deterministic = pending.exact_app_open or pending.shortcut_utterance_id is not None
+        if matching_final and not deterministic:
             # The running task already has the same request and its screen context.
             return
         split = self._speech_clause(final_text)
@@ -1317,18 +1342,25 @@ class Session:
         except asyncio.CancelledError:
             raise
         except Exception:
-            outcomes = []
+            outcomes = None  # A failure after sending could leave the outcome unknown.
         if generation != self.generation:
             return
         self._judging.discard(asyncio.current_task())
         if pending.exact_app_open and outcomes and outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})"):
-            if pending.wake_utterance_id is not None:
+            if pending.shortcut_utterance_id is not None:
                 await self.emit("say", text="I couldn't find that app on this Mac.")
             else:
                 # No app was opened. Only the confirmed transcript may use the normal fallback.
                 self._hear(data)
             return
         if matching_final:
+            if outcomes == []:
+                # A known single command was invalidated before it was sent.
+                # No acknowledgement, a denial, or transport failure is not
+                # proof of no send and must never cause a repeat.
+                if pending.wake_addressed:
+                    data = {**data, "text": "Hey OpenSkyDrive, " + clause}
+                self._hear(data)
             return
         if not outcomes or not outcomes[-1].endswith("(ok)"):
             await self.emit("say", text="I couldn't verify the first step. Say the remaining step again.")
@@ -1370,24 +1402,27 @@ class Session:
             return "box", match[1].strip()
         return None
 
-    def _arm_wake_speech(self, data):
+    def _arm_shortcut_speech(self, data):
         utterance_id, pid = data.get("utterance_id"), data.get("app_pid")
+        deliberate = data.get("deliberate")
         display = display_id(data.get("display"))
         app = str(self.state.get("frontmost_app") or "").strip()
         if (
-            data.get("deliberate") is not False or type(utterance_id) is not int
-            or not self._last_wake_utterance_id < utterance_id <= 2**63 - 1
+            type(deliberate) is not bool or type(utterance_id) is not int
+            or not self._last_shortcut_utterance_id < utterance_id <= 2**63 - 1
             or type(pid) is not int or pid <= 0 or display is None
             or not app or app.casefold() in OWN_APPS
             or (data.get("app_name") is not None and data["app_name"] != app)
         ):
             return
-        self._last_wake_utterance_id = utterance_id
-        self._wake_speech = WakeSpeech(utterance_id, pid, display, app, self.clock.now(), self.generation)
+        self._last_shortcut_utterance_id = utterance_id
+        self._shortcut_speech = ShortcutSpeech(
+            utterance_id, pid, display, app, self.clock.now(), self.generation, deliberate,
+        )
 
-    def _wake_context_is_current(self, wake):
+    def _shortcut_context_is_current(self, wake):
         return (
-            self._wake_speech is wake and wake.generation == self.generation
+            self._shortcut_speech is wake and wake.generation == self.generation
             and self.mode == "drive" and self.mode in self.modes and self.consent and not self.target_app
             and not self.guard_tripped() and not self.stopping and not self._routing and not self._task_running()
             and self.current is None and self._early_action is None and self.asked_at is None and self.live is None
@@ -1398,10 +1433,12 @@ class Session:
 
     @staticmethod
     def _wake_shortcut_clause(text):
-        match = _SHORTCUT_WAKE_RE.match(text)
-        if match is None:
-            return None
-        clause = " ".join(text[match.end():].strip().rstrip(".!?").split())
+        prefix = _SHORTCUT_WAKE_RE.match(text)
+        return Session._exact_shortcut_clause(text[prefix.end():]) if prefix is not None else None
+
+    @staticmethod
+    def _exact_shortcut_clause(text):
+        clause = " ".join(text.strip().rstrip(".!?").split())
         normalized = clause.casefold()
         if normalized in ("scroll up", "scroll down") or (
             normalized.startswith("open ") and normalized[5:] in _EARLY_OPEN_APPS
@@ -1409,49 +1446,65 @@ class Session:
             return clause
         return None
 
-    def _prepare_wake_shortcut(self, data):
-        """Ambient speech can only reach this local, explicitly addressed, exact-command lane."""
-        wake = self._wake_speech
-        if wake is None or data.get("utterance_id") != wake.utterance_id:
+    def _prepare_shortcut(self, data):
+        """An explicit wake or held talk key can start one exact local shortcut."""
+        speech = self._shortcut_speech
+        if (
+            speech is None or type(data.get("utterance_id")) is not int or data["utterance_id"] != speech.utterance_id
+            or type(data.get("app_pid")) is not int or data["app_pid"] != speech.pid
+            or (data.get("shortcut_only") is True) != speech.deliberate
+            or (data.get("wake_only") is True) == speech.deliberate
+            or data.get("gate_only") is not True
+        ):
             return
-        # A newer incompatible revision withdraws the earlier preview, not the final transcript.
+        if data.get("shortcut_invalidated") is True:
+            # Do not erase ownership once the action reached the safety check:
+            # a wire command may already have been sent and must not replay.
+            self._shortcut_pending_clause = None
+            if self._early_action is None:
+                self._cancel_shortcut_probe()
+            return
         text = data.get("text")
         eligible = (
             isinstance(text, str) and 1 <= len(text) <= 150 and data.get("stable_prefix") == text
-            and data.get("gate_only") is True and type(data.get("utterance_id")) is int
-            and type(data.get("app_pid")) is int and data["app_pid"] == wake.pid
             and not data.get("focused_is_text") and not data.get("focused_is_address_bar")
             and data.get("focused_role") != "AXSecureTextField" and not data.get("selected_text")
-            and self._wake_context_is_current(wake) and not self.fastpath.has_negation(text)
+            and self._shortcut_context_is_current(speech) and not self.fastpath.has_negation(text)
         )
-        clause = self._wake_shortcut_clause(text) if eligible else None
+        parse_clause = self._exact_shortcut_clause if speech.deliberate else self._wake_shortcut_clause
+        clause = parse_clause(text) if eligible else None
         target_app = self._early_open_app(clause, data) if clause else None
         scroll = clause is not None and clause.casefold() in ("scroll down", "scroll up") and self._as_meant(clause) == clause
         if target_app is None and not scroll:
             if self._early_action is None:
-                self._cancel_wake_probe()
+                self._cancel_shortcut_probe()
             return
-        if self._wake_probe is not None and not self._wake_probe.done():
-            if self._wake_pending_clause == clause:
+        if self._shortcut_probe is not None and not self._shortcut_probe.done():
+            if self._shortcut_pending_clause == clause:
                 return
             # New stable words supersede the old candidate.
-            self._cancel_wake_probe()
-        self._wake_pending_clause = clause
-        self._wake_probe = asyncio.create_task(self._run_wake_shortcut(wake, clause, target_app))
+            self._cancel_shortcut_probe()
+        self._shortcut_pending_clause = clause
+        self._cancel_speech_plan()
+        if self._timing_probe is not None:
+            self._timing_probe.cancel()
+            self._timing_probe = None
+            self._timing_candidate = None
+        self._shortcut_probe = asyncio.create_task(self._run_shortcut(speech, clause, target_app))
 
-    def _cancel_wake_probe(self):
-        if self._wake_probe is not None and self._wake_probe is not asyncio.current_task():
-            self._wake_probe.cancel()
-        self._wake_probe = None
-        self._wake_pending_clause = None
+    def _cancel_shortcut_probe(self):
+        if self._shortcut_probe is not None and self._shortcut_probe is not asyncio.current_task():
+            self._shortcut_probe.cancel()
+        self._shortcut_probe = None
+        self._shortcut_pending_clause = None
 
-    def _cancel_wake_speech(self):
-        wake, self._wake_speech = self._wake_speech, None
+    def _cancel_shortcut_speech(self):
+        wake, self._shortcut_speech = self._shortcut_speech, None
         if wake is not None:
-            self._closed_wake_utterances.append(wake.utterance_id)
-        self._cancel_wake_probe()
+            self._closed_shortcut_utterances.append(wake.utterance_id)
+        self._cancel_shortcut_probe()
 
-    async def _run_wake_shortcut(self, wake, clause, target_app):
+    async def _run_shortcut(self, wake, clause, target_app):
         def fresh(frame):
             return frame.t >= wake.started and display_id(frame.meta.get("display")) == wake.display
 
@@ -1462,7 +1515,7 @@ class Session:
             await self.ring.wait_for(fresh, 0.25)
             frame = self.ring.newest()
         if (
-            self._wake_probe is not asyncio.current_task() or not self._wake_context_is_current(wake)
+            self._shortcut_probe is not asyncio.current_task() or not self._shortcut_context_is_current(wake)
             or frame is None or not fresh(frame) or self.clock.now() - frame.t > 1.25
             or self.want_display not in (None, wake.display)
         ):
@@ -1479,7 +1532,8 @@ class Session:
         def still_current():
             current = self.ring.newest()
             return (
-                self._wake_probe is asyncio.current_task() and self.mode == "drive" and self.consent
+                self._shortcut_probe is asyncio.current_task() and self._shortcut_pending_clause == clause
+                and self.mode == "drive" and self.consent
                 and not self.guard_tripped() and not self.stopping
                 and str(self.state.get("frontmost_app") or "").strip() == wake.app
                 and current is not None and self.clock.now() - current.t <= 1.25 and pinned_frame.same_view(current)
@@ -1489,9 +1543,11 @@ class Session:
         self.bound_app, self.bound_pid = wake.app, wake.pid
         self._early_action = EarlySpeechAction(
             wake.pid, clause, asyncio.current_task(),
-            exact_app_open=target_app is not None, wake_utterance_id=wake.utterance_id,
+            exact_app_open=target_app is not None, shortcut_utterance_id=wake.utterance_id,
+            wake_addressed=not wake.deliberate,
         )
-        self.log("speech_gate_action", verb=command.verb, timing_model="explicit_wake")
+        source = "held_shortcut" if wake.deliberate else "explicit_wake"
+        self.log("speech_gate_action", verb=command.verb, timing_model=source)
         return await self._run_direct_commands([command], wake.generation, request=clause, still_current=still_current)
 
     def _gate_speech(self, data, text, pid, frame, previous_candidate):
@@ -1668,7 +1724,7 @@ class Session:
     def _cancel_early_action(self):
         self._deliberate_preview = False
         self._timing_candidate = None
-        self._cancel_wake_speech()
+        self._cancel_shortcut_speech()
         if self._timing_probe is not None:
             self._timing_probe.cancel()
             self._timing_probe = None
@@ -1702,8 +1758,10 @@ class Session:
                 element = await choose_element(decider, target, elements, timeout_s=0.35)
                 source = "local text"
         if element is None and gen == self.generation and (vision := self.vision_decider()) is not None:
-            element = await choose_element(vision, target, elements, timeout_s=1.5, frame=frame,
-                                           log=self.log if self.telemetry else None)
+            element = await choose_element(
+                vision, target, elements, timeout_s=1.5, frame=frame,
+                log=self.log if self.telemetry else None,
+            )
             source = "local vision"
         newest = self.ring.newest()
         if (

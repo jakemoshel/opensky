@@ -69,7 +69,7 @@ def test_exact_wake_shortcut_dispatches_once_and_duplicate_final_ids_are_consume
             await start(s)
             frame(s)
             await preview(s, text)
-            await asyncio.wait_for(s._wake_probe, 1)
+            await asyncio.wait_for(s._shortcut_probe, 1)
             assert actions == [expected] and finals == []
             await final(s, final_text, utterance_id=0)  # late previous utterance
             assert finals == []
@@ -105,7 +105,7 @@ def test_wake_preview_requires_explicit_current_complete_safe_shortcut(monkeypat
             await start(s)
             frame(s)
             await preview(s, text, **values)
-            assert s._wake_probe is None and s._speech_plan is None and s._early_action is None
+            assert s._shortcut_probe is None and s._speech_plan is None and s._early_action is None
         finally:
             await s.close()
 
@@ -139,7 +139,7 @@ def test_pending_wake_waits_for_a_current_display_and_loses_to_stop_revision_or_
             frame(s, display=5)
             await preview(s)
             await asyncio.wait_for(started.wait(), 1)
-            probe = s._wake_probe
+            probe = s._shortcut_probe
             match changed:
                 case "display":
                     frame(s, display=5)
@@ -190,7 +190,7 @@ def test_changed_wake_final_does_not_replay_the_early_open(monkeypatch):
             await start(s)
             frame(s)
             await preview(s)
-            await asyncio.wait_for(s._wake_probe, 1)
+            await asyncio.wait_for(s._shortcut_probe, 1)
             await final(s, "Hey OpenSkyDrive, open Calendar")
             assert finals == [] and spoken == ["The request changed after I started. Say the remaining step again."]
         finally:
@@ -243,7 +243,7 @@ def test_wake_rechecks_target_after_wire_gate_yields(monkeypatch, change):
             await start(s)
             frame(s)
             await preview(s, "Hey OpenSkyDrive, scroll down")
-            probe = s._wake_probe
+            probe = s._shortcut_probe
             await asyncio.wait_for(before_gate.wait(), 1)
             match change:
                 case "frame":
@@ -286,8 +286,244 @@ def test_arming_without_a_shortcut_does_not_drop_an_ordinary_final_when_more_spe
             await start(s, utterance_id=2)
             await final(s, "Show my notes", utterance_id=1)
             assert seen[0]["text"] == "Show my notes"
-            assert s._wake_speech.utterance_id == 2
+            assert s._shortcut_speech.utterance_id == 2
         finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+async def held_preview(s, text="Open Notes", **values):
+    await event(s, "input.text.preview", **{
+        "text": text, "stable_prefix": text, "gate_only": True, "shortcut_only": True,
+        "utterance_id": 1, "app_pid": 23, **values,
+    })
+
+
+@pytest.mark.parametrize(("command", "verb"), [("open Notes", "open_app"), ("scroll up", "scroll")])
+def test_held_shortcut_requires_no_wake_or_model_and_executes_once(monkeypatch, command, verb):
+    async def run():
+        s = drive_session(monkeypatch)
+        sent, fallback = [], []
+
+        async def execute(commands, gen, **kwargs):
+            sent.extend(c.verb for c in commands)
+            return [commands[0].raw + " (ok)"]
+
+        monkeypatch.setattr(s, "_run_direct_commands", execute)
+        monkeypatch.setattr(s, "_hear", fallback.append)
+        try:
+            await start(s, deliberate=True)
+            frame(s)
+            await held_preview(s, command)
+            await asyncio.wait_for(s._shortcut_probe, 1)
+            await final(s, command, deliberate=True)
+            await final(s, command, deliberate=True)
+            assert sent == [verb] and fallback == []
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("deliberate", "text", "values"), [
+    (False, "Open Notes", {}),
+    (True, "Hey OpenSkyDrive, open Notes", {}),
+    (True, "Open Notes, then scroll down", {}),
+    (True, "Open Notes", {"stable_prefix": "Open"}),
+    (True, "Open Notes", {"focused_role": "AXSecureTextField"}),
+    (True, "Open Notes", {"wake_only": True}),
+])
+def test_held_shortcut_refuses_wrong_mode_partial_or_unsafe_context(monkeypatch, deliberate, text, values):
+    async def run():
+        s = drive_session(monkeypatch)
+        try:
+            await start(s, deliberate=deliberate)
+            frame(s)
+            await held_preview(s, text, **values)
+            assert s._shortcut_probe is None and s._speech_plan is None
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("deliberate", [False, True])
+def test_openskydrive_own_window_cannot_arm_a_shortcut(monkeypatch, deliberate):
+    async def run():
+        s = drive_session(monkeypatch)
+        s.state["frontmost_app"] = "OpenSkyDrive"
+        try:
+            await event(s, "input.barge_in", deliberate=deliberate, utterance_id=1, display=4,
+                        app_pid=23, app_name="OpenSkyDrive")
+            assert s._shortcut_speech is None
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("command", ["open Notes", "scroll down"])
+@pytest.mark.parametrize("invalidate", ["during gate", "before wire"])
+def test_exact_final_falls_back_once_after_known_unsent_shortcut(monkeypatch, command, invalidate):
+    from skydrift.safety.gate import Verdict
+
+    async def run():
+        s = drive_session(monkeypatch)
+        s.local = False
+        fallback, attempted = [], []
+        monkeypatch.setattr(s, "_hear", fallback.append)
+
+        async def prepare_gate(*args, **kwargs):
+            if invalidate == "during gate":
+                await held_preview(s, " ", shortcut_invalidated=True)
+            return Verdict("allow", "fixture")
+
+        async def emit(kind, **kwargs):
+            if invalidate == "before wire" and kind == "computer.label.updated" and kwargs["label"] == "Working":
+                # WireSink has already passed the earlier safety fence, but it
+                # hasn't attempted to send computer.commands yet.
+                await held_preview(s, " ", shortcut_invalidated=True)
+            if kind == "computer.commands":
+                attempted.append(kwargs)
+            return True
+
+        monkeypatch.setattr(session.WireGate, "check", prepare_gate)
+        monkeypatch.setattr(s, "emit", emit)
+        try:
+            await start(s, deliberate=True)
+            frame(s)
+            await held_preview(s, command)
+            assert await asyncio.wait_for(s._shortcut_probe, 1) == []
+            await final(s, command, deliberate=True)
+            await final(s, command, deliberate=True)
+            assert attempted == [] and [d["text"] for d in fallback] == [command]
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("outcomes", [
+    ["scroll (denied: test)"], ["scroll (error: no acknowledgement)"], ["scroll (ok)"], RuntimeError("uncertain"),
+])
+def test_known_or_possibly_sent_shortcut_never_replays_on_final(monkeypatch, outcomes):
+    async def run():
+        s = drive_session(monkeypatch)
+        fallback = []
+        monkeypatch.setattr(s, "_hear", fallback.append)
+
+        async def execute(*args, **kwargs):
+            if isinstance(outcomes, Exception):
+                raise outcomes
+            return outcomes
+
+        monkeypatch.setattr(s, "_run_direct_commands", execute)
+        try:
+            await start(s, deliberate=True)
+            frame(s)
+            await held_preview(s, "scroll down")
+            await asyncio.gather(s._shortcut_probe, return_exceptions=True)
+            await held_preview(s, " ", shortcut_invalidated=True)
+            await final(s, "scroll down", deliberate=True)
+            assert fallback == []
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+def test_successful_held_scroll_consumes_only_the_first_clause(monkeypatch):
+    async def run():
+        s = drive_session(monkeypatch)
+        first, remaining = [], []
+        monkeypatch.setattr(s, "_hear", remaining.append)
+
+        async def execute(commands, gen, **kwargs):
+            first.extend(c.verb for c in commands)
+            return ["scroll (ok)"]
+
+        monkeypatch.setattr(s, "_run_direct_commands", execute)
+        try:
+            await start(s, deliberate=True)
+            frame(s)
+            await held_preview(s, "scroll down")
+            await asyncio.wait_for(s._shortcut_probe, 1)
+            await final(s, "scroll down and then read the title", deliberate=True)
+            assert first == ["scroll"] and [d["text"] for d in remaining] == ["read the title"]
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+def test_held_shortcut_cancels_an_older_generic_speculative_stream(monkeypatch):
+    async def run():
+        s = drive_session(monkeypatch)
+        started, cancelled = asyncio.Event(), asyncio.Event()
+
+        async def plan(*args):
+            started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                cancelled.set()
+
+        async def execute(commands, gen, **kwargs):
+            return [commands[0].raw + " (ok)"]
+
+        monkeypatch.setattr(s, "_plan_speech", plan)
+        monkeypatch.setattr(s, "_run_direct_commands", execute)
+        try:
+            await start(s, deliberate=True)
+            frame(s)
+            await event(s, "input.text.preview", text="Open", app_pid=23)
+            await asyncio.wait_for(started.wait(), 1)
+            await held_preview(s)
+            await asyncio.wait_for(cancelled.wait(), 1)
+            assert await asyncio.wait_for(s._shortcut_probe, 1) == ['open_app "Notes" (ok)']
+            assert s._speech_plan is None
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+def test_invalidation_after_wire_send_keeps_ledger_until_ack(monkeypatch):
+    from skydrift.safety.gate import Verdict
+
+    async def run():
+        s = drive_session(monkeypatch)
+        s.local = False
+        posted, release = asyncio.Event(), asyncio.Event()
+        fallback = []
+        monkeypatch.setattr(s, "_hear", fallback.append)
+
+        async def allow(*args, **kwargs):
+            return Verdict("allow", "fixture")
+
+        async def emit(kind, **data):
+            if kind == "computer.commands":
+                cmd_id = data["cmds"][0]["cmd_id"]
+                posted.set()
+                await release.wait()
+                s.resolve(cmd_id, {"ok": True})
+            return True
+
+        monkeypatch.setattr(session.WireGate, "check", allow)
+        monkeypatch.setattr(s, "emit", emit)
+        try:
+            await start(s, deliberate=True)
+            frame(s)
+            await held_preview(s, "scroll down")
+            await asyncio.wait_for(posted.wait(), 1)
+            await held_preview(s, " ", shortcut_invalidated=True)
+            assert s._early_action is not None
+            release.set()
+            await final(s, "scroll down", deliberate=True)
+            assert fallback == []
+        finally:
+            release.set()
             await s.close()
 
     asyncio.run(run())

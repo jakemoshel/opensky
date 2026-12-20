@@ -17,6 +17,13 @@ extension ClientSession {
             self?.sendSpeechPreview(text, app: app, stablePrefix: stable, gateOnly: gateOnly, focus: focus)
         }
         voice.wakeShortcutsAvailable = { [weak self] in self?.supportsWakeShortcutPreview == true }
+        voice.heldShortcutsAvailable = { [weak self] in self?.supportsHeldShortcutPreview == true }
+        voice.onHeldShortcutPreview = { [weak self] text, app, focus, id in
+            self?.sendWakeShortcutPreview(text, app: app, focus: focus, utteranceID: id, deliberate: true) == true
+        }
+        voice.onShortcutPreviewInvalidated = { [weak self] id, deliberate, app in
+            self?.invalidateShortcutPreview(utteranceID: id, deliberate: deliberate, app: app)
+        }
         voice.interruptibleWorkActive = { [weak self] in self?.hasVoiceInterruptibleWork == true }
         voice.onWakeShortcutPreview = { [weak self] text, app, focus, id in
             self?.sendWakeShortcutPreview(text, app: app, focus: focus, utteranceID: id) == true
@@ -67,7 +74,7 @@ extension ClientSession {
         executor.bind(to: app?.pid)
         let display = followDisplay(of: app?.pid)  // before `prefetchAX` maps the app's elements
         var info: [String: JSONValue] = ["deliberate": .bool(deliberate)]
-        if supportsWakeShortcutPreview, let utteranceID {
+        if supportsWakeShortcutPreview || supportsHeldShortcutPreview, let utteranceID {
             info["utterance_id"] = .number(Double(utteranceID))
             info["display"] = .number(Double(display))
             if let app {
@@ -121,20 +128,32 @@ extension ClientSession {
     }
 
     /// Do not send arbitrary hands-free partial text to the planner.
-    public func sendWakeShortcutPreview(_ text: String, app: BoundApp?, focus: FocusedElement, utteranceID: Int) -> Bool {
-        guard supportsWakeShortcutPreview, connection.isOpen, !working, !stopped,
+    public func sendWakeShortcutPreview(_ text: String, app: BoundApp?, focus: FocusedElement, utteranceID: Int,
+                                       deliberate: Bool = false) -> Bool {
+        guard (deliberate ? supportsHeldShortcutPreview : supportsWakeShortcutPreview), connection.isOpen, !working, !stopped,
               config.mode == .drive, config.targetApp == nil, let app, !focus.isTextField, !focus.isAddressBar,
               focus.role != "AXSecureTextField", focus.selectedText?.isEmpty != false else { return false }
         voicePreviewDispatched = true
         var info: [String: JSONValue] = [
             "text": .string(text), "stable_prefix": .string(text), "app_pid": .number(Double(app.pid)),
-            "wake_only": .bool(true), "gate_only": .bool(true), "utterance_id": .number(Double(utteranceID)),
+            "gate_only": .bool(true), "utterance_id": .number(Double(utteranceID)),
             "focused_is_text": .bool(false), "focused_is_address_bar": .bool(false),
             "focused_role": .string(focus.role),
         ]
+        info[deliberate ? "shortcut_only" : "wake_only"] = .bool(true)
         if let display = captureDisplay { info["display"] = .number(Double(display)) }
         send(EventType.inputTextPreview, info)
         return true
+    }
+
+    public func invalidateShortcutPreview(utteranceID: Int, deliberate: Bool, app: BoundApp?) {
+        guard let app, connection.isOpen, (deliberate ? supportsHeldShortcutPreview : supportsWakeShortcutPreview) else { return }
+        let info: [String: JSONValue] = [
+            "text": .string(" "), "shortcut_invalidated": .bool(true), "gate_only": .bool(true),
+            "utterance_id": .number(Double(utteranceID)), "app_pid": .number(Double(app.pid)),
+            (deliberate ? "shortcut_only" : "wake_only"): .bool(true),
+        ]
+        send(EventType.inputTextPreview, info)
     }
 
     public func cancelSpeechPreview() {
@@ -179,7 +198,7 @@ extension ClientSession {
                               axSnapshot: fits ? ax : nil, display: captureDisplay,
                               focusedIsAddressBar: context.focused.isAddressBar,
                               selectedText: selected, heard: context.heard, deliberate: context.deliberate ? true : nil,
-                              utteranceID: supportsWakeShortcutPreview ? context.utteranceID : nil)
+                              utteranceID: (supportsWakeShortcutPreview || supportsHeldShortcutPreview) ? context.utteranceID : nil)
     }
 
     // MARK: - ChatGPT sign-in (the answers arrive in `events.auth`)
@@ -193,8 +212,12 @@ extension ClientSession {
 /// dictation. The caller applies this only to a current run. Don't scan for
 /// these words in arbitrary prose (e.g. "write no" or "open Stopwatch").
 enum SpokenRunStop {
-    private static let leading = #"(?i)^\s*(?:(?:hey|okay|ok)[,\s]+)?(?:(?:open\s*sky\s*drive|skydrift)[,\s]+)?(?:stop|no)\b"#
-    private static let correction = #"(?i)(?:[.!?—–]\s*(?:stop|no)\b|\bno[,\s]+(?:wait|stop|actually|instead)\b)"#
+    private static let lead = #"^\s*(?:(?:hey|okay|ok|please)[,\s]+)?(?:(?:open\s*sky\s*drive|skydrift)[,\s]+)?"#
+    private static let stop = #"stop\b(?=\s*(?:[,;.!?—–]|$)|\s+(?:it|this|that|now|please|the run)\b)"#
+    private static let no = #"no\b(?=\s*[.!?]*\s*$|[,\s]+(?:wait|stop|actually|instead|don.?t|open|switch|click|scroll)\b)"#
+    private static let command = "(?:" + stop + "|" + no + ")"
+    private static let leading = "(?i)" + lead + command
+    private static let correction = #"(?i)(?:[.!?—–]\s*"# + command + #"|\bno[,\s]+(?:wait|stop|actually|instead)\b)"#
 
     static func matches(_ text: String) -> Bool {
         text.range(of: leading, options: .regularExpression) != nil

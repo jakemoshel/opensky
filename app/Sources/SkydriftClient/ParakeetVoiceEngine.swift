@@ -168,9 +168,12 @@ public final class ParakeetVoiceEngine: ObservableObject {
     public var onSpeechPreviewCancelled: (() -> Void)?
     /// A separate, strictly bounded path for stable, wake-addressed shortcuts.
     public var wakeShortcutsAvailable: () -> Bool = { false }
+    public var heldShortcutsAvailable: () -> Bool = { false }
     /// While work is active, check local partials sooner for a hard stop.
     public var interruptibleWorkActive: () -> Bool = { false }
     public var onWakeShortcutPreview: ((String, BoundApp?, FocusedElement, Int) -> Bool)?
+    public var onHeldShortcutPreview: ((String, BoundApp?, FocusedElement, Int) -> Bool)?
+    public var onShortcutPreviewInvalidated: ((Int, Bool, BoundApp?) -> Void)?
     public var activeUtteranceID: Int? { utterance?.id }
     /// Loudness 0...1, for the waveform.
     public var onLevel: ((Double) -> Void)?
@@ -210,7 +213,8 @@ public final class ParakeetVoiceEngine: ObservableObject {
         var sentStablePrefix: String?
         var wakeCandidate: String?
         var wakeAddressed = false
-        var sentWakeShortcut = false
+        var sentWakeShortcut: String?
+        var invalidatedShortcut = false
         /// The silence that ended it, seconds; nil when a key did.
         var pause: Double?
         var ended: ContinuousClock.Instant?
@@ -330,7 +334,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
     public func discardCurrentUtterance() {
         guard let u = utterance else { return }
         utterance = nil
-        if u.sentPrediction != nil || u.sentWakeShortcut { onSpeechPreviewCancelled?() }
+        if u.sentPrediction != nil || u.sentWakeShortcut != nil { onSpeechPreviewCancelled?() }
         u.ax.cancel()
         u.focused.cancel()
         partial?.cancel()
@@ -424,7 +428,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
         pending = []
         preRoll = []
         utterance?.ax.cancel()
-        if utterance?.sentPrediction != nil || utterance?.sentWakeShortcut == true { onSpeechPreviewCancelled?() }
+        if utterance?.sentPrediction != nil || utterance?.sentWakeShortcut != nil { onSpeechPreviewCancelled?() }
         utterance = nil
         onLevel?(0)
         refreshState()
@@ -500,9 +504,10 @@ public final class ParakeetVoiceEngine: ObservableObject {
               let u = utterance, u.samples.count <= Self.maxPartialSamples else { return }
         let usesNano = version == .phononNano
         let wakeEnabled = !u.deliberate && onWakeShortcutPreview != nil && wakeShortcutsAvailable()
+        let heldEnabled = u.deliberate && onHeldShortcutPreview != nil && heldShortcutsAvailable()
         // Keep the normal cadence for ambient speech. Once a wake phrase is
         // visible, sample each audio chunk to confirm the command sooner.
-        let step = usesNano || interruptibleWorkActive() || (wakeEnabled && u.wakeAddressed)
+        let step = usesNano || heldEnabled || interruptibleWorkActive() || (wakeEnabled && u.wakeAddressed)
             ? VoiceAudio.chunk : models.earlybird == nil ? Self.partialStep : Self.earlybirdStep
         guard u.samples.count - u.partialSamples >= step else { return }
         utterance?.partialSamples = u.samples.count
@@ -541,17 +546,30 @@ public final class ParakeetVoiceEngine: ObservableObject {
             self.onPartial?(text)
             // onPartial can synchronously hard-stop and clear this utterance.
             guard self.utterance?.id == u.id, self.cancelEpoch == epoch, !Task.isCancelled else { return }
-            if wakeEnabled, self.utterance?.sentWakeShortcut != true {
-                let candidate = WakeShortcutSpeech.candidate(text)
+            if wakeEnabled || heldEnabled {
+                let candidate = WakeShortcutSpeech.candidate(text, deliberate: heldEnabled)
                 let repeatCandidate = candidate != nil && self.utterance?.wakeCandidate == candidate
                 self.utterance?.wakeAddressed = WakeShortcutSpeech.isAddressed(text)
                 self.utterance?.wakeCandidate = candidate
-                if repeatCandidate,
+                if let sent = self.utterance?.sentWakeShortcut {
+                    if candidate != sent,
+                       !WakeShortcutSpeech.extends(sent, with: text, deliberate: heldEnabled),
+                       self.utterance?.invalidatedShortcut != true {
+                        self.utterance?.invalidatedShortcut = true
+                        self.onShortcutPreviewInvalidated?(u.id, heldEnabled, u.app)
+                    }
+                    // Final speech owns any follow-up. Never also start a
+                    // speculative planner for an utterance with an early action.
+                    return
+                }
+                if let candidate, repeatCandidate,
                    case let focus = await u.focused.value, !focus.isTextField, !focus.isAddressBar,
                    focus.role != "AXSecureTextField", focus.selectedText?.isEmpty != false,
                    self.utterance?.id == u.id, self.cancelEpoch == epoch, !Task.isCancelled {
-                    self.utterance?.sentWakeShortcut = self.onWakeShortcutPreview?(text, u.app, focus, u.id) == true
+                    let callback = heldEnabled ? self.onHeldShortcutPreview : self.onWakeShortcutPreview
+                    if callback?(text, u.app, focus, u.id) == true { self.utterance?.sentWakeShortcut = candidate }
                 }
+                if candidate != nil { return }
             }
             let sentPrediction = self.utterance?.sentPrediction
             // Start on the first usable result. Revise after two matching
@@ -643,11 +661,24 @@ enum WakeShortcutSpeech {
         text.range(of: wake, options: .regularExpression) != nil
     }
 
-    static func candidate(_ text: String) -> String? {
-        guard let wake = text.range(of: wake, options: .regularExpression) else { return nil }
-        let rest = text[wake.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
-        guard rest.range(of: command, options: .regularExpression) != nil else { return nil }
+    private static func speechBody(_ text: String, deliberate: Bool) -> String? {
+        if let wake = text.range(of: wake, options: .regularExpression) {
+            return text[wake.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return deliberate ? text.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+    }
+
+    static func candidate(_ text: String, deliberate: Bool = false) -> String? {
+        guard let rest = speechBody(text, deliberate: deliberate),
+              rest.range(of: command, options: .regularExpression) != nil else { return nil }
         return rest.trimmingCharacters(in: CharacterSet(charactersIn: ".!?")).lowercased()
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    static func extends(_ command: String, with text: String, deliberate: Bool) -> Bool {
+        guard let rest = speechBody(text, deliberate: deliberate) else { return false }
+        let exact = NSRegularExpression.escapedPattern(for: command)
+        let connector = #"(?:\s+|\s*[,;.]\s*)(?:and then|then)\b"#
+        return rest.range(of: "^" + exact + connector, options: [.regularExpression, .caseInsensitive]) != nil
     }
 }

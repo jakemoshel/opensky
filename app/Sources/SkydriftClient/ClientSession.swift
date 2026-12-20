@@ -70,6 +70,7 @@ public final class ClientSession {
     var supportsSpeechPreviews = false
     var supportsSpeechGate = false
     public private(set) var supportsWakeShortcutPreview = false
+    public private(set) var supportsHeldShortcutPreview = false
     public private(set) var busy = false
     public private(set) var stopped = false
     var capturer: ScreenCapturer?
@@ -552,6 +553,7 @@ public final class ClientSession {
                 supportsSpeechPreviews = c.speech_previews == true
                 supportsSpeechGate = c.speech_gate == true
                 supportsWakeShortcutPreview = c.wake_shortcut_preview == true
+                supportsHeldShortcutPreview = c.held_shortcut_preview == true
                 events.connected(c)
             }
         case EventType.labelUpdated:
@@ -813,6 +815,8 @@ public final class ClientSession {
     /// off and every callout is gone.
     public func userStop() {
         stopped = true
+        voiceInterruptedRun = false
+        voicePreviewDispatched = false
         halt(nack: .escape)
         stopVoice?()
         overlay?.model.stopAll()
