@@ -8,13 +8,14 @@
 #
 # Needs macOS 14+, the Command Line Tools (Swift 6) and Python 3.11+ (or uv,
 # which fetches Python for you). Installs pinned dependencies only, into
-# .venv inside this folder. Writes one small file that tells the app where
+# .venv inside this folder (an alias to a private venv for paths with a colon).
+# Writes one small file that tells the app where
 # its brain lives: ~/Library/Application Support/Skydrift/brain.json.
 # The first app build also makes a signing certificate in your login keychain, so
 # macOS keeps the app's permissions after a rebuild; it may ask for your password.
 # Nothing is installed system-wide and no key is asked for here.
 set -eu
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 cd "$ROOT"
 
 # macOS 27.2 Command Line Tools ship a SwiftUI SDK that references SwiftUIMacros
@@ -54,7 +55,36 @@ MACOS_MAJOR=$(sw_vers -productVersion | cut -d. -f1)
 
 # ---------------------------------------------------------------- Python brain
 step "Python brain (.venv)"
-VENV="$ROOT/.venv"
+SUPPORT="$HOME/Library/Application Support/Skydrift"
+ALIAS="$ROOT/.venv"
+VENV="$ALIAS"
+EXTERNAL_VENV=0
+case "$ROOT" in
+  *:*)
+    # uv won't create a venv whose path contains the PATH separator. Use a
+    # private location specific to this physical checkout, not a shared venv.
+    EXTERNAL_VENV=1
+    STORE="$SUPPORT/checkout-venvs"
+    case "$STORE" in *:*) fail "The home directory also contains a colon. Clone into a path without colons and reinstall." ;; esac
+    CHECKSUM=$(printf '%s' "$ROOT" | shasum -a 256)
+    SLOT="$STORE/${CHECKSUM%% *}"
+    VENV="$SLOT/venv"
+    MARKER="$SLOT/.openskydrive-checkout-venv"
+    if [ -e "$ALIAS" ] || [ -L "$ALIAS" ]; then
+      if [ ! -L "$ALIAS" ] || [ "$(readlink "$ALIAS")" != "$VENV" ]; then
+        fail "Leaving the existing $ALIAS untouched. Move it aside and run the installer again."
+      fi
+    fi
+    [ ! -L "$STORE" ] || fail "Leaving the existing $STORE symlink untouched."
+    (umask 077; mkdir -p "$STORE")
+    if (umask 077; mkdir "$SLOT") 2>/dev/null; then
+      (umask 077; : > "$MARKER")
+    elif [ -L "$SLOT" ] || [ ! -f "$MARKER" ] || [ -L "$MARKER" ]; then
+      fail "Leaving the existing $SLOT untouched; it is not an OpenSkyDrive checkout environment."
+    fi
+    [ ! -L "$VENV" ] || fail "Leaving the existing $VENV symlink untouched."
+    ;;
+esac
 UV="$(command -v uv || true)"
 pick_python() {
   for name in python3.13 python3.12 python3.11 python3; do
@@ -67,7 +97,11 @@ pick_python() {
   return 1
 }
 if [ ! -x "$VENV/bin/python" ] || ! "$VENV/bin/python" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
-  rm -rf "$VENV"
+  if [ "$EXTERNAL_VENV" = 0 ]; then
+    rm -rf "$VENV"
+  elif [ -e "$VENV" ]; then
+    fail "The managed venv at $VENV is incomplete or unusable. Move that venv aside and rerun the installer."
+  fi
   if [ -n "$UV" ]; then
     "$UV" venv --quiet --python ">=3.11" "$VENV"
   else
@@ -82,10 +116,22 @@ else
   "$VENV/bin/python" -m pip install --quiet --disable-pip-version-check -e "$ROOT"
 fi
 "$VENV/bin/python" -m skydrift.cli --version >/dev/null || fail "the brain did not import; see the pip output above"
+if [ "$EXTERNAL_VENV" = 1 ]; then
+  # os.symlink never follows or overwrites a destination, including a directory
+  # created after the check above. Installing again keeps the existing alias.
+  "$VENV/bin/python" -c '
+import os, sys
+target, alias = sys.argv[1:]
+try:
+    os.symlink(target, alias)
+except FileExistsError:
+    if not os.path.islink(alias) or os.readlink(alias) != target:
+        sys.exit(f"error: leaving the existing {alias} untouched")
+' "$VENV" "$ALIAS"
+fi
 echo "    brain installed (pinned dependencies)"
 
 # Tell the app where its brain is. Paths only, never keys.
-SUPPORT="$HOME/Library/Application Support/Skydrift"
 mkdir -p "$SUPPORT"
 "$VENV/bin/python" -c 'import json, sys; json.dump({"python": sys.argv[1], "root": sys.argv[2]}, open(sys.argv[3], "w"), indent=2)' \
   "$VENV/bin/python" "$ROOT" "$SUPPORT/brain.json"
