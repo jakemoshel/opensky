@@ -12,6 +12,7 @@ import SkydriftClient
     @Test func filesFoundDoesNotMeanLoaded() {
         #expect(SpeechModelReadiness(version: .phononNano, state: .idle, filesFound: true).status == "Files found, not loaded")
         #expect(SpeechModelReadiness(version: .unified, state: .idle, filesFound: false).status == "Not installed")
+        #expect(SpeechModelReadiness(version: .phononNano, state: .downloading(0), filesFound: true).status == "Loading")
         #expect(SpeechModelReadiness(version: .unified, state: .downloading(0.5), filesFound: true).status == "Preparing")
         #expect(SpeechModelReadiness(version: .phononNano, state: .failed("private path"), filesFound: true).status == "Couldn’t load")
         #expect(SpeechModelReadiness(version: .unified, state: .ready, filesFound: true).status == "Loaded")

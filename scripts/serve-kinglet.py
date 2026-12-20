@@ -10,7 +10,7 @@ import json
 import math
 import os
 import re
-from threading import Lock
+from threading import Event, Lock, Thread
 
 from PIL import Image
 
@@ -26,13 +26,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
-            self.reply(200, {"status": "ok", "model": "kinglet-2b", "timing": self.server.timing is not None})
+            if self.server.ready.is_set():
+                self.reply(200, {"status": "ok", "model": "kinglet-2b", "timing": self.server.timing is not None})
+            else:
+                self.reply(503, {"status": "loading", "model": "kinglet-2b"})
         else:
             self.reply(404, {"error": "unknown endpoint"})
 
     def do_POST(self):
         if self.path not in ("/v1/systemone", "/v1/timing"):
             return self.reply(404, {"error": "unknown endpoint"})
+        if not self.server.ready.is_set():
+            return self.reply(503, {"status": "loading"})
         if self.headers.get("Origin") or self.headers.get_content_type() != "application/json":
             return self.reply(415, {"error": "expected a local JSON client"})
         self.connection.settimeout(5)
@@ -114,33 +119,40 @@ def main():
     os.environ.setdefault("PYTORCH_ALLOC_CONF", "mps_large_alloc_threshold_mb:10")
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ.setdefault("FASTCU_QUERY", "heard")
-    from fastcu.models.d1_2b import D1TwoBPicker
-    from fastcu.posttrain.model import load_posttrained_picker
-
-    picker = (load_posttrained_picker("d1-2b", args.adapter, device="mps")
-              if args.adapter else D1TwoBPicker(device="mps"))
-    picker.load_on_device = True
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+        server.ready = Event()
         server.timing_lock = Lock()
         server.vision_lock = Lock()
-        picker.load()
-        if args.mlx or (Path(__file__).resolve().parents[1] / ".local-models/use-mlx").is_file():
-            import gc
-            import torch
-            from king_mlx import convert
-            convert(picker.model, 4)
-            gc.collect()
-            torch.mps.empty_cache()
-        server.model = picker.model
-        server.timing = (
-            timing_model(args.timing_gate, args.navigation_gate, args.navigation_threshold)
-            if args.timing_gate else None
-        )
-        # Warm the vision path before advertising readiness.
-        server.model.system_one("Warmup", {"ready": {"type": "noul", "instructions": "Is this an image?"}},
-                                [Image.new("RGB", (320, 240))])
-        print(f"Kinglet 2B ready at http://127.0.0.1:{server.server_port}?images=1", flush=True)
-        server.serve_forever()
+        listener = Thread(target=server.serve_forever, daemon=True)
+        listener.start()
+        try:
+            from fastcu.models.d1_2b import D1TwoBPicker
+            from fastcu.posttrain.model import load_posttrained_picker
+
+            picker = (load_posttrained_picker("d1-2b", args.adapter, device="mps")
+                      if args.adapter else D1TwoBPicker(device="mps"))
+            picker.load_on_device = True
+            picker.load()
+            if args.mlx or (Path(__file__).resolve().parents[1] / ".local-models/use-mlx").is_file():
+                import gc
+                import torch
+                from king_mlx import convert
+                convert(picker.model, 4)
+                gc.collect()
+                torch.mps.empty_cache()
+            server.model = picker.model
+            server.timing = (
+                timing_model(args.timing_gate, args.navigation_gate, args.navigation_threshold)
+                if args.timing_gate else None
+            )
+            # Warm the vision path before advertising readiness.
+            server.model.system_one("Warmup", {"ready": {"type": "noul", "instructions": "Is this an image?"}},
+                                    [Image.new("RGB", (320, 240))])
+            server.ready.set()
+            print(f"Kinglet 2B ready at http://127.0.0.1:{server.server_port}?images=1", flush=True)
+            listener.join()
+        finally:
+            server.shutdown()
 
 
 if __name__ == "__main__":

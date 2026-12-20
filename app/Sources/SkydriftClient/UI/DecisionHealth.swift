@@ -6,7 +6,7 @@ public enum DecisionHealth: Equatable, Sendable {
     /// It answers, with the name of its model when it gives one.
     case running(model: String?)
     case notRunning
-    /// This app started it and it still loads its model.
+    /// The server started and is still loading its model.
     case starting
     /// macOS does not let the app ask: plain http to another network. The brain
     /// is not bound by that rule, so the server may well run.
@@ -37,13 +37,17 @@ public enum DecisionHealth: Equatable, Sendable {
         return parts.url
     }
 
-    /// Only 200 counts. A body that is not JSON, or names no model, still means it runs.
+    /// A 503 with a loading status means the server is warming up.
     init(status: Int, body: Data) {
+        let reply = try? JSONDecoder().decode(JSONValue.self, from: body)
+        if status == 503, reply?["status"]?.string == "loading" {
+            self = .starting
+            return
+        }
         guard status == 200 else {
             self = .notRunning
             return
         }
-        let reply = try? JSONDecoder().decode(JSONValue.self, from: body)
         let model = reply?["model"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
         self = .running(model: model?.isEmpty == false ? model : nil)
     }

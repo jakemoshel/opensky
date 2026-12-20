@@ -14,7 +14,7 @@ struct SpeechModelReadiness: Equatable {
         }
         status = switch state {
         case .idle: filesFound ? "Files found, not loaded" : "Not installed"
-        case .downloading: "Preparing"
+        case .downloading: version == .phononNano ? "Loading" : "Preparing"
         case .ready: "Loaded"
         case .failed: "Couldn’t load"
         }

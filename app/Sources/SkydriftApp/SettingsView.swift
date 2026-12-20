@@ -220,6 +220,9 @@ private struct VoicePane: View {
 private struct ModelsPane: View {
     @ObservedObject var state: AppState
     @State private var model = ""
+    @State private var kingletHealth: DecisionHealth?
+    private static let defaultKingletServer = "http://127.0.0.1:8001"
+
     @State private var install: BrainLaunch.Install?
 
     private var usesChatGPT: Bool { state.brainChoice == BrainCatalog.chatGPT }
@@ -242,7 +245,28 @@ private struct ModelsPane: View {
                 Toggle("Kinglet", isOn: $state.kingletEnabled)
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()
             }
+            if state.kingletEnabled {
+                Hairline()
+                SettingRow(title: "Default Kinglet server", note: "Port 8001 on this Mac.") {
+                    HStack(spacing: Sky.Space.s) {
+                        if kingletHealth == .starting || kingletHealth == nil {
+                            ProgressView().controlSize(.small).accessibilityHidden(true)
+                        }
+                        Text(kingletStatus).foregroundStyle(Sky.ink2)
+                    }
+                }
+            }
+            Hairline()
+            SettingRow(title: "Local speech", note: speech.model) {
+                HStack(spacing: Sky.Space.s) {
+                    if case .downloading = state.voice.modelState {
+                        ProgressView().controlSize(.small).accessibilityHidden(true)
+                    }
+                    Text(speech.status).foregroundStyle(Sky.ink2)
+                }
+            }
         }
+        .task(id: state.kingletEnabled) { await watchKinglet() }
         Card {
             SettingRow(title: "Cloud model", note: "The provider can receive submitted requests and screenshots.") {
                 SkyMenu("Cloud model", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) }),
@@ -305,6 +329,31 @@ private struct ModelsPane: View {
                     }
                 }
             }
+        }
+    }
+
+    private var speech: SpeechModelReadiness {
+        SpeechModelReadiness(version: state.voice.version, state: state.voice.modelState, filesFound: state.voiceOnDisk)
+    }
+
+    private var kingletStatus: String {
+        switch kingletHealth {
+        case .running: return "Ready"
+        case .starting: return "Loading models"
+        case .notRunning: return "Not running"
+        case .unknown: return "Unavailable"
+        case nil: return "Checking"
+        }
+    }
+
+    private func watchKinglet() async {
+        kingletHealth = nil
+        guard state.kingletEnabled, !state.isSample else { return }
+        while !Task.isCancelled {
+            let health = await DecisionHealth.check(Self.defaultKingletServer)
+            guard !Task.isCancelled else { return }
+            kingletHealth = health
+            try? await Task.sleep(for: .seconds(2))
         }
     }
 
@@ -407,7 +456,7 @@ private struct DecisionServerRow: View {
         case .notRunning where DecisionModel.startsWithCommand(state.deciderServer) && !state.deciderProcess.installed:
             return "Not installed. Run: \(DecisionModel.serverCommand)"
         case .notRunning: return "Not running"
-        case .starting: return "Starting"
+        case .starting: return "Loading model"
         case .unknown: return "Cannot check this address without https"
         case nil: return "Checking"
         }
