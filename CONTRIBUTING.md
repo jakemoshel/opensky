@@ -1,6 +1,6 @@
 # Contributing
 
-Start with [How to Contribute](coding-agents.md) for a walkthrough from finding an issue to opening a pull request, with guidance for people and coding agents.
+Start with [How to Contribute](coding-agents.md) for a walkthrough from finding an issue to syncing your local checkout after a merge, with guidance for people and coding agents.
 
 Thanks for helping. A few rules keep this project safe to run on people's machines.
 
@@ -22,6 +22,10 @@ uv pip install --python .venv/bin/python -e ".[dev]"
 - Run `make test-python` for Python changes and `app/scripts/test.sh` for Swift changes. CI runs both on macOS.
 - Open a PR against `main`. Describe the user-visible change, how you tested it, and any permission, signing, or model setup it affects. Include light and dark screenshots for UI changes where practical.
 - For install and update issues, include the old and new app versions, macOS version, source or disk image install, and a redacted error. Report vulnerabilities privately using [SECURITY.md](SECURITY.md).
+
+## After your PR merges
+
+Update your local `main` from the original repository after every merge, including when you contribute from a fork. If you use a coding agent, have it verify the updated local commit before handing the work back. Follow the [post-merge sync steps](coding-agents.md#5-update-your-local-checkout-after-the-merge).
 
 ## Rules
 
