@@ -59,6 +59,57 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
+    /// Hand off a JPEG and its metadata as an ordered pair on the same socket.
+    /// A capture slot is not released until both messages have finished.
+    /// Ctrl/Stop, state and audio use the ordinary send path.
+    func sendCapture(_ frame: MediaFrame, metadata: Envelope, completed: @escaping (Bool) -> Void) {
+        guard let socket = task, let text = try? metadata.encoded() else {
+            completed(false)
+            return
+        }
+        final class Result: @unchecked Sendable {
+            let lock = NSLock()
+            private var error: Error?
+            func record(_ value: Error?) {
+                guard let value else { return }
+                lock.lock()
+                if error == nil { error = value }
+                lock.unlock()
+            }
+            func failure() -> Error? {
+                lock.lock()
+                defer { lock.unlock() }
+                return error
+            }
+        }
+        let result = Result()
+        let group = DispatchGroup()
+        sentFrames += 1
+        sentEvents += 1
+        group.enter()
+        socket.send(.data(frame.encoded())) { error in
+            result.record(error)
+            group.leave()
+        }
+        group.enter()
+        socket.send(.string(text)) { error in
+            result.record(error)
+            group.leave()
+        }
+        group.notify(queue: .main) { [weak self, weak socket] in
+            guard let self, let socket, self.task === socket else {
+                completed(false)
+                return
+            }
+            if let error = result.failure() {
+                self.closed("send failed: \(error.localizedDescription)")
+                completed(false)
+            } else {
+                completed(true)
+            }
+        }
+    }
+
     func receive() {
         task?.receive { [weak self] result in
             guard let self else { return }

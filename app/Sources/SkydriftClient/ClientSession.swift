@@ -144,6 +144,9 @@ public final class ClientSession {
             lastState = nil
         }
     }
+    private var captureSends = LatestCaptureQueue<CapturedFrame>()
+    private var captureSendEpoch = UUID()
+
     var stateTimer: Timer?
 
     public init(config: SessionConfig, overlay: OverlayController? = nil) {
@@ -216,6 +219,8 @@ public final class ClientSession {
         stopped = true
         queuedAfterStop = nil
         queuedAfterStopID = nil
+        captureSends.reset()
+        captureSendEpoch = UUID()
         connection.onEvent = nil
         connection.onOpen = nil
         connection.onClose = nil
@@ -258,6 +263,8 @@ public final class ClientSession {
         queuedAfterStop = nil
         queuedAfterStopID = nil
         supportsStopBarrier = false
+        captureSends.reset()
+        captureSendEpoch = UUID()
         let displays = Displays.all().map(Displays.info)
         let create = SessionCreate(displays: displays, mode: config.mode, inputBackend: executor.inputBackend, targetApp: config.targetApp)
         var data = (try? JSONValue.from(create)) ?? [:]
@@ -531,10 +538,31 @@ public final class ClientSession {
     }
 
     func sendFrame(_ captured: CapturedFrame) {
-        guard connection.isOpen else { return }
-        let f = numbered(captured)
-        connection.send(media: MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg))
-        send(EventType.mediaFrameMeta, f.meta)
+        guard connection.isOpen, let ready = captureSends.offer(captured) else { return }
+        sendCapturePair(ready)
+    }
+
+    private func sendCapturePair(_ ready: LatestCaptureQueue<CapturedFrame>.Ready) {
+        let epoch = captureSendEpoch
+        var f = numbered(ready.frame)
+        // changedRect refers to the immediately preceding capture, not
+        // necessarily the preceding delivery. Never claim it is a heartbeat
+        // or that only a small region moved when an intermediate image was dropped.
+        if ready.coalesced { f.changedRect = nil }
+        guard let data = try? JSONValue.from(f.meta) else {
+            captureSends.reset()
+            return
+        }
+        let frame = MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg)
+        let meta = Envelope(type: EventType.mediaFrameMeta, session: sessionID, ts: clock.now(), data: data)
+        connection.sendCapture(frame, metadata: meta) { [weak self] sent in
+            guard let self, self.captureSendEpoch == epoch else { return }
+            guard sent, self.connection.isOpen else {
+                self.captureSends.reset()
+                return
+            }
+            if let next = self.captureSends.completed() { self.sendCapturePair(next) }
+        }
         remember(f)
         events.frame(f)
     }
@@ -810,8 +838,14 @@ public final class ClientSession {
         } else if let pt = command.point {
             // A callout is drawn on the display it was meant for; anything
             // else must not act on a display that is no longer watched.
-            let elsewhere = callout == nil && mapping?.display.id != latest?.display.id
-            if elsewhere || history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt) {
+            let pending = captureSends.pending
+            let watching = pending?.frame.mapping ?? latest
+            let elsewhere = callout == nil && mapping?.display.id != watching?.display.id
+            let unobserved = pending.map {
+                FrameHistory.Entry(seq: frameSeq &+ 1, ts: $0.frame.ts,
+                                   changedRect: $0.coalesced ? nil : $0.frame.changedRect)
+            }
+            if elsewhere || history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt, pending: unobserved) {
                 finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
                 return
             }
