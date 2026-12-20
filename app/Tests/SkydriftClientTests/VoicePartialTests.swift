@@ -75,6 +75,59 @@ import Testing
         #expect(log.order == ["partial", "partial", "final"])
     }
 
+    @Test(arguments: [false, true])
+    func aPriorFinalWaitingForFocusCannotBlockCurrentStop(_ usePartial: Bool) async {
+        let e = fakes.engine(), oldFocus = FocusGate()
+        var pid: Int32 = 7
+        var firstRecognized = false, controlReads = 0, stopped = false, delivered = 0
+        e.boundApp = { BoundApp(pid: pid, name: "Notes") }
+        e.focusedElement = { pid in
+            if pid == 7 { return await oldFocus.read() }
+            return FocusedElement(isTextField: false, role: "AXWindow", title: "Current")
+        }
+        e.interruptibleWorkActive = { usePartial && firstRecognized }
+        let isStop = "loud=\(2 * VoiceAudio.chunk) "
+        e.onControlPartial = { [weak e] text in
+            controlReads += 1
+            guard usePartial, text.hasPrefix(isStop) else { return false }
+            stopped = true
+            e?.cancel()
+            return true
+        }
+        e.onFinalControl = { [weak e] text in
+            if !firstRecognized {
+                firstRecognized = true
+                return false
+            }
+            guard !usePartial, text.hasPrefix(isStop) else { return false }
+            stopped = true
+            e?.cancel()
+            return true
+        }
+        e.onTranscript = { _, _, _ in delivered += 1 }
+        e.turnOn()
+        await fakes.wait("started listening") { e.state == .listening }
+        fakes.say([loud, quiet, quiet])
+        await fakes.wait("older final recognized") { firstRecognized }
+        #expect(e.state == .transcribing && delivered == 0)
+
+        pid = 8
+        // No trailing silence or finished transcript in the partial case.
+        if usePartial {
+            fakes.say([loud])
+            await fakes.wait("new control-only partial ran") { controlReads == 1 }
+            fakes.say([loud])
+        } else {
+            fakes.say([loud, loud, quiet, quiet])
+        }
+        await fakes.wait("new Stop consumed while older focus is still pending") { stopped }
+        #expect(!e.isOn && delivered == 0)
+        await oldFocus.release()
+        await fakes.wait("cancelled deliveries drain") { e.state == .off }
+        #expect(delivered == 0)
+        #expect(await transcriber.mostAtOnce == 1)
+    }
+
     @Test func nanoStartsPlanningOnTheFirstPartialBeforeKeyRelease() async {
         let e = fakes.engine()
         e.version = .phononNano

@@ -259,8 +259,15 @@ public final class ParakeetVoiceEngine: ObservableObject {
     /// The partial transcription in flight; there is never a second one.
     private var partial: Task<Void, Never>?
     private var partialUtterance: Int?
-    /// Transcriptions run one after another, so transcripts keep their order.
-    private var lastTranscription: Task<Void, Never>?
+    private struct RecognizedSpeech: Sendable {
+        let text: String
+        let stt: Duration
+    }
+    /// Serialize model use, but keep AX out of that lane. Ordinary delivery
+    /// stays ordered even if a newer local Stop can be recognized first.
+    private var lastRecognition: Task<RecognizedSpeech?, Never>?
+    private var lastDelivery: Task<Void, Never>?
+    private var recognizing = 0
     private var transcribing = 0
     /// Bumped by `cancel`: transcripts still in the works are dropped.
     private var cancelEpoch = 0
@@ -569,7 +576,9 @@ public final class ParakeetVoiceEngine: ObservableObject {
     /// Show what was said so far, unless the model is busy. Keep a small local
     /// Stop-only sample after the display/preview limit, never a planner preview.
     private func transcribePartial() {
-        guard partial == nil, transcribing == 0, let models, let u = utterance else { return }
+        guard partial == nil, recognizing == 0, let models, let u = utterance else { return }
+        let controlOnly = transcribing > 0  // an older final is still awaiting context
+        if controlOnly && !interruptibleWorkActive() { return }
         let rollingControl = u.samples.count > Self.maxPartialSamples
         if rollingControl && (onAddressedControlPartial == nil || !interruptibleWorkActive()) { return }
         let usesNano = version == .phononNano
@@ -626,7 +635,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
                 self.utterance?.latestPartial = text
                 self.utterance?.confidentPreview = nil
             }
-            if self.onControlPartial?(text) == true { return }
+            if self.onControlPartial?(text) == true || controlOnly { return }
             self.onPartial?(text)
             // A callback can synchronously clear this utterance.
             guard self.canPreview(id: u.id, session: mine, epoch: epoch), !Task.isCancelled else { return }
@@ -711,19 +720,35 @@ public final class ParakeetVoiceEngine: ObservableObject {
             onNote?("dropped a sound of \(Self.milliseconds(u.samples)) ms: too short")
             return u.ax.cancel()
         }
-        let (previous, partial, epoch) = (lastTranscription, partial, cancelEpoch)
+        let (previousRecognition, previousDelivery, partial, epoch) = (lastRecognition, lastDelivery, partial, cancelEpoch)
+        recognizing += 1
         transcribing += 1
-        lastTranscription = Task { [weak self, u] in
-            await previous?.value
-            await partial?.value  // no new one starts while `transcribing`
-            await self?.transcribe(u, with: models, epoch: epoch)
-            self?.transcribing -= 1
-            self?.refreshState()
+        let recognition = Task<RecognizedSpeech?, Never> { [weak self, u] in
+            _ = await previousRecognition?.value
+            await partial?.value  // no new partial starts while recognition is queued
+            guard let self else { return nil }
+            defer {
+                self.recognizing -= 1
+                if self.recognizing == 0 { self.lastRecognition = nil }
+            }
+            return await self.recognize(u, with: models, epoch: epoch)
+        }
+        lastRecognition = recognition
+        lastDelivery = Task { [weak self, u] in
+            let words = await recognition.value
+            await previousDelivery?.value
+            guard let self else { return }
+            defer {
+                self.transcribing -= 1
+                if self.transcribing == 0 { self.lastDelivery = nil }
+                self.refreshState()
+            }
+            if let words { await self.deliver(words, for: u, epoch: epoch) }
         }
     }
 
-    private func transcribe(_ u: Utterance, with models: VoiceModels, epoch: Int) async {
-        guard epoch == cancelEpoch else { return note(u, "cancelled before it was transcribed") }
+    private func recognize(_ u: Utterance, with models: VoiceModels, epoch: Int) async -> RecognizedSpeech? {
+        guard epoch == cancelEpoch else { note(u, "cancelled before it was transcribed"); return nil }
         let text: String
         let asked = ContinuousClock.now
         do {
@@ -736,19 +761,25 @@ public final class ParakeetVoiceEngine: ObservableObject {
             }
         } catch {
             if epoch == cancelEpoch { onError?("Transcription failed: \(error.localizedDescription)") }
-            return
+            return nil
         }
         let stt = ContinuousClock.now - asked
-        guard !text.isEmpty else { return note(u, "no words recognized") }
-        // Do not let a delayed final from an earlier utterance terminate
-        // newer work. This callback is only for local Stop, not steering.
-        if epoch == cancelEpoch, utteranceCount == u.id, onFinalControl?(text) == true { return }
+        guard !text.isEmpty else { note(u, "no words recognized"); return nil }
+        // An older final must not terminate a newer utterance. A current Stop
+        // does not need the old or new AX lookup, even without a usable partial.
+        if epoch == cancelEpoch, utteranceCount == u.id, onFinalControl?(text) == true { return nil }
+        return RecognizedSpeech(text: text, stt: stt)
+    }
+
+    private func deliver(_ speech: RecognizedSpeech, for u: Utterance, epoch: Int) async {
+        guard epoch == cancelEpoch else { return note(u, "cancelled after it was transcribed") }
         var context = VoiceContext(app: u.app, focused: await u.focused.value, deliberate: u.deliberate, utteranceID: u.id)
         let ax = await u.ax.value
         guard epoch == cancelEpoch else { return note(u, "cancelled after it was transcribed") }
         context.heard = HeardTiming(speechMS: Self.milliseconds(u.samples), pauseMS: u.pause.map { Int(($0 * 1000).rounded()) },
-                                    waitMS: Self.milliseconds(u.ended.map { .now - $0 } ?? stt), sttMS: Self.milliseconds(stt))
-        onTranscript?(text, context, ax)
+                                    waitMS: Self.milliseconds(u.ended.map { .now - $0 } ?? speech.stt),
+                                    sttMS: Self.milliseconds(speech.stt))
+        onTranscript?(speech.text, context, ax)
     }
 
     private func note(_ u: Utterance, _ what: String) {
