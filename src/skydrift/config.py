@@ -50,6 +50,7 @@ DEFAULT_BASE_URLS: dict[str, str] = {
 DEFAULT_MODELS: dict[str, str] = {
     "codex": "gpt-6.1-terra",
     "deepseek": "deepseek-flash",
+    "ollama": "qwen3-vl:2b",
     "vercel-ai-gateway": "moonshotai/kimi-k3.1-pro",
 }
 
@@ -63,7 +64,7 @@ CONFIG_PATHS = [
 
 @dataclass
 class Config:
-    provider: str = "openrouter:google/gemini-3.1-flash-lite"
+    provider: str = "none:"
     # OpenDecider nano on this Mac (`make decider`). While it is not running, the
     # built-in rules answer (docs/decision-models.md).
     decider: str = "systemone:http://127.0.0.1:8000"

@@ -1,0 +1,16 @@
+# Install in the repo-local decider venv with its original Python shebang.
+import os
+from pathlib import Path
+import sys
+
+root = Path(__file__).resolve().parents[3]
+args = sys.argv[1:]
+pinned = ["serve", "--model", "manjunathshiva/opendecider-nano",
+          "--revision", "1e1f0a7322e446c5ae9bbe840df11680f18a752a",
+          "--host", "127.0.0.1", "--port"]
+if args[:-1] == pinned and (root / ".local-models/use-mlx").is_file():
+    os.execv(sys.executable, [sys.executable, str(root / "scripts/nano_mlx.py"), "--port", args[-1]])
+
+from opendecider.cli import main
+
+sys.exit(main())

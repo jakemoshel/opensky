@@ -127,6 +127,6 @@ def test_colon_checkout_preserves_unmanaged_external_slot(sandbox):
     (venv / "important").touch()
     _, result = install(name)
     assert result.returncode != 0
-    assert "not an OpenSkyDrive checkout environment" in result.stderr
+    assert "not an OpenSkyDiver checkout environment" in result.stderr
     assert (venv / "important").exists()
     assert not count.exists()

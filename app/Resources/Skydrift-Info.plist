@@ -5,9 +5,9 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>OpenSkyDrive</string>
+	<string>OpenSkyDiver</string>
 	<key>CFBundleExecutable</key>
-	<string>OpenSkyDrive</string>
+	<string>OpenSkyDiver</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
@@ -15,7 +15,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>OpenSkyDrive</string>
+	<string>OpenSkyDiver</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -33,13 +33,13 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>OpenSkyDrive looks at your screen so it can see what you ask about and check its own work.</string>
+	<string>OpenSkyDiver looks at your screen so it can see what you ask about and check its own work.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>OpenSkyDrive listens locally on your Mac while switched on so you can control apps with your voice.</string>
+	<string>OpenSkyDiver listens locally on your Mac while switched on so you can control apps with your voice.</string>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>OpenSkyDrive uses Apple Events to control apps on your Mac when you ask it to.</string>
+	<string>OpenSkyDiver uses Apple Events to control apps on your Mac when you ask it to.</string>
 	<key>NSAccessibilityUsageDescription</key>
-	<string>OpenSkyDrive uses Accessibility to press buttons and type in apps for you, and to stop the moment you touch the mouse or keyboard.</string>
+	<string>OpenSkyDiver uses Accessibility to press buttons and type in apps for you, and to stop the moment you touch the mouse or keyboard.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>MIT License</string>
 </dict>

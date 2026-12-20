@@ -1,6 +1,6 @@
-# Set up OpenSkyDrive for a Mac user
+# Set up OpenSkyDiver for a Mac user
 
-OpenSkyDrive is a menu bar app for voice control and on-screen guidance. Swift handles permissions, speech, screen capture, Accessibility and overlays. The Python service handles planning, routing and safety checks. Some internal names still use Skydrift.
+OpenSkyDiver is a menu bar app for voice control and on-screen guidance. Swift handles permissions, speech, screen capture, Accessibility and overlays. The Python service handles planning, routing and safety checks. Some internal names still use Skydrift.
 
 ## 1. Check the Mac and the checkout
 
@@ -17,15 +17,15 @@ command -v uv || python3 --version
 
 Use Apple Silicon, macOS 14 or newer, Swift 6, Git and either uv or Python 3.11+. If developer tools are missing, run `xcode-select --install` and let the user finish Apple's installer. Use uv for the optional MLX profile.
 
-Check whether OpenSkyDrive is already running and whether `~/Library/Application Support/Skydrift/brain.json` exists. Both `make app` and `make brain-only` register the current checkout in that file. If it points elsewhere, preserve the working install and confirm which checkout should own the service before switching it. For an isolated build use `SKYDRIFT_SIGN_ID=- app/scripts/bundle.sh` from the root. That builds only the app. It leaves the service registration alone.
+Check whether OpenSkyDiver is already running and whether `~/Library/Application Support/Skydrift/brain.json` exists. Both `make app` and `make brain-only` register the current checkout in that file. If it points elsewhere, preserve the working install and confirm which checkout should own the service before switching it. For an isolated build use `SKYDRIFT_SIGN_ID=- app/scripts/bundle.sh` from the root. That builds only the app. It leaves the service registration alone.
 
 ## 2. Build and launch
 
 ```sh
 make app
-codesign --verify --deep --strict app/build/OpenSkyDrive.app
+codesign --verify --deep --strict app/build/OpenSkyDiver.app
 .venv/bin/python -m skydrift.cli --version
-open app/build/OpenSkyDrive.app
+open app/build/OpenSkyDiver.app
 ```
 
 The first source build may ask for a local signing certificate. The user handles Keychain prompts. Keep the checkout and its virtual environment in place. The source build needs them on the next launch. Never disable Gatekeeper, reset privacy grants, or grant access through automation.
@@ -42,13 +42,13 @@ Explain one permission at a time. On the first setup screen, choose **Allow** fo
 
 If a prompt was dismissed, use **Open Settings** beside that permission. In System Settings → Privacy & Security, enable the exact app that was launched. If missing, reveal the bundle with **Show in Finder** and add it where macOS offers a plus button. Follow the macOS relaunch prompt. Recheck **Permissions…** from the app menu. Do not quit an active task without the user's consent.
 
-Download speech recognition if voice is wanted. On the second screen the user chooses a planner and enters credentials privately. Cloud providers can receive requests and screenshots. Do not collect credentials in chat, shell history, config commits or logs. The user can finish setup and choose a planner later in Settings → Models.
+Download speech recognition if voice is wanted. On the second screen the user can keep the local action mode or choose a cloud backup and enter credentials privately. Cloud providers can receive requests and screenshots. Do not collect credentials in chat, shell history, config commits or logs. The user can finish setup and choose a planner later in Settings → Models.
 
 ## 4. Verify a first task
 
 Run `make doctor` locally. The terminal's grants may differ from the app's grants. Check the app's own permission rows. With the user's consent, try typing “Open Calculator” in the menu bar panel, then “Circle the black box” with a clear target visible. Confirm the mark appears without clicking it. Esc twice stops an active task. Check Settings → Model Logs for the route and duration. Do not paste private screen data or transcripts in issues.
 
-Optional accelerated decisions are described in [local MLX setup](docs/local-mlx.md). Ask before large downloads. Start the two servers before the app, verify both health responses and preserve existing config keys. These models handle bounded decisions. A planner is still needed for free-form work.
+Optional accelerated decisions are described in [local MLX setup](docs/local-mlx.md). Ask before large downloads. Start the two servers before the app, verify both health responses and preserve existing config keys. These models handle bounded local actions. An optional cloud backup can handle finalized requests that require general planning.
 
 ## 5. Troubleshoot and hand back
 
@@ -59,10 +59,15 @@ Optional accelerated decisions are described in [local MLX setup](docs/local-mlx
 
 ## Update or roll back
 
-Follow [Install or update OpenSkyDrive](docs/install-update.md) for the user’s install type. Verify the app version and signature after the update. Keep the previous release available until the new copy runs.
+Follow [Install or update OpenSkyDiver](docs/install-update.md) for the user’s install type. Verify the app version and signature after the update. Keep the previous release available until the new copy runs.
 
 ## Development checks
 
 For code changes, follow [How to Contribute](coding-agents.md).
 
 Run `make test-python` and `app/scripts/test.sh`. Follow [DESIGN.md](DESIGN.md) and keep JSON Render output inside the existing TypeScript catalog. Keep routing and timing in the established task and action entry points. For early execution, verify wait and ready decisions, cancellation, stale-frame rejection and no duplicate drawing on the final transcript. Preserve safety checks. Keep model weights, user settings, captures, keys and transcripts out of Git.
+
+## Language boundaries
+
+- The JSON Render overlay uses TypeScript. Keep model output constrained to its existing catalog.
+- Swift owns the macOS capture, Accessibility, shortcuts, and overlay windows. Python owns the model workers and task routing. Keep these boundaries when improving the UI or latency. Consider Rust only for an isolated bottleneck after profiling identifies it.

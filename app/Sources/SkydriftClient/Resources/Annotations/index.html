@@ -10,24 +10,32 @@
     svg { inset: 0; }
     .label, .reply {
       box-sizing: border-box;
-      background: #111113;
-      color: #f5f5f5;
+      background: #15171d;
+      color: #f1f3f7;
       border: 1px solid rgb(255 255 255 / 14%);
       font: 13px/16px -apple-system, sans-serif;
-      letter-spacing: -0.1px;
       overflow: hidden;
     }
-    .label { border-radius: 7px; padding: 5px 9px; font-weight: 600; box-shadow: 0 2px 6px rgb(0 0 0 / 22%); }
+    .label { border-radius: 7px; padding: 5px 9px; font-weight: 600; box-shadow: 0 2px 6px #0004; }
     .reply-area { display: flex; flex-direction: column; }
-    .reply { border-radius: 12px; padding: 11px 15px; line-height: 19px; box-shadow: 0 4px 12px rgb(0 0 0 / 24%); }
+    .reply { border-radius: 12px; padding: 11px 15px; line-height: 19px; box-shadow: 0 5px 14px #0005; }
     .label span, .reply span { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
     .label span { -webkit-line-clamp: 2; }
     .reply span { -webkit-line-clamp: 14; white-space: pre-wrap; }
+    @media (prefers-reduced-motion: no-preference) {
+      .ink:not(.ink-ring), .label, .reply { animation: annotation-fade 150ms ease-out both; }
+      .ink-ring path {
+        stroke-dasharray: 1;
+        animation: annotation-draw 240ms cubic-bezier(.2, .65, .3, 1) both;
+      }
+    }
+    @keyframes annotation-fade { from { opacity: 0; } }
+    @keyframes annotation-draw { from { stroke-dashoffset: 1; opacity: .7; } }
     @media (prefers-contrast: more) {
       .label, .reply { border-color: rgb(255 255 255 / 45%); }
     }
   </style>
-  <title>OpenSkyDrive annotations</title>
+  <title>OpenSkyDiver annotations</title>
 </head>
 <body><div id="annotations"></div><script src="renderer.js"></script></body>
 </html>

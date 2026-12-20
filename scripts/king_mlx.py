@@ -1,7 +1,5 @@
 """D1-2B language stack for System One scoring with the local Kinglet adapter."""
 import math
-from pathlib import Path
-from mlx_weights import unpack
 
 import mlx.core as mx
 import numpy as np
@@ -19,19 +17,32 @@ def rotate(x, cos, sin):
 
 
 class Decoder(torch.nn.Module):
-    def __init__(self, original):
+    def __init__(self, original, bits):
         super().__init__()
         self.config = original.config
         self.embed_tokens = original.embed_tokens
         self.rotary_emb = original.rotary_emb
         self.embedding_norm = original.embedding_norm
-        self.bits = 4
-        checkpoint = Path(__file__).resolve().parents[1] / ".local-models/king-mlx"
-        self.blocks = [{} for _ in original.layers]
-        for name, weight in unpack(checkpoint).items():
-            index, key = name.split(".", 1)
-            self.blocks[int(index)][key] = weight
-        mx.eval(self.blocks)
+        self.bits = bits
+        self.blocks = []
+        for layer in original.layers:
+            weights = {}
+            for name, module in layer.named_modules():
+                if not name or ".lora_" in name or name.endswith(".base_layer"):
+                    continue
+                if hasattr(module, "base_layer"):
+                    weight = array(module.base_layer.weight)
+                    delta = array(module.lora_B.default.weight) @ array(module.lora_A.default.weight)
+                    weight = weight + delta * module.scaling["default"]
+                elif hasattr(module, "weight"):
+                    weight = array(module.weight)
+                else:
+                    continue
+                if weight.ndim == 2 and bits < 16 and weight.shape[0] >= 64:
+                    weight = mx.quantize(weight, group_size=64, bits=bits)
+                weights[name] = weight
+            mx.eval(weights)
+            self.blocks.append(weights)
 
     def get_input_embeddings(self):
         return self.embed_tokens
@@ -99,7 +110,7 @@ class Decoder(torch.nn.Module):
         return BaseModelOutputWithPast(last_hidden_state=self.embedding_norm(output))
 
 
-def convert(model):
+def convert(model, bits):
     mx.set_cache_limit(32 << 20)
-    model.model.language_model = Decoder(model.model.language_model).eval()
+    model.model.language_model = Decoder(model.model.language_model, bits).eval()
     mx.clear_cache()

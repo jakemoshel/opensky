@@ -7,23 +7,19 @@ import SwiftUI
 /// design can be checked. No brain, no microphone, no prompts, and nothing is
 /// saved: the settings live in a throwaway domain and history in memory.
 ///
-/// NAME: popover, popover-idle, popover-typing, popover-notice, popover-working, popover-controls, onboarding,
+/// NAME: popover, popover-idle, popover-typing, popover-notice, onboarding,
 /// onboarding-chatgpt, onboarding-claude, settings,
 /// settings-voice, settings-models, settings-keys, settings-overlay,
-/// settings-server, settings-system, settings-logs, history, pill, callouts, permission-helper.
+/// settings-server, settings-system, settings-logs, history, pill, callouts.
 ///
 /// `SkydriftApp --shots [DIR]` renders all of them in both appearances.
 @MainActor
 enum Shots {
     private static var keep: [AnyObject] = []
-    private static let names = ["popover", "popover-idle", "popover-typing", "popover-notice", "popover-working", "popover-controls", "pill", "callouts", "permission-helper",
+    private static let names = ["popover", "popover-idle", "popover-typing", "popover-notice", "pill", "callouts",
                                 "settings", "settings-voice", "settings-models", "settings-keys", "settings-overlay", "settings-server", "settings-system", "settings-logs",
                                 "onboarding", "onboarding-chatgpt", "onboarding-claude", "history"]
     private static let domain = "dev.skydrift.shots"
-    private static let modelConfiguration = (try? JSONDecoder().decode(SessionCreated.self, from: Data("""
-    {"session":"fixture","model_configuration":{"planner":"non_loopback","text_decider":"loopback",
-     "timing":"not_configured","vision":"loopback"}}
-    """.utf8)))?.modelConfiguration
 
     static func run(name: String, argv: [String]) {
         func option(_ flag: String) -> String? { argv.firstIndex(of: flag).flatMap { $0 + 1 < argv.count ? argv[$0 + 1] : nil } }
@@ -64,23 +60,11 @@ enum Shots {
     }
 
     private static func open(_ name: String) -> NSWindow {
-        let w: NSWindow
-        if name == "permission-helper" {
-            // No AppState/PermissionsModel, System Settings lookups, or live actions.
-            let size = PermissionHelperView.size(showRescue: true)
-            let view = PermissionHelperView(kind: .accessibility, allowed: false,
-                                            rescue: PermissionRescueRow(visible: true, reveal: {}, reopen: {}),
-                                            close: {})
-            w = bare(view.frame(width: size.width, height: size.height))
-            keep = [w]
-        } else {
-            let defaults = UserDefaults(suiteName: domain)!
-            defaults.removePersistentDomain(forName: domain)
-            let state = AppState(defaults: defaults, history: nil)
-            fill(state)
-            w = window(name, state)
-            keep = [w, state]
-        }
+        let defaults = UserDefaults(suiteName: domain)!
+        defaults.removePersistentDomain(forName: domain)
+        let state = AppState(defaults: defaults, history: nil)
+        fill(state)
+        let w = window(name, state)
         w.level = .floating
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         w.center()
@@ -89,6 +73,7 @@ enum Shots {
             w.setFrameOrigin(NSPoint(x: area.midX - w.frame.width / 2, y: area.midY - w.frame.height / 2))
         }
         w.orderFrontRegardless()
+        keep = [w, state]
         return w
     }
 
@@ -104,47 +89,29 @@ enum Shots {
 
     private static func window(_ name: String, _ state: AppState) -> NSWindow {
         switch name {
-        case "popover", "popover-idle", "popover-typing", "popover-notice", "popover-working", "popover-controls":
-            if name != "popover" && name != "popover-working" { rest(state) }
+        case "popover", "popover-idle", "popover-typing", "popover-notice":
+            if name != "popover" { rest(state) }
             if name == "popover-typing" { state.draft = "Reply to Priya that Thursday works,\nthen move the meeting to 3 pm" }
             if name == "popover-notice" { state.status = .unreachable("The brain did not start.") }
-            if name == "popover-working" { state.overlay.model.set(state: .working, text: "Opening the second result") }
-            return bare(PopoverView(state: state, buddy: state.overlay.model, field: RequestFieldFocus(),
-                                    showsControls: name == "popover-controls"))
+            return bare(PopoverView(state: state, buddy: state.overlay.model, field: RequestFieldFocus()))
         case "pill": return bare(BuddySheetView())
         case "callouts":
             return bare(VStack(spacing: Sky.Space.l) { ForEach(OverlayColor.allCases) { CalloutSample(color: $0) } }
                 .padding(Sky.Space.xl).background(Sky.panel))
         case "settings-voice": state.settingsPane = .voice
-        case "settings-models":
-            state.settingsPane = .models
-            state.brainURL = "ws://brain.example.invalid:8765"
-            state.brainID = "ollama"
-            state.ollamaModels = [OllamaModel(name: state.brainChoice.defaultModel, capabilities: ["completion", "vision"])]
-            state.modelConfiguration = modelConfiguration
+        case "settings-models": state.settingsPane = .models
         case "settings-keys":
             (state.settingsPane, state.brainID, state.savedKeys) = (.models, "deepseek", [])
         case "settings-overlay": state.settingsPane = .overlay
         case "settings-server": (state.settingsPane, state.decider, state.deciderHealth) = (.overlay, .server, .notRunning)
-        case "settings-system":
-            state.settingsPane = .system
-            state.modelConfiguration = modelConfiguration
-            rest(state)
-            // A normal titled window can be clamped to the runner's screen.
-            // Give the scroll content a fixed canvas to show its lower rows.
-            return bare(SettingsView(state: state)
-                .frame(width: SettingsView.size.width, height: 1000))
+        case "settings-system": state.settingsPane = .system
         case "settings-logs": state.settingsPane = .logs
-        case "onboarding-chatgpt": state.onboardingStep = 1
+        case "onboarding-chatgpt": (state.brainID, state.onboardingStep) = (BrainCatalog.chatGPT.id, 1)
         case "onboarding-claude": (state.brainID, state.onboardingStep) = ("anthropic", 1)
         default: break
         }
         let kind = AppWindow(rawValue: name.split(separator: "-").first.map(String.init) ?? "") ?? .settings
-        let w = kind.make(state: state, open: { _ in }, close: {})
-        if name == "settings-models" {
-            w.setContentSize(NSSize(width: SettingsView.size.width, height: 700))
-        }
-        return w
+        return kind.make(state: state, open: { _ in }, close: {})
     }
 
     private static func bare(_ view: some View) -> NSWindow {

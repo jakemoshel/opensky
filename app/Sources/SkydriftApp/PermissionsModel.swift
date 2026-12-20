@@ -190,7 +190,7 @@ struct PermissionButton: View {
             Done("Allowed").accessibilityLabel("\(kind.rawValue) allowed")
         } else if kind == .screen, permissions.needsRelaunch, PermissionsModel.canRelaunch {
             Button("Relaunch") { PermissionsModel.relaunch() }
-                .help("macOS applies this permission when OpenSkyDrive starts again")
+                .help("macOS applies this permission when OpenSkyDiver starts again")
         } else {
             let title = permissions.asked(kind) ? "Open Settings" : "Allow"
             Button(title) { permissions.allow(kind) }

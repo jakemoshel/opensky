@@ -72,10 +72,10 @@ function arrowPath(fromX: number, fromY: number, toX: number, toY: number): stri
   return `M ${fromX} ${fromY} Q ${cx} ${cy} ${toX} ${toY} M ${wingA[0]} ${wingA[1]} L ${toX} ${toY} L ${wingB[0]} ${wingB[1]}`;
 }
 
-function InkStroke({ path, color, width }: { path: string; color: string; width: number }) {
-  return <svg aria-hidden="true" fill="none" strokeLinecap="round" strokeLinejoin="round">
-    <path d={path} stroke="#12151a" strokeWidth={width + 2} />
-    <path d={path} stroke={color} strokeWidth={width} />
+function InkStroke({ path, color, width, draws = false }: { path: string; color: string; width: number; draws?: boolean }) {
+  return <svg className={draws ? "ink ink-ring" : "ink"} aria-hidden="true" fill="none" strokeLinecap="round" strokeLinejoin="round">
+    <path d={path} pathLength={1} stroke="#12151a" strokeWidth={width + 2} />
+    <path d={path} pathLength={1} stroke={color} strokeWidth={width} />
   </svg>;
 }
 
@@ -87,7 +87,7 @@ const { registry } = defineRegistry(catalog, {
       const parsed = circle.safeParse(props);
       if (!parsed.success) return null;
       const { x, y, width, height, color, stroke } = parsed.data;
-      return <InkStroke path={ringPath(x, y, width, height)} color={color} width={stroke} />;
+      return <InkStroke path={ringPath(x, y, width, height)} color={color} width={Math.min(stroke + 0.5, 4)} draws />;
     },
     Label: ({ props }) => {
       const parsed = label.safeParse(props);

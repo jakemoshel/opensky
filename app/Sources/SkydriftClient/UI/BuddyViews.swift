@@ -69,8 +69,7 @@ struct PillView: View {
     @ViewBuilder private func content(_ pill: PillState) -> some View {
         switch pill {
         case .idle:
-            HStack { OverlayMark(size: 18) }
-                .asSwitch("OpenSkyDrive, off", toggle: onToggle)
+            DotMarkView(.resting, color: Sky.live, pitch: PillState.Layout.dot).asSwitch("OpenSkyDiver, off", toggle: onToggle)
         case .confirm(let prompt):
             if let confirm = model.confirm { ConfirmView(prompt: prompt, confirm: confirm, model: model) }
         case .acting(let text):
@@ -94,7 +93,7 @@ struct PillView: View {
                 listeningMark
                 label(pill.text)
             }
-            .asSwitch("OpenSkyDrive, listening", toggle: onToggle)
+            .asSwitch("OpenSkyDiver, listening", toggle: onToggle)
         case .hearing(let text):
             HStack(spacing: PillState.Layout.gap) {
                 listeningMark
@@ -113,15 +112,15 @@ struct PillView: View {
             }
             .padding(.leading, PillState.Layout.padding)
             .padding(.trailing, PillState.Layout.stopMargin)
-            .asSwitch("OpenSkyDrive, listening", toggle: onToggle)  // the words change too fast to be read out
+            .asSwitch("OpenSkyDiver, listening", toggle: onToggle)  // the words change too fast to be read out
         case .heard(let text):
             HStack(spacing: PillState.Layout.gap) {
                 workingMark
                 label(text, cut: .head)
             }
-            .padding(.horizontal, PillState.Layout.padding).asSwitch("OpenSkyDrive, heard \(text)", toggle: onToggle)
+            .padding(.horizontal, PillState.Layout.padding).asSwitch("OpenSkyDiver, heard \(text)", toggle: onToggle)
         case .preparing, .stopped, .control:
-            label(pill.text).padding(.horizontal, PillState.Layout.padding).asSwitch("OpenSkyDrive, \(pill.text)", toggle: onToggle)
+            label(pill.text).padding(.horizontal, PillState.Layout.padding).asSwitch("OpenSkyDiver, \(pill.text)", toggle: onToggle)
         }
     }
 

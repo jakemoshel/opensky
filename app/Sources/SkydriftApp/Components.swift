@@ -291,7 +291,7 @@ struct ClaudeSetup: View {
     }
 }
 
-/// Key, Ollama model or note for a brain that is not ChatGPT.
+/// Key or note for a brain that is not ChatGPT.
 struct BrainSetup: View {
     @ObservedObject var state: AppState
     let brain: BrainChoice
@@ -300,39 +300,10 @@ struct BrainSetup: View {
         Group {
             if let account = brain.keyAccount {
                 KeyField(state: state, account: account, hint: brain.hint)
-            } else if brain.id == "ollama" {
-                ollama
+            } else if brain == BrainCatalog.local {
+                Text(brain.hint).font(Sky.small).foregroundStyle(Sky.ink2)
             } else {
                 Text("Plans with a fixed script. It clicks nothing.").font(Sky.small).foregroundStyle(Sky.ink2)
-            }
-        }
-        .onAppear { if brain.id == "ollama" { state.detectOllama() } }
-        .onChange(of: brain) { _, new in if new.id == "ollama" { state.detectOllama() } }
-    }
-
-    @ViewBuilder private var ollama: some View {
-        if let models = state.ollamaModels, !models.isEmpty {
-            SettingRow(title: "Model", note: "Choose one that reads images.") {
-                SkyMenu("Model", selection: Binding(get: { state.model(for: brain) }, set: { state.pick(model: $0, for: brain) }),
-                        options: models.map { ($0.name, $0.name) })
-            }
-            if let chosen = models.first(where: { $0.name == state.model(for: brain) }), !chosen.readsImages {
-                Text(chosen.reportsImageSupport == false
-                     ? "The selected model reports no image support. Choose a vision model for screen actions."
-                     : "Image support is unknown for the selected model. Screen actions need a model that reads images.")
-                    .font(Sky.small).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
-            }
-            if !models.contains(where: \.readsImages) {
-                Text("No installed model was identified as a vision model. Try: ollama pull \(brain.defaultModel)")
-                    .font(Sky.small).foregroundStyle(Sky.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            }
-        } else {
-            HStack(spacing: Sky.Space.s) {
-                Text(state.ollamaModels == nil ? "Ollama is not running. Open it, then check again."
-                     : "Ollama has no models yet. Run: ollama pull \(brain.defaultModel)")
-                    .font(Sky.small).foregroundStyle(Sky.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                Button("Check again") { state.detectOllama() }
             }
         }
     }

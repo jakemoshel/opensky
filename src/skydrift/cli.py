@@ -175,11 +175,11 @@ def doctor_fixes(perms: list[tuple[str, str, str]], key_vendors: set[str], local
                      f"{host_app}, then quit and reopen it. Shortcut: "
                      f"open 'x-apple.systempreferences:com.apple.preference.security?{pane}'")
     vendor, _ = split_spec(cfg.provider)
-    usable = bool(key_vendors) or bool(local_up) or vendor == "codex"  # codex: uses the ChatGPT sign-in
+    usable = bool(key_vendors) or bool(local_up) or vendor in {"none", "codex"}
     if not usable:
         fixes.append("No model is reachable: no API key in the environment and no local server running. Pick one: "
-                     "export OPENROUTER_API_KEY=... (one key, many models), or paste a key in Skydrift.app > "
-                     "Settings > Models, or start Ollama (ollama serve). To try it with no model at all: "
+                     "export OPENROUTER_API_KEY=... (one key, many models), or paste a key in OpenSkyDiver.app > "
+                     "Settings > Models. To try it with no model at all: "
                      "skydrift run --provider fake:demo --text hi")
     elif not _vendor_has_key(cfg, cfg.provider):
         env = KEY_ENV_FOR.get(vendor, f"the {vendor} key")
@@ -259,7 +259,7 @@ def cmd_doctor(args) -> int:
     print(f"\nConfigured: provider={cfg.provider} decider={cfg.decider} stt={cfg.stt}")
     brain_up = _port_open("127.0.0.1", 8765)
     print("Brain on 127.0.0.1:8765: " + ("running" if brain_up else
-          "not running (Skydrift.app starts one by itself; by hand: skydrift serve)"))
+          "not running (OpenSkyDiver.app starts one by itself; by hand: skydrift serve)"))
     if args.ping:
         print("\nPing (tiny text request, a fraction of a cent each):")
         specs = args.ping_spec or [s for v, s in DEFAULT_PING_MODELS.items() if cfg.api_key(v)]
@@ -653,7 +653,7 @@ def serve_notes(cfg: Config) -> list[str]:
         vendor, _ = split_spec(cfg.provider)
         env = KEY_ENV_FOR.get(vendor, f"a {vendor} key")
         notes.append(f"model {cfg.provider} needs {env}, which is not set: tasks will fail until you add it "
-                     "(Skydrift.app > Settings > Models) or pick another model")
+                     "(OpenSkyDiver.app > Settings > Models) or pick another model")
     return notes
 
 

@@ -676,10 +676,10 @@ public final class ParakeetVoiceEngine: ObservableObject {
                 && (sentPrediction == nil || self.utterance?.latestPartial == text)
             let words = text.split(whereSeparator: \.isWhitespace)
             let stablePrefix = zip(previousWords, words).prefix { $0.0 == $0.1 }.map { $0.1 }.joined(separator: " ")
-            let canPlan = eligible && sentPrediction != text
+            let canPlan = words.count >= 2 && eligible && sentPrediction != text
             let canGate = self.utterance?.confidentPreview == text && !stablePrefix.isEmpty
                 && self.utterance?.sentStablePrefix != stablePrefix
-            if u.deliberate, canPlan || canGate, words.count >= 2 {
+            if u.deliberate, canPlan || canGate {
                 self.utterance?.pendingPreview = .speech(text: text, normalized: words.joined(separator: " "),
                                                          stablePrefix: stablePrefix, plan: canPlan, gate: canGate)
                 self.deliverPreview(id: u.id, session: mine, epoch: epoch)

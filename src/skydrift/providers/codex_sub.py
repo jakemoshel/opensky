@@ -258,7 +258,7 @@ class AppServer:
             server = cls(proc, workspace)
             try:
                 await server.request("initialize", {
-                    "clientInfo": {"name": "skydrift", "title": "OpenSkyDrive", "version": "0.2.1"},
+                    "clientInfo": {"name": "skydrift", "title": "OpenSkyDiver", "version": "0.2.0"},
                     "capabilities": {"experimentalApi": True},
                 })
                 server.send({"method": "initialized", "params": {}})

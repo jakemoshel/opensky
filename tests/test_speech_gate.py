@@ -96,9 +96,9 @@ def test_recent_views_keep_motion_without_duplicate_heartbeats():
     assert [f.jpeg for f in ring.recent_views(3, max_age=0.25)] == [b"second", b"third"]
 
 
-def test_general_early_task_keeps_screen_and_context_without_restart(monkeypatch):
+def test_cloud_backup_waits_for_final_and_keeps_screen_context(monkeypatch):
     async def run():
-        cfg = Config(provider="ollama:test", decider="local", timing_gate_url="http://127.0.0.1:8001")
+        cfg = Config(provider="vercel-ai-gateway:test", decider="local", timing_gate_url="http://127.0.0.1:8001")
         s = session.Session(cfg)
         previous = s.ring.push(Frame(b"older screen", 640, 400, 0))
         latest = s.ring.push(Frame(b"latest screen", 640, 400, 0.1))
@@ -118,7 +118,7 @@ def test_general_early_task_keeps_screen_and_context_without_restart(monkeypatch
                 return Ready()
 
         class Planner:
-            name = "ollama:test"
+            name = "vercel-ai-gateway:test"
             supports_images = True
 
             async def stream(self, messages, *, images, max_tokens):
@@ -139,14 +139,15 @@ def test_general_early_task_keeps_screen_and_context_without_restart(monkeypatch
             text = "Explain the highlighted paragraph"
             await event("input.text.preview", text=text, stable_prefix=text, app_pid=8,
                         gate_only=True, selected_text="The quarterly benchmark")
+            await asyncio.wait_for(s._timing_probe, 2)
+            assert not started.is_set()
+            await event("input.text.final", text=text + ".", app_pid=8, deliberate=True,
+                        selected_text="The quarterly benchmark")
             await asyncio.wait_for(started.wait(), 2)
             context, images = requests[0]
             assert images == [latest] and previous not in images
             assert text in context and "The quarterly benchmark" in context and "Review the notes" in context
             job = s.job
-            await event("input.text.final", text=text + ".", app_pid=8, deliberate=True)
-            await asyncio.gather(*s._judging)
-            assert s.job is job and len(requests) == 1
             release.set()
             await asyncio.wait_for(job, 2)
             assert len(requests) == 1
@@ -178,3 +179,93 @@ def test_model_call_records_only_metadata():
     assert end[1]["location"] == "cloud" and end[1]["cached_input_tokens"] == 4
     assert end[1]["images"] == 1
     assert not {"text", "context", "screenshot", "headers", "key"} & end[1].keys()
+
+
+def test_backup_waits_for_a_final_request_that_needs_it(monkeypatch):
+    async def run():
+        s = session.Session(Config(provider="vercel-ai-gateway:test", decider="local"))
+        s.ring.push(dark_frame())
+        handled = []
+        fallback = []
+
+        async def direct(commands, gen, **kwargs):
+            handled.extend(command.verb for command in commands)
+            return []
+
+        async def start(text, **kwargs):
+            fallback.append(text)
+
+        monkeypatch.setattr(s, "_run_direct_commands", direct)
+        monkeypatch.setattr(s, "start", start)
+        try:
+            text = "summarize the argument in this document"
+            s._prepare_speech({"text": text, "app_pid": 7, "gate_only": True})
+            assert s._speech_plan is None
+
+            await s._process_utterance({"text": "scroll down", "explicit": True}, s.generation)
+            assert handled == ["scroll"]
+            assert fallback == []
+
+            assert await s._process_utterance(
+                {"text": text, "explicit": True}, s.generation, local_only=True
+            ) is False
+            assert fallback == []
+
+            await s._process_utterance({"text": text, "explicit": True}, s.generation)
+            assert fallback == [text]
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+def test_command_prefix_prepares_context_without_executing(monkeypatch):
+    async def run():
+        s = session.Session(Config(decider="local", timing_gate_url="http://127.0.0.1:8001"))
+        frame = s.ring.push(dark_frame())
+        reads = []
+
+        async def snapshot():
+            reads.append(True)
+            return {"elements": [{"label": "Black rectangle"}]}
+
+        monkeypatch.setattr(s, "_fetch_ax_snapshot", snapshot)
+        try:
+            for prefix in ("open", "go", "circle", "show", "close"):
+                s._deliberate_preview = True
+                assert s._gate_speech({"stable_prefix": prefix}, prefix, 7, frame, None)
+                assert s._timing_probe is None
+                prepared = s._command_context[3]
+                assert await s._command_snapshot() == {"elements": [{"label": "Black rectangle"}]}
+                assert s._command_context[3] is prepared
+                s._cancel_early_action()
+                assert s._command_context is None
+            assert len(reads) == 5
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+def test_navigation_only_prepares_on_an_incomplete_target(monkeypatch):
+    async def run():
+        s = session.Session(Config(decider="local", timing_gate_url="http://127.0.0.1:8001"))
+        s.ring.push(dark_frame())
+        calls = []
+
+        async def ready(*args):
+            calls.append(args)
+            return True
+
+        monkeypatch.setattr(s, "_timing_ready", ready)
+        try:
+            s._deliberate_preview = True
+            for text in ("open", "open my", "go to", "go to the"):
+                s._prepare_speech({"text": text, "stable_prefix": text, "app_pid": 7, "gate_only": True})
+            assert s._command_context is not None
+            assert s._timing_probe is None
+            assert not calls
+        finally:
+            await s.close()
+
+    asyncio.run(run())

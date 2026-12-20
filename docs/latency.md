@@ -113,11 +113,9 @@ ollama pull qwen3-vl:2b
 - Each run saves every sample as JSON lines with the machine, commit, and load average.
 - Failed runs stay in the file and appear in the sample count (e.g., `2/3`), and exit with status 1.
 
-## Acting while speech is active
+## Acting while hold-to-talk is active
 
-The current harness has two different early routes. A held talk key or an explicit “Hey OpenSkyDrive” can dispatch an exact app-open or window-anchored scroll once two partial transcripts agree and the frame, app, and display are current. Hearing and capture stay active independently. This route does not wait for end-of-speech and does not call a timing model or planner. It cannot type, click arbitrary controls, or act on ambiguous partials. An unsettled or unclear request uses the normal confirmed transcript. The safety gate still applies.
-
-For other held requests, Phonon supplies a shared prefix from two successive partial transcripts. The OpenDive 23M model decides whether the stable request or completed first clause is ready. A known screen annotation uses the overlay. Other ready requests enter the same local rules and planner that handle final speech, including the desktop safety checks. Planner requests keep the newest screenshot, selected text, and recent task exchanges. An identical final transcript acknowledges the existing task. Follow-up clauses wait for the first step, and a changed request stops the in-flight task before asking for the remainder.
+Phonon supplies a shared prefix from two successive partial transcripts. The Local Gate Model decides whether the stable request or completed first clause is ready. A known screen annotation uses the overlay. Other ready requests enter the same local rules and planner that handle final speech, including the desktop safety checks. Planner requests keep the newest screenshot, selected text, and recent task exchanges. An identical final transcript acknowledges the existing task. Follow-up clauses wait for the first step, and a changed request stops the in-flight task before asking for the remainder.
 
 The regression checks below use synthetic partials and fake acknowledgements. They verify that dispatch precedes the final transcript and that the final transcript cannot repeat the first clause.
 
@@ -126,33 +124,13 @@ PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_speech_gate.py tests/tes
 swift test --package-path app --filter VoicePartialTests
 ```
 
-## Reproduce the launch and steering checks
-
-Use the same Mac and capture permissions for baseline and candidate builds. Use Notes, Safari, or the included fixture, and keep private documents and other windows closed during the test. Repeat each scenario cold and warm; include at least one different display if available.
-
-| Scenario | Expected result |
-|---|---|
-| Held or explicitly addressed “Open Notes,” without releasing or pausing after “Notes” | Notes can open on the stable partial. The matching final does not open it a second time. |
-| “Open Notes, then create a note” | Follow-up only reaches Notes after the foreground app and the fresh view agree. “Working” can replace “Opening…” before a new request is safe to send. |
-| Say “stop” or corrective “no” during a run | The client clears native input locally. Beyond 15 seconds of continuous speech, use “Hey OpenSkyDrive, stop”: only a small, addressed Stop check keeps running once normal partial previews pause. The acknowledgement fences the old dispatch; it does not undo an action already accepted by macOS. |
-| While holding to speak during an active run, say “No, open Notes instead” or “No, scroll up instead” | Old work stops. After the fence, exactly that supported replacement takes the normal safety path, without rewriting it through aliases or a planner. Plain “no” does not start anything. |
-| Try an exact shortcut and then a visual request with the local action route selected | The exact shortcut needs no planner. Verify the visual request shows a local call and whether a fallback ran. Settings → System shows configuration, not proof of a loaded model or a successful call. |
-
-To inspect the two launch waits and the stop barrier without sharing your session log:
-
-```bash
-python3 scripts/latency-report.py "/path/to/one-session.jsonl"
-```
-
-It emits aggregate timings and fixed labels only. Treat OS repaint time and last spoken word → native Stop as separate measurements. The report's launch-view phase ends when the server sees the right foreground app and frame; it does not include subsequent accessibility reads or planning. The Stop sample ends just before the server sends the acknowledgement, not when the user speaks or the Mac first halts. For supported HTTP text planners, old transport cleanup can retire without keeping the replacement blocked; pending actions, safety checks, other transports, and legacy clients still drain normally.
-
 ## Rolling screen frames
 
-OpenSkyDrive continuously captures the local display at up to four frames per second. A planner turn sends the newest screenshot by default. Set `frames_per_turn = 3` in the brain configuration for motion-sensitive work that needs a short sequence. That mode sends up to three distinct recent views from the same display and capture geometry, newest last. Identical heartbeat frames are collapsed and older views expire after 1.5 seconds. Hold-to-talk can avoid a speculative cloud request during screen motion when that single-frame request cannot be reused.
+OpenSkyDiver continuously captures the local display at up to four frames per second. A planner turn sends the newest screenshot by default. Set `frames_per_turn = 3` in the brain configuration for motion-sensitive work that needs a short sequence. That mode sends up to three distinct recent views from the same display and capture geometry, newest last. Identical heartbeat frames are collapsed and older views expire after 1.5 seconds. Hold-to-talk can avoid a speculative cloud request during screen motion when that single-frame request cannot be reused.
 
 ## Local model-call records
 
-OpenSkyDrive writes call metadata to the private session JSONL files in `~/Library/Logs/Skydrift/sessions/`. Filter for `model_call_started` and `model_call` to see matched requests, model names, local/cloud location, elapsed time, and outcome. Planner calls include the number of submitted screenshots and the token or cache counters when the provider supplies them. Live video uses one connection record rather than a record for every frame.
+OpenSkyDiver writes call metadata to the private session JSONL files in `~/Library/Logs/Skydrift/sessions/`. Filter for `model_call_started` and `model_call` to see matched requests, model names, local/cloud location, elapsed time, and outcome. Planner calls include the number of submitted screenshots and the token or cache counters when the provider supplies them. Live video uses one connection record rather than a record for every frame.
 
 The model-call records contain no audio, screenshot, prompt, or API key. The surrounding diagnostic session file can include transcripts and planner context, so share only the filtered records if you need to report a model issue.
 

@@ -24,8 +24,8 @@ final class AppState: ObservableObject {
             if asksFirst != oldValue { reconnect() }
         }
     }
-    @Published var liveVideo: Bool { didSet { defaults.set(liveVideo, forKey: "liveVideo") } }
-    @Published var brainID: String { didSet { defaults.set(brainID, forKey: "brain") } }
+    @Published var liveVideo: Bool
+    @Published var brainID: String { didSet { defaults.set(brainID, forKey: "backupActionModel") } }
     /// The model picked for each brain; a missing one means the default.
     @Published var models: [String: String] { didSet { defaults.set(models, forKey: "models") } }
     @Published var brainURL: String { didSet { defaults.set(brainURL, forKey: "brainURL") } }
@@ -85,8 +85,7 @@ final class AppState: ObservableObject {
     @Published var account: ChatGPTAccount?
     @Published var signingIn = false
     @Published var signInError: String?
-    /// Models Ollama has on this Mac; nil when Ollama does not answer.
-    @Published var ollamaModels: [OllamaModel]?
+
     /// What the local decision server answered; nil while asking.
     @Published var deciderHealth: DecisionHealth?
     @Published var request: Request?
@@ -147,15 +146,18 @@ final class AppState: ObservableObject {
         targetApp = target
         mode = target != nil && defaults.string(forKey: "mode") == InputMode.background.rawValue ? .background : .drive
         asksFirst = defaults.object(forKey: "asksFirst") as? Bool ?? true
-        liveVideo = defaults.bool(forKey: "liveVideo")
-        brainID = BrainCatalog.choice(id: defaults.string(forKey: "brain")).id
+        liveVideo = false
+        brainID = BrainCatalog.choice(id: defaults.string(forKey: "backupActionModel")).id
         models = defaults.dictionary(forKey: "models") as? [String: String] ?? [:]
         brainURL = defaults.string(forKey: "brainURL") ?? Skydrift.defaultBrainURL
         autoStartBrain = defaults.object(forKey: "autoStartBrain") as? Bool ?? true
-        decider = stored("decider", .standard)
-        deciderServer = defaults.string(forKey: "deciderServer") ?? DecisionModel.defaultServer
+        let savedDecider: DecisionModel = stored("decider", .standard)
+        let savedDeciderServer = defaults.string(forKey: "deciderServer") ?? DecisionModel.defaultServer
+        let localDecider = BrainLaunch.localEndpoint(savedDeciderServer) != nil
+        decider = savedDecider == .builtIn ? .builtIn : .standard
+        deciderServer = localDecider ? savedDeciderServer : DecisionModel.defaultServer
         activation = stored("activation", .handsFree)
-        voice = ParakeetVoiceEngine(version: ParakeetVoiceEngine.onDisk(.phononNano) ? .phononNano : .unified)
+        voice = ParakeetVoiceEngine(version: .phononNano)
         mouseSpeed = stored("mouseSpeed", .fast)
         instructions = defaults.string(forKey: "instructions") ?? ""
         customWords = defaults.string(forKey: "customWords") ?? ""
@@ -220,7 +222,10 @@ final class AppState: ObservableObject {
         return first
     }
 
-    var providerSpec: String { brainChoice.spec(model: model(for: brainChoice)) }
+    var providerSpec: String {
+        guard missingKey == nil else { return BrainCatalog.local.spec(model: "") }
+        return brainChoice.spec(model: model(for: brainChoice))
+    }
 
     /// Credential notices for the planner this app manages. A separate brain
     /// uses its own configuration, not this app's saved planner preferences.
@@ -240,7 +245,8 @@ final class AppState: ObservableObject {
     /// model and Live video use, as environment variables of that process.
     func brainEnvironment() -> [String: String] {
         let accounts = [brainChoice.keyAccount, decider.keyAccount, Self.liveKey].compactMap { $0 }
-        var out = [DecisionModel.variable: decider.spec(server: deciderServer),
+        let safety = brainChoice == BrainCatalog.local ? DecisionModel.builtIn : decider
+        var out = [DecisionModel.variable: safety.spec(server: deciderServer),
                    "SKYDRIFT_LOG_SESSIONS": "1", "SKYDRIFT_RUNS_DIR": AppLog.folder.path]
         for account in accounts { out[account] = KeychainStore.read(account: account) }
         return out
@@ -276,22 +282,6 @@ final class AppState: ObservableObject {
         if brain == brainChoice { applyModelPreference() }
     }
 
-    func detectOllama() {
-        guard !isSample else { return }
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/tags")!)
-        request.timeoutInterval = 2
-        Task {
-            let reply = try? await URLSession.shared.data(for: request)
-            ollamaModels = reply.map { BrainCatalog.ollamaModels($0.0) }
-            // The default model is rarely the one that is installed.
-            if let found = ollamaModels, let ollama = BrainCatalog.all.first(where: { $0.id == "ollama" }),
-               let better = BrainCatalog.ollamaReplacement(for: model(for: ollama), installed: found) {
-                models["ollama"] = better
-                if brainID == "ollama" { applyModelPreference() }
-            }
-        }
-    }
-
     var modelPreferenceScope: BrainLaunch.ModelPreferenceScope {
         BrainLaunch.modelPreferenceScope(brainURL: brainURL, autoStart: autoStartBrain, reusedExisting: reusedExistingBrain)
     }
@@ -304,7 +294,7 @@ final class AppState: ObservableObject {
     /// stop the one this app started when it will not.
     func syncDecider() {
         guard !isSample else { return }
-        deciderProcess.sync(wanted: decider == .server && DecisionModel.startsWithCommand(deciderServer)
+        deciderProcess.sync(wanted: brainChoice != BrainCatalog.local && decider == .server && DecisionModel.startsWithCommand(deciderServer)
                             && BrainLaunch.localEndpoint(brainURL) != nil)
     }
 

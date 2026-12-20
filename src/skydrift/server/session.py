@@ -95,11 +95,19 @@ def fit_page(text: str) -> str:
     return text[: PAGE_CHARS * 3 // 4] + "\n[... part of the page left out ...]\n" + text[-PAGE_CHARS // 4:]
 
 
+COMMAND_PREFIX = re.compile(
+    r"^(?:ask|box|bring|circle|click|close|create|delete|double|drag|draw|find|go|hide|"
+    r"launch|look|make|minimize|move|navigate|open|paste|pause|play|press|pull|quit|read|"
+    r"reopen|resize|right|scroll|search|select|send|show|split|start|switch|take|type|"
+    r"visit|write|zoom)\b", re.I,
+)
+COMMAND_CONTEXT_MAX_AGE_S = 0.6
+
 AX_TURN_TIMEOUT_S = 0.5  # the snapshot before a planner turn: never hold the turn up for longer
 OWN_APPS = {"opensky", "openskydrive", "skydrift", "skydriftapp"}  # our own windows are never the app being worked in
 STOP_RE = re.compile(r"^(?:stop|cancel|never\s*mind|wait|abort)(?:\s+(?:it|that|everything))?[.!?]*$", re.I)
 EXC_PREFIX_RE = re.compile(r"^[A-Z]\w*:\s*")
-_EARLY_OPEN_RE = re.compile(r"(?:open|launch|switch to) ([a-z]+)", re.I | re.ASCII)
+_EARLY_OPEN_RE = re.compile(r"(?:open|go to|launch|switch to) (?:(?:my|the) )?([a-z]+)", re.I | re.ASCII)
 _EARLY_OPEN_APPS = {name.casefold(): name for name in ("Calculator", "Calendar", "Finder", "Notes", "TextEdit")}
 _SHORTCUT_WAKE_RE = re.compile(r"^\s*(?:hey|hi|okay|ok)[,\s]+(?:open\s*sky\s*drive|skydrift)\b[\s,:—–-]+", re.I)
 _EXPLICIT_KEY_TARGET_RE = re.compile(
@@ -416,6 +424,7 @@ class Session:
         self._early_action: EarlySpeechAction | None = None
         self._timing_candidate: tuple[int, str, str | None] | None = None
         self._timing_probe: asyncio.Task | None = None
+        self._command_context: tuple[Frame, str, float, asyncio.Task] | None = None
         self._speech_final_ids: deque[str] = deque(maxlen=64)
         self._closed_shortcut_utterances: deque[int] = deque(maxlen=64)
         self._last_shortcut_utterance_id = -1
@@ -927,6 +936,7 @@ class Session:
                     self._cancel_speech_plan()
                 self._log_heard(d)
                 self._deliberate_preview = False
+                self._cancel_command_context()
                 early, self._early_action = self._early_action, None
                 if early is None and self._timing_probe is not None:
                     self._timing_probe.cancel()
@@ -1695,10 +1705,6 @@ class Session:
         wake_prefix = _SHORTCUT_WAKE_RE.match(text) if pending.wake_addressed else None
         final_text = strip_utterance(text[wake_prefix.end():] if wake_prefix else text)
         matching_final = data.get("app_pid") == pid and final_text.casefold() == clause.casefold()
-        deterministic = pending.exact_app_open or pending.shortcut_utterance_id is not None
-        if matching_final and not deterministic:
-            # The running task already has the same request and its screen context.
-            return
         split = self._speech_clause(final_text)
         same_clause = matching_final or (split and split[0].casefold() == clause.casefold() and data.get("app_pid") == pid)
         if not same_clause:
@@ -1718,6 +1724,9 @@ class Session:
         if generation != self.generation:
             return
         self._judging.discard(asyncio.current_task())
+        if outcomes is False:
+            self._hear(data)
+            return
         if pending.exact_app_open and outcomes and outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})"):
             if pending.shortcut_utterance_id is not None:
                 await self.emit("say", text="I couldn't find that app on this Mac.")
@@ -1931,14 +1940,19 @@ class Session:
             or self.fastpath.has_negation(text) or not (text == stable or text.startswith(stable + " "))
         ):
             return False
+        preparing_command = COMMAND_PREFIX.match(strip_utterance(stable)) is not None
+        if preparing_command and (self._timing_probe is None or self._timing_probe.done()):
+            self._prepare_command_context(frame)
         split = self._speech_clause(stable)
         if split is None and stable != text:
-            return False
+            return preparing_command
         clause = split[0] if split else strip_utterance(stable)
         if len(clause.split()) < 2:
-            return False
+            return preparing_command
         annotation = self._annotation_request(clause)
         app_open = self._early_open_app(clause, data)
+        if app_open is None and re.match(r"^(?:open|go to)(?:$|\s)", clause, re.I):
+            return True
         candidate = (pid, clause, app_open)
         self._timing_candidate = candidate
         self._cancel_speech_plan()
@@ -1957,6 +1971,41 @@ class Session:
                 probe = self._route_when_ready(url, pid, clause, data, frame, self.generation)
             self._timing_probe = asyncio.create_task(probe)
         return True
+
+    def _cancel_command_context(self):
+        if self._command_context is not None:
+            self._command_context[3].cancel()
+            self._command_context = None
+
+    def _prepare_command_context(self, frame):
+        app = self.current_app()
+        now = self.clock.now()
+        prepared = self._command_context
+        if prepared is not None:
+            previous, previous_app, started, _ = prepared
+            if app == previous_app and now - started <= COMMAND_CONTEXT_MAX_AGE_S and frame.same_view(previous):
+                return
+        self._cancel_command_context()
+        self._command_context = (replace(frame, meta=dict(frame.meta)), app, now, asyncio.create_task(self._read_command_context()))
+
+    async def _read_command_context(self):
+        try:
+            return await asyncio.wait_for(self._fetch_ax_snapshot(), 0.2)
+        except (TimeoutError, OSError):
+            return None
+
+    async def _command_snapshot(self):
+        prepared = self._command_context
+        if prepared is not None:
+            previous, app, started, task = prepared
+            snapshot = await asyncio.shield(task)
+            frame = self.ring.newest()
+            if (
+                snapshot is not None and frame is not None and frame.same_view(previous)
+                and self.current_app() == app and self.clock.now() - started <= COMMAND_CONTEXT_MAX_AGE_S
+            ):
+                return snapshot
+        return await self._read_command_context()
 
     async def _timing_ready(self, url, text, labels, app):
         try:
@@ -2025,10 +2074,7 @@ class Session:
 
     async def _route_when_ready(self, url, pid, clause, context, frame, gen):
         app = self.current_app()
-        try:
-            snapshot = await asyncio.wait_for(self._fetch_ax_snapshot(), 0.2)
-        except TimeoutError:
-            snapshot = None
+        snapshot = await self._command_snapshot()
         elements = snapshot.get("elements", []) if isinstance(snapshot, dict) else []
         labels = [
             label for el in elements if isinstance(el, dict)
@@ -2044,18 +2090,16 @@ class Session:
             return []
         self._early_action = EarlySpeechAction(pid, clause, asyncio.current_task())
         self.log("speech_gate_action", verb="request", timing_model="opendive-23m")
-        previous_job = self.job
-        await self._process_utterance({
+        handled = await self._process_utterance({
             **{key: context[key] for key in ("focused_is_text", "focused_is_address_bar",
                                            "focused_role", "selected_text") if key in context},
             "text": clause, "app_pid": pid, "app_name": app, "ax_snapshot": snapshot,
             "addressed": True, "deliberate": True,
-        }, gen)
-        if self.job is not previous_job and self.job is not None:
-            task_id = self.current
-            await self.job
-            if task_id in self.stopped:
-                return []
+        }, gen, local_only=True)
+        if handled is False:
+            if self._early_action is not None and self._early_action.task is asyncio.current_task():
+                self._early_action = None
+            return False
         return ["request (ok)"]
 
     async def _draw_when_ready(self, url, pid, clause, annotation, frame, gen):
@@ -2094,6 +2138,7 @@ class Session:
         return await self._run_direct_commands([command], gen, request=clause)
 
     def _cancel_early_action(self):
+        self._cancel_command_context()
         self._deliberate_preview = False
         self._timing_candidate = None
         self._cancel_shortcut_speech()
@@ -2162,7 +2207,7 @@ class Session:
             return await self.ax_query_raw()
         return None
 
-    async def _process_utterance(self, item: dict, gen: int):
+    async def _process_utterance(self, item: dict, gen: int, *, local_only: bool = False):
         if isinstance(correction := item.get("_voice_correction"), VoiceCorrection):
             await self._run_voice_correction(correction, gen)
             return
@@ -2319,6 +2364,8 @@ class Session:
                     await self.emit("say", text=f"Saved preference: {fp.meta['trigger']} -> {fp.meta['meaning']}")
                     return
                 if fp.kind == "resume":
+                    if local_only:
+                        return False
                     resumed = self.paused_task
                     self.paused_task = None
                     if resumed:
@@ -2329,6 +2376,8 @@ class Session:
                     if not (outcomes and (outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})") or f"(error: {NO_SPLIT}" in outcomes[-1])):
                         return
                     # No app has that name ("open Inbox"), or no split view opened: the planner can look.
+                    if local_only:
+                        return False
                     if gen == self.generation:
                         await self.start(rewritten, selected_text=selected_text, said=True, retire_voice_stream=retire_voice_stream)
                     return
@@ -2409,6 +2458,8 @@ class Session:
         # 6. Tier 2: Vision Brain
         if gen != self.generation:
             return
+        if local_only:
+            return False
         self.log("path", path="planner")
         await self.start(rewritten, selected_text=selected_text, said=True,
                          speech_app_pid=item.get("app_pid") if not explicit else None,
@@ -2434,7 +2485,7 @@ class Session:
         ):
             return
         if (
-            self._gate_speech(data, text, pid, frame, previous_candidate) or data.get("gate_only") is True
+            self._gate_speech(data, text, pid, frame, previous_candidate) or data.get("gate_only") is True or split_spec(self.cfg.provider)[0] == "none"
             or self._early_action is not None or (self._deliberate_preview and is_loopback(self.cfg.timing_gate_url))
         ):
             return

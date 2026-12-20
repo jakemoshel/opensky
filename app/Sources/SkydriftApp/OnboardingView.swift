@@ -13,8 +13,14 @@ struct OnboardingView: View {
     private var step: Int { min(max(0, state.onboardingStep), Self.steps - 1) }
 
     var body: some View {
-        VStack(spacing: Sky.Space.m) {
-            StopsLine(step: step, count: Self.steps)
+        VStack(alignment: .leading, spacing: Sky.Space.m) {
+            HStack {
+                Text(step == 0 ? "Set up access" : "Choose a model")
+                    .font(.system(size: 21, weight: .semibold)).foregroundStyle(Sky.ink)
+                Spacer()
+                Text("\(step + 1) / \(Self.steps)").font(Sky.data).foregroundStyle(Sky.ink2)
+            }
+            ProgressView(value: Double(step + 1), total: Double(Self.steps)).tint(Sky.live)
             ScrollView {
                 Group {
                     switch step {
@@ -22,11 +28,8 @@ struct OnboardingView: View {
                     default: BrainStep(state: state)
                     }
                 }
-                .padding(.horizontal, Sky.Space.xl)
-                .padding(.vertical, Sky.Space.xs)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .id(step)
             Hairline()
             buttons
                 .padding(.horizontal, Sky.Space.xl)
@@ -41,10 +44,7 @@ struct OnboardingView: View {
 
     private var buttons: some View {
         HStack(spacing: Sky.Space.s) {
-            if step > 0 {
-                Button("Back") { state.onboardingStep = step - 1 }
-                    .buttonStyle(SkyButton(pill: true))
-            }
+            if step > 0 { Button("Back") { state.onboardingStep = step - 1 }}
             if step == 0 {
                 let count = state.permissions.granted.count
                 Label("\(count) of \(PermissionsModel.Kind.allCases.count) allowed",
@@ -84,54 +84,6 @@ struct OnboardingView: View {
     }
 }
 
-/// The small step counter and two-point progress rail stay visible while the pane scrolls.
-private struct StopsLine: View {
-    let step: Int
-    let count: Int
-
-    var body: some View {
-        VStack(spacing: Sky.Space.s) {
-            Text("Step \(step + 1) of \(count)")
-                .font(Sky.data)
-                .foregroundStyle(Sky.ink2)
-            GeometryReader { area in
-                Capsule()
-                    .fill(Sky.quiet)
-                    .overlay(alignment: .leading) {
-                        Capsule().fill(Sky.live)
-                            .frame(width: area.size.width * CGFloat(step + 1) / CGFloat(count))
-                    }
-            }
-            .frame(height: 2)
-            .accessibilityHidden(true)
-        }
-        .padding(.horizontal, Sky.Space.xl)
-    }
-}
-
-private struct Heading: View {
-    let title: String
-    let text: String
-
-    var body: some View {
-        VStack(spacing: Sky.Space.s) {
-            OverlayMark(size: 36)
-                .accessibilityHidden(true)
-            Text(title)
-                .font(.system(size: 27, weight: .semibold))
-                .tracking(-0.7)
-                .foregroundStyle(Sky.ink)
-                .accessibilityAddTraits(.isHeader)
-            Text(text)
-                .font(Sky.editorial(14))
-                .foregroundStyle(Sky.ink2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity)
-    }
-}
-
 // MARK: - Permissions
 
 private struct PermissionsStep: View {
@@ -139,16 +91,13 @@ private struct PermissionsStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) {
-            Heading(title: "Set up access",
-                    text: "OpenSkyDrive can point to things, answer questions, and act on your request.")
             Text(state.permissions.missing
-                 ? "Choose Allow, then turn on OpenSkyDrive in macOS if prompted. You can change access later in Settings."
+                 ? "Choose Allow, then turn on OpenSkyDiver in macOS if prompted. You can change access later in Settings."
                  : "All permissions are on. You can change them in System Settings under Privacy & Security.")
                 .font(Sky.body).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
             VStack(spacing: Sky.Space.s) {
                 ForEach(PermissionsModel.Kind.allCases) { kind in
                     PermissionRow(kind: kind, permissions: state.permissions)
-                        .buttonStyle(SkyButton(fill: Sky.live, pill: true))
                     if kind != PermissionsModel.Kind.allCases.last { Hairline() }
                 }
                 if PermissionsModel.canRelaunch && (!state.permissions.granted.contains(.accessibility) || !state.permissions.granted.contains(.screen)) {
@@ -160,14 +109,13 @@ private struct PermissionsStep: View {
                 }
             }
             .padding(Sky.Space.m)
-            .overlayPanel()
+            .skyCard()
             if state.voice.modelState == .idle, !state.voiceOnDisk {
                 SettingRow(title: "Voice input", note: "Optional. Download speech recognition to speak instead of typing.") {
                     Button("Download") { state.prepareVoice() }
-                        .buttonStyle(SkyButton(fill: Sky.live, pill: true))
                 }
                 .padding(Sky.Space.m)
-                .overlayPanel()
+                .skyCard()
             }
             VoiceModelView(voice: state.voice)
         }
@@ -181,9 +129,10 @@ private struct PermissionsStep: View {
 private struct BrainStep: View {
     @ObservedObject var state: AppState
 
-    private enum Choice: Hashable { case chatGPT, claude, other }
+    private enum Choice: Hashable { case local, chatGPT, claude, other }
     private var choice: Choice {
         switch state.brainChoice {
+        case BrainCatalog.local: return .local
         case BrainCatalog.chatGPT: return .chatGPT
         case BrainCatalog.claude: return .claude
         default: return .other
@@ -192,26 +141,26 @@ private struct BrainStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) {
-            Heading(title: "Choose a model",
-                    text: "Cloud models can receive requests and screenshots. You can also connect later in Settings → Models.")
+            Text("The local model runs offline after setup. Choose an online provider to send it requests and screenshots.")
+                .font(Sky.body).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
             SkySegments("Model connection", selection: Binding(get: { choice }, set: select),
-                        options: [(.chatGPT, "ChatGPT"), (.claude, "Claude"), (.other, "API key or local")])
-                .frame(maxWidth: .infinity)
+                        options: [(.local, "On this Mac"), (.chatGPT, "Codex"), (.claude, "Claude API"), (.other, "Other")])
             VStack(alignment: .leading, spacing: Sky.Space.m) {
                 switch choice {
+                case .local: BrainSetup(state: state, brain: BrainCatalog.local)
                 case .chatGPT: ChatGPTSetup(state: state)
                 case .claude: ClaudeSetup(state: state)
                 case .other:
                     SettingRow(title: "Service") {
                         SkyMenu("Service", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) }),
-                                options: BrainCatalog.others.filter { $0 != BrainCatalog.claude }.map { ($0.id, $0.name) })
+                                options: BrainCatalog.others.filter { $0 != BrainCatalog.claude && $0 != BrainCatalog.local }.map { ($0.id, $0.name) })
                     }
                     BrainSetup(state: state, brain: state.brainChoice)
                 }
             }
             .padding(Sky.Space.l)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .overlayPanel()
+            .skyCard()
             Label {
                 RowLabel(title: "Try “Open Calculator”",
                          note: "Open the menu bar panel to type, or use \(state.shortcut.text) to speak. Press Esc twice to stop.")
@@ -221,16 +170,17 @@ private struct BrainStep: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(Sky.Space.m)
-            .overlayPanel()
+            .skyCard()
         }
     }
 
     private func select(_ choice: Choice) {
         switch choice {
+        case .local: state.select(brain: BrainCatalog.local)
         case .chatGPT: state.select(brain: BrainCatalog.chatGPT)
         case .claude: state.select(brain: BrainCatalog.claude)
         case .other:
-            if self.choice != .other { state.select(brain: BrainCatalog.choice(id: "gemini")) }
+            if self.choice != .other { state.select(brain: BrainCatalog.choice(id: "openai")) }
         }
     }
 }

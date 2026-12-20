@@ -14,7 +14,7 @@ public enum PillState: Equatable {
     case heard(String)
     case acting(String)
     case confirm(ConfirmPrompt)
-    /// "Stopped", or why Skydrift stopped by itself.
+    /// "Stopped", or why OpenSkyDiver stopped by itself.
     case stopped(String)
     /// The user took the mouse or keyboard.
     case control

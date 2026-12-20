@@ -1,6 +1,6 @@
-# Install or update OpenSkyDrive
+# Install or update OpenSkyDiver
 
-OpenSkyDrive runs on Apple Silicon with macOS 14 or newer. Releases are previews. Check the version in the [Releases list](https://github.com/jakemoshel/opensky/releases), which includes prereleases. On GitHub, use **Watch → Custom → Releases** for email or GitHub notifications. Updates are manual.
+OpenSkyDiver runs on Apple Silicon with macOS 14 or newer. Releases are previews. Check the version in the [Releases list](https://github.com/jakemoshel/opensky/releases), which includes prereleases. On GitHub, use **Watch → Custom → Releases** for email or GitHub notifications. Updates are manual. For an older release, use the app and disk image filenames listed on that release page.
 
 ## Build locally
 
@@ -9,15 +9,14 @@ This path needs Git, Apple's developer tools with Swift 6, and [uv](https://docs
 ```sh
 git clone https://github.com/jakemoshel/opensky.git
 cd opensky
-git switch --detach v0.2.1
 make app
-codesign --verify --deep --strict app/build/OpenSkyDrive.app
-open app/build/OpenSkyDrive.app
+codesign --verify --deep --strict app/build/OpenSkyDiver.app
+open app/build/OpenSkyDiver.app
 ```
 
 This builds and signs the app on your Mac. It needs no Apple Developer account. The first build can ask to create a local signing certificate in your login keychain. The app uses the checkout's Python environment, so keep the repository and its environment in place. Only install from one checkout at a time. `make app` registers the checkout's Python service after a successful build.
 
-To **update a source install**, quit OpenSkyDrive once your current task finishes. Confirm `git status --short` is empty or save your local work on a branch. Download the release tags, switch to the new tag named on Releases, and run `make app` again. Open the same bundle path so macOS can reuse the existing grants when the signing identity stays the same. To go back, select your previous tag and rebuild.
+To **update a source install**, quit OpenSkyDiver once your current task finishes. Confirm `git status --short` is empty or save your local work on a branch. Download the release tags, switch to the new tag named on Releases, and run `make app` again. On the first update from OpenSkyDrive to OpenSkyDiver, open the newly named bundle. On later updates, open the same bundle path and keep the same signing identity so macOS can reuse existing grants. To go back, select your previous tag and rebuild.
 
 ```sh
 git fetch origin --tags
@@ -26,9 +25,9 @@ git tag --list 'v*' --sort=-version:refname
 
 ## Install or update from a disk image
 
-1. On the [official Releases page](https://github.com/jakemoshel/opensky/releases), open the preview you want. Download both `OpenSkyDrive.dmg` and `OpenSkyDrive.dmg.sha256` into the same folder. Keep the original filenames.
-2. In Terminal, change to that folder and run `shasum -a 256 -c OpenSkyDrive.dmg.sha256`. Continue if it says `OpenSkyDrive.dmg: OK`. If the files differ, download both again from the same release.
-3. Finish any running task and quit OpenSkyDrive. Open the image, then drag OpenSkyDrive to Applications. Finder offers to replace the existing copy on updates. Launch the copy from Applications.
+1. On the [official Releases page](https://github.com/jakemoshel/opensky/releases), open the preview you want. Download both `OpenSkyDiver.dmg` and `OpenSkyDiver.dmg.sha256` into the same folder. Keep the original filenames.
+2. In Terminal, change to that folder and run `shasum -a 256 -c OpenSkyDiver.dmg.sha256`. Continue if it says `OpenSkyDiver.dmg: OK`. If the files differ, download both again from the same release.
+3. Finish any running task and quit OpenSkyDiver. Open the image, then drag OpenSkyDiver to Applications. Finder offers to replace an existing copy with the same name. When upgrading from OpenSkyDrive, both app names can appear in Applications. Use the OpenSkyDiver copy and keep the old app available for rollback.
 4. The preview is ad hoc signed and unnotarized. If macOS shows an unidentified developer or verification warning, you can choose Apple's **System Settings → Privacy & Security → Open Anyway** for that app after attempting to launch it, if your Mac offers the option and you trust the download. Leave Gatekeeper enabled. If **Open Anyway** is unavailable, use the source build or contact your managed Mac administrator. Stop if macOS reports damage or malware. [Apple's guide to opening downloaded apps](https://support.apple.com/en-us/102445)
 5. Review permissions in **Permissions…** if prompted. An update can need another approval, especially when switching between a locally signed source build and the downloaded image.
 

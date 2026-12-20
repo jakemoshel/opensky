@@ -62,9 +62,9 @@ extension AppState {
         voice.onSpeechStarted = { [weak self] app in self?.speechStarted(app) }
         // Local control is handled by the attached session before display.
         voice.onPartial = { [weak self] text in self?.overlay.model.partialTranscript(text) }
-        voice.onSpeechPreview = { [weak self] text, app, stable, gateOnly, focus in
+        voice.onSpeechPreview = { [weak self] text, app, stable, _, focus in
             guard let self, !self.answering else { return }
-            self.session?.sendSpeechPreview(text, app: app, stablePrefix: stable, gateOnly: gateOnly, focus: focus)
+            self.session?.sendSpeechPreview(text, app: app, stablePrefix: stable, gateOnly: true, focus: focus)
         }
         voice.wakeShortcutsAvailable = { [weak self] in self?.session?.supportsWakeShortcutPreview == true }
         voice.heldShortcutsAvailable = { [weak self] in self?.session?.supportsHeldShortcutPreview == true }

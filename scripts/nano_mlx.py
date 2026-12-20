@@ -4,14 +4,13 @@ from pathlib import Path
 
 import mlx.core as mx
 import mlx.nn as nn
-from mlx_weights import unpack
 from opendecider import OpenDecider
 from opendecider.prompt import nano_ids
 from tokenizers import Tokenizer
 
 REVISION = "1e1f0a7322e446c5ae9bbe840df11680f18a752a"
 ROOT = Path(__file__).resolve().parents[1] / ".local-models"
-SOURCE = ROOT / "nano-mlx"
+SOURCE = ROOT / "hub/models--manjunathshiva--opendecider-nano/snapshots" / REVISION
 
 
 class Tokens:
@@ -30,12 +29,17 @@ class Tokens:
 class Nano:
     device = "mlx"
 
-    def __init__(self):
-        self.bits = 8
+    def __init__(self, bits):
+        self.bits = bits
         self.tokens = Tokens()
         self.config = json.loads((SOURCE / "config.json").read_text())
-        self.weights = unpack(SOURCE)
+        self.weights = mx.load(str(SOURCE / "model.safetensors"))
         self.head = mx.load(str(SOURCE / "head.safetensors"))
+        for key, weight in self.weights.items():
+            if weight.ndim == 2 and key.startswith("layers.") and bits < 16:
+                self.weights[key] = mx.quantize(weight, group_size=64, bits=bits)
+            elif bits == 32:
+                self.weights[key] = weight.astype(mx.float32)
         mx.eval(self.weights, self.head)
         mx.clear_cache()
 
@@ -95,9 +99,9 @@ class Nano:
         return result
 
 
-def load():
+def load(bits):
     mx.set_cache_limit(32 << 20)
-    return OpenDecider(Nano(), json.loads((SOURCE / "opendecider.json").read_text()))
+    return OpenDecider(Nano(bits), json.loads((SOURCE / "opendecider.json").read_text()))
 
 
 if __name__ == "__main__":
@@ -110,5 +114,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     settings = Settings.from_env(model="manjunathshiva/opendecider-nano", revision=REVISION,
                                  host="127.0.0.1", port=args.port)
-    app = create_app(model=load(), settings=settings)
+    app = create_app(model=load(8), settings=settings)
     uvicorn.run(app, host=settings.host, port=settings.port, log_level=settings.log_level)

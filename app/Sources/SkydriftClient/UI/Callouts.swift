@@ -133,24 +133,22 @@ extension View {
     }
 }
 
-/// A `box` around its target: a light tint with a thin rounded frame.
+/// An unfilled outline for an explicit `box` annotation.
 struct BoxView: View {
     let rect: CGRect  // screen-local, already outset
     let color: OverlayColor
-    static let radius: CGFloat = 8, fill = 0.12
+    static let radius: CGFloat = 8
     @State private var shown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: min(Self.radius, rect.height / 3), style: .continuous)
-        shape.fill(color.color.opacity(Self.fill))
-            .overlay { shape.strokeBorder(color.color, lineWidth: color.stroke) }
-            .shadow(color: .black.opacity(0.28), radius: 5, y: 1)
+        shape.strokeBorder(color.edge, lineWidth: color.stroke + 2)
+            .overlay { shape.inset(by: 1).strokeBorder(color.color, lineWidth: color.stroke) }
             .frame(width: rect.width, height: rect.height)
-            .scaleEffect(shown || reduceMotion ? 1 : 1.04)
-            .opacity(shown ? 1 : 0)
+            .opacity(shown || reduceMotion ? 1 : 0)
             .position(x: rect.midX, y: rect.midY)
-            .onAppear { withAnimation(.easeOut(duration: 0.18)) { shown = true } }
+            .onAppear { withAnimation(.easeOut(duration: 0.15)) { shown = true } }
     }
 }
 
@@ -160,6 +158,8 @@ struct CaptionView: View {
     let place: CalloutLayout.Caption
     let color: OverlayColor
     private static let dot: CGFloat = 5
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.displayScale) private var scale
 
@@ -181,6 +181,8 @@ struct CaptionView: View {
                 .shadow(color: .black.opacity(0.22), radius: 6, y: 2)
                 .position(x: place.frame.midX, y: place.frame.midY)
         }
+        .opacity(shown || reduceMotion ? 1 : 0)
+        .onAppear { withAnimation(.easeOut(duration: 0.15)) { shown = true } }
     }
 
     private var leader: Path {

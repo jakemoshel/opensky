@@ -2,7 +2,7 @@ import SkydriftClient
 import SkydriftCore
 import SwiftUI
 
-/// OpenSkyDrive preferences and model activity. Every control here changes something real, at once.
+/// OpenSkyDiver preferences and model activity. Every control here changes something real, at once.
 struct SettingsView: View {
     enum Pane: String, CaseIterable, Identifiable {
         case general = "General", voice = "Voice", models = "Models", logs = "Model Logs", overlay = "Safety", system = "System"
@@ -26,13 +26,19 @@ struct SettingsView: View {
     var openHistory: () -> Void = {}
 
     var body: some View {
-        HStack(spacing: 6) {
-            SettingsSidebar(pane: $state.settingsPane, openHistory: openHistory)
-
+        VStack(spacing: 0) {
+            Picker("Settings", selection: $state.settingsPane) {
+                ForEach(Pane.allCases) { pane in
+                    Text(pane == .logs ? "Activity" : pane.rawValue).tag(pane)
+                }
+            }
+            .pickerStyle(.segmented).labelsHidden().padding(16)
+            Hairline()
             VStack(alignment: .leading, spacing: 0) {
-                WorkspaceBreadcrumb(section: "Settings", title: state.settingsPane.rawValue, symbol: state.settingsPane.symbol)
-                Hairline()
-
+                Text(state.settingsPane == .logs ? "Task activity" : state.settingsPane.rawValue)
+                    .font(.system(size: 23, weight: .semibold))
+                    .foregroundStyle(Sky.ink).accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 20).padding(.top, 16)
                 ScrollView {
                     VStack(spacing: Sky.Space.m) {
                         switch state.settingsPane {
@@ -50,8 +56,7 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .overlayPanel()
         }
-        .padding([.top, .trailing, .bottom], 6)
-        .background { Sky.panel.ignoresSafeArea() }
+        .background(Sky.raised)
         .font(Sky.body)
         .tint(Sky.live)
         .buttonStyle(SkyButton())
@@ -61,46 +66,6 @@ struct SettingsView: View {
             state.refreshAccount()
         }
         .onDisappear { state.permissions.unwatch() }
-    }
-}
-
-/// The list of panes. Drawn here because the system's selection takes the
-/// accent color of the Mac.
-private struct SettingsSidebar: View {
-    @Binding var pane: SettingsView.Pane
-    let openHistory: () -> Void
-
-    var body: some View {
-        VStack(spacing: 4) {
-            OverlayMark(size: 24)
-                .accessibilityHidden(true)
-                .frame(width: 48, height: 48)
-
-            ForEach(SettingsView.Pane.allCases) { item in
-                if item == .overlay {
-                    WorkspaceRailItem(symbol: "clock.arrow.circlepath", title: "Activity", selected: false, action: openHistory)
-                }
-                WorkspaceRailItem(symbol: item.symbol, title: item.rawValue, selected: item == pane) {
-                    pane = item
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(width: 48)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Settings panes")
-        .focusable()
-        .onMoveCommand(perform: move)
-    }
-
-    private func move(_ direction: MoveCommandDirection) {
-        let all = SettingsView.Pane.allCases
-        guard let i = all.firstIndex(of: pane) else { return }
-        switch direction {
-        case .up: pane = all[max(0, i - 1)]
-        case .down: pane = all[min(all.count - 1, i + 1)]
-        default: break
-        }
     }
 }
 
@@ -213,11 +178,11 @@ private struct VoicePane: View {
             if state.shortcutTaken { Warning("Another app uses this shortcut. Choose a different one.") }
         }
         Card {
-            SettingRow(title: "Speech model", note: "\(speech.model) · \(canDownloadSpeech ? speech.status : "Runs on this Mac")") {
-                if canDownloadSpeech {
+            SettingRow(title: "Speech model", note: "Runs locally in English.") {
+                if state.voice.modelState == .idle, !state.voiceOnDisk {
                     Button("Download") { state.prepareVoice() }
                 } else {
-                    Text(speech.status).foregroundStyle(Sky.ink2)
+                    Text("Phonon Nano")
                 }
             }
             VoiceModelView(voice: state.voice)
@@ -280,19 +245,7 @@ private struct ModelsPane: View {
 
     var body: some View {
         Card {
-            if let note = brainScopeNote {
-                RowLabel(title: "Model preference", note: "\(note) Changes here are saved for a brain started by OpenSkyDrive; they don’t change the current brain.")
-                Hairline()
-            }
-            if state.status == .connected {
-                SettingRow(title: "Connected planner", note: "Configuration only. See Model Logs for actual calls.") {
-                    Text(connectedPlanner)
-                        .foregroundStyle(Sky.ink2)
-                        .multilineTextAlignment(.trailing)
-                }
-                Hairline()
-            }
-            SettingRow(title: "Service") {
+            SettingRow(title: "Backup action model", note: "Used when a request needs more than local actions can handle.") {
                 SkyMenu("Service", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) }),
                         options: BrainCatalog.all.map { ($0.id, $0.name) })
             }
@@ -307,7 +260,7 @@ private struct ModelsPane: View {
                     }
                 }
             } else {
-                if state.brainChoice.id != "ollama", !state.brainChoice.scripted {
+                if state.brainChoice != BrainCatalog.local, !state.brainChoice.scripted {
                     SettingRow(title: "Model") {
                         TextField("Model", text: $model, prompt: Text(state.brainChoice.defaultModel))
                             .onSubmit { state.pick(model: model, for: state.brainChoice) }
@@ -336,7 +289,7 @@ private struct ModelsPane: View {
             }
         }
         Card {
-            SettingRow(title: "Use it from your own agent", note: "Copy a command, paste it in Terminal, then ask that agent to use OpenSkyDrive. It runs on the plan you already have.") {
+            SettingRow(title: "Use it from your own agent", note: "Copy a command, paste it in Terminal, then ask that agent to use OpenSkyDiver. It runs on the plan you already have.") {
                 HStack(spacing: Sky.Space.s) {
                     ForEach(BrainLaunch.Agent.allCases, id: \.self) { agent in
                         let command = BrainLaunch.mcpCommand(for: agent, install: install)
@@ -369,7 +322,7 @@ private struct OverlayPane: View {
         Card {
             DisclosureGroup("Advanced model settings", isExpanded: $showsAdvanced) {
                 VStack(alignment: .leading, spacing: Sky.Space.m) {
-                    SettingRow(title: "Decision model", note: "Checks that each step is safe, helps choose what to click, and filters out speech that is not for OpenSkyDrive.") {
+                    SettingRow(title: "Decision model", note: "Checks that each step is safe, helps choose what to click, and filters out speech that is not for OpenSkyDiver.") {
                         SkyMenu("Decision model", selection: Binding(get: { state.decider }, set: {
                             state.decider = $0
                             state.restartBrain()
@@ -428,7 +381,7 @@ private struct DecisionServerRow: View {
             }
             if state.deciderHealth == .notRunning, DecisionModel.startsWithCommand(state.deciderServer) {
                 CommandRow(command: DecisionModel.serverCommand)
-                Text("Run this in Terminal, in the OpenSkyDrive folder. Until it runs, the built-in rules decide.").font(Sky.small).foregroundStyle(Sky.ink2)
+                Text("Run this in Terminal, in the OpenSkyDiver folder. Until it runs, the built-in rules decide.").font(Sky.small).foregroundStyle(Sky.ink2)
             }
         }
         .task(id: Probe(server: state.deciderServer, attempt: attempt)) { await state.checkDecider() }
@@ -506,8 +459,8 @@ private struct SystemPane: View {
                 .frame(width: 240)
             }
             Hairline()
-            SettingRow(title: "Start the brain with OpenSkyDrive") {
-                Toggle("Start the brain with OpenSkyDrive", isOn: $state.autoStartBrain)
+            SettingRow(title: "Start the brain with OpenSkyDiver") {
+                Toggle("Start the brain with OpenSkyDiver", isOn: $state.autoStartBrain)
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()
             }
             if let note = state.brainNote { Text(note).font(Sky.small).foregroundStyle(Sky.ink2) }

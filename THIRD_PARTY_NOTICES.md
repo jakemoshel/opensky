@@ -46,7 +46,7 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 ```
 
 FluidAudio's repository also has text-to-speech word lists under other licenses,
-GPL-3.0 among them. Skydrift does not use them, and `Skydrift.app` does not
+GPL-3.0 among them. OpenSkyDiver does not use them, and `OpenSkyDiver.app` does not
 contain those resource files.
 
 ## NemoTextProcessing (text-processing-rs)

@@ -1,6 +1,6 @@
 # Security
 
-OpenSkyDrive can see your screen and control your mouse and keyboard. Treat it like any tool with those powers.
+OpenSkyDiver can see your screen and control your mouse and keyboard. Treat it like any tool with those powers.
 
 ## Reporting a vulnerability
 
@@ -8,7 +8,7 @@ Report privately: [open a private security advisory](https://github.com/jakemosh
 
 ## What the project does to protect you
 
-- **The app acts by default.** OpenSkyDrive.app starts in Drive mode, which uses your real pointer and keyboard. Background mode works inside one app you pick. The terminal command is different: `skydrift run` is a dry run and injects nothing unless you pass `--live`.
+- **The app acts by default.** OpenSkyDiver.app starts in Drive mode, which uses your real pointer and keyboard. Background mode works inside one app you pick. The terminal command is different: `skydrift run` is a dry run and injects nothing unless you pass `--live`.
 - **Safety gate.** Every command from every source (shortcuts, dictation, the planner, a live session, or MCP) passes one gate before it runs. It asks you before a click on a control it knows is named "Delete", "Send", "Buy", or similar, and before quitting, closing, pasting, dragging, pressing Return outside a search field, or typing into a terminal or System Settings. It refuses text such as `sudo` and `rm -rf`. A decision model can make a verdict stricter, never looser.
 - **No answer means no.** In the app, a confirmation expires after 10 seconds and the command does not run. Approving one takes a click.
 - **Kill switch.** Esc twice within 1 s stops everything and releases held keys. In Drive mode, moving the mouse or typing also stops the current action, and a request that was still being worked out does not start afterwards. `--live` in the terminal refuses to start if the listen-only input tap cannot be installed.
@@ -23,4 +23,4 @@ Report privately: [open a private security advisory](https://github.com/jakemosh
 - Screenshots of your screen are sent to the planner you choose, and to a cloud decision model if you pick one. Use local models (`ollama:` or `lmstudio:` as the planner, and the default decision model or the built-in rules) if that is not acceptable.
 - `runs/*.jsonl` contains the prompts, typed text, and model output. Keep it private.
 - In the terminal, exclude apps from capture with `--exclude-app <bundle id>` (for example, a password manager).
-- Grant Screen Recording, Accessibility, and Input Monitoring only to OpenSkyDrive.app, or to the terminal you run it from.
+- Grant Screen Recording, Accessibility, and Input Monitoring only to OpenSkyDiver.app, or to the terminal you run it from.

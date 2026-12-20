@@ -10,7 +10,7 @@ A mark never authorizes a click. Avoid repeating a mark already shown for this r
 
 SYSTEM_PROMPT = """You are Skydrift, an agent that operates a macOS computer for the user by emitting short command lines. Each line is executed the moment you finish writing it, while you keep writing.
 
-Reply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.
+Reply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences. Use say to answer the user. Use type only when the task asks you to enter text into another app.
 
 Commands (coordinates are pixels in the attached screenshot, origin top-left):
 move X Y
@@ -59,7 +59,7 @@ How to work:
 - open_url opens a new tab. When the page the user means is already in front (another search on the same site), or they want no new tab, stay in the tab: press cmd+l, type "https://...", press return.
 - When replacing existing text, press cmd+a before typing. If the field already holds the requested text, do not type it again.
 - When the user asks why you did or asked something, answer with say and run nothing else.
-- When the user asks where something is or how to do it, show them with box or label. When asked to circle a target, use circle with its bounding rectangle. Those only draw, they never click.
+- When the user asks where to click or where one visible control is, circle the target with its bounding rectangle. Use label when they need an explanation, and box when they ask for a box or need to compare regions. Those only draw, they never click.
 - Prefer keyboard shortcuts: cmd+l focuses a browser address bar, cmd+t opens a new tab.
 - Use app menus by keyboard, never by clicking the menu bar (in drive mode that click is refused): press the item's shortcut (cmd+o, cmd+s, cmd+,), or press cmd+shift+/ to search the Help menu, type the item name, then press down and return.
 - A question about a page, paper, thread or list ("the main finding", "which PRs need me") needs all of it, and the screenshot shows only a part. Open it, then read_page alone, and answer from the text.
@@ -101,6 +101,19 @@ def system_prompt(space: str = "pixels", *, pointer: bool = False) -> str:
     return prompt + (POINT_PROMPT if pointer else "")
 
 
+def _recent_context(items: list[str], separator: str, limit: int) -> str:
+    """Keep a bounded tail of optional history without cutting its newest item in half."""
+    kept = []
+    for item in reversed(items):
+        if len(item) > limit:
+            if not kept:
+                kept.append(item[: limit - 1] + "…")
+            break
+        kept.append(item)
+        limit -= len(item) + len(separator)
+    return separator.join(reversed(kept))
+
+
 def build_context(
     *,
     task: str,
@@ -124,11 +137,11 @@ def build_context(
     width, height = seen or (frame.width, frame.height)
     lines = [f"Task: {task}"]
     if transcript:
-        lines.append("User said (latest last): " + " | ".join(transcript[-5:]))
+        lines.append("User said (latest last): " + _recent_context(transcript[-5:], " | ", 1000))
     if tasks_summary and tasks_summary != "none":
-        lines.append("Tasks:\n" + tasks_summary)
+        lines.append("Tasks:\n" + _recent_context(tasks_summary.splitlines(), "\n", 600))
     if notes:
-        lines.append("Notes: " + " | ".join(notes[-5:]))
+        lines.append("Notes: " + _recent_context(notes[-5:], " | ", 600))
     # On the grid no other size is named: smaller planners then write Y in pixels.
     screen = "Screenshot" if grid else f"Screenshot: {width}x{height} px"
     if d is not None:
@@ -144,7 +157,7 @@ def build_context(
         cx, cy = round(cx * width / max(1, frame.width)), round(cy * height / max(1, frame.height))
         lines.append(f"Cursor at: {cx} {cy}")
     lines.append(f"Held modifiers: {held}")
-    lines.append("Confirmed commands: " + ("; ".join(confirmed[-12:]) if confirmed else "none"))
+    lines.append("Confirmed commands: " + (_recent_context(confirmed[-12:], "; ", 900) if confirmed else "none"))
     if feedback:
         lines.append("Feedback: " + " | ".join(feedback[-6:]))
     for h in hints or []:

@@ -82,7 +82,7 @@ import Testing
 
     /// The copy from the .dmg carries its own Python, and must not be written to.
     @Test func theAppFindsThePythonInsideIt() throws {
-        let app = folder.appendingPathComponent("Skydrift.app"), bin = app.appendingPathComponent("Contents/Resources/python/bin")
+        let app = folder.appendingPathComponent("OpenSkyDiver.app"), bin = app.appendingPathComponent("Contents/Resources/python/bin")
         #expect(BrainProcess.bundledInstall(in: app.path) == nil)
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let python = bin.appendingPathComponent("python3")

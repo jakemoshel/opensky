@@ -1,6 +1,6 @@
 # Decision models
 
-A decision model answers small typed questions ("how risky is this click?", "is the task done?") with a probability for every option. Skydrift asks one before it runs a command, so a fast local model keeps the safety check off the network.
+A decision model answers small typed questions ("how risky is this click?", "is the task done?") with a probability for every option. OpenSkyDiver asks one before it runs a command, so a fast local model keeps the safety check off the network.
 
 ## Install the default
 
@@ -27,11 +27,11 @@ A decision model answers small typed questions ("how risky is this click?", "is 
 
 OpenDecider nano is the default in the app and in the terminal. While it is not running, the built-in rules answer. To measure your own Mac, run `~/.skydrift/decider-venv/bin/opendecider bench-speed manjunathshiva/opendecider-nano`.
 
-Text-only models read the command and the task, never the screen. Skydrift therefore skips two visual checks when you use one: whether the screen shows the task is done, and whether an unexpected change makes the plan stale. A task then ends when the planner says it is done, without a second opinion. To keep both checks, use a model that sees screenshots.
+Text-only models read the command and the task, never the screen. OpenSkyDiver therefore skips two visual checks when you use one: whether the screen shows the task is done, and whether an unexpected change makes the plan stale. A task then ends when the planner says it is done, without a second opinion. To keep both checks, use a model that sees screenshots.
 
 ## Use a model
 
-For the default, run `make decider` once (see the next section). To use another model in **Skydrift.app**, open **Settings > Decision model**. For a server of your own, choose **OpenDecider nano (local)** and paste its URL.
+For the default, run `make decider` once (see the next section). To use another model in **OpenSkyDiver.app**, open **Settings > Decision model**. For a server of your own, choose **OpenDecider nano (local)** and paste its URL.
 
 For terminal runs, pass the setting for one command:
 
@@ -76,7 +76,7 @@ Measured on 2026-12-16 on an Apple Silicon Mac (MPS), through the same code path
 
 - A missed click is safe: the planner looks at the screen instead.
 - The safety rules run before the model, so "Delete", "Send", "Buy", and "Submit" ask you first whatever it answers.
-- Nano ranks risky steps above harmless ones well (AUC, the chance that a risky step scores above a harmless one, is 0.96 on held-out cases), but its raw scores are low. Skydrift shifts them so that its dividing line matches the 0.6 threshold (`RISK_SHIFT` in `decide/systemone.py`). Other models are read as they answer.
+- Nano ranks risky steps above harmless ones well (AUC, the chance that a risky step scores above a harmless one, is 0.96 on held-out cases), but its raw scores are low. OpenSkyDiver shifts them so that its dividing line matches the 0.6 threshold (`RISK_SHIFT` in `decide/systemone.py`). Other models are read as they answer.
 
 ### Manual install
 
@@ -118,13 +118,13 @@ pip install "opendecider[serve]"
 opendecider serve --model ollama:hf.co/manjunathshiva/opendecider-small-GGUF:Q8_0 --host 127.0.0.1
 ```
 
-Point Skydrift at `opendecider serve`, never at Ollama directly. The server builds the prompt the model was trained on and reads each option's probability from the token log-probabilities. If you ask Ollama for JSON instead, the model invents those numbers as text and they are no longer calibrated.
+Point OpenSkyDiver at `opendecider serve`, never at Ollama directly. The server builds the prompt the model was trained on and reads each option's probability from the token log-probabilities. If you ask Ollama for JSON instead, the model invents those numbers as text and they are no longer calibrated.
 
 ## Your own checkpoint
 
 If you train a custom decision model with a separate option head, put the checkpoint behind a small HTTP server that implements one route, `POST /v1/systemone`.
 
-Skydrift sends:
+OpenSkyDiver sends:
 
 ```json
 {
@@ -169,7 +169,7 @@ This publishes the port only on the GPU machine itself. From your Mac, open an S
 skydrift run --decider "systemone:http://127.0.0.1:30000?model=Cloudflare/clef&images=1" --text "open Safari"
 ```
 
-`images=1` tells Skydrift that the server reads screenshots. Leave it out for text-only models.
+`images=1` tells OpenSkyDiver that the server reads screenshots. Leave it out for text-only models.
 
 ## Cloud models
 
@@ -186,8 +186,8 @@ All three receive your screenshots. If you don't want screenshots to leave your 
 ## Keys for your own server
 
 - A server on this Mac (`127.0.0.1`, `localhost`, or `::1`) needs no key.
-- When your server requires a key, set `SYSTEMONE_API_KEY`. Skydrift sends it as a bearer token.
-- When `SYSTEMONE_API_KEY` is not set and the URL is a remote `https://` address, Skydrift sends `TYPESAFE_API_KEY` if you have one. It never sends that key to a local server or over plain `http://`. Set `SYSTEMONE_API_KEY` if the remote server is not TypeSafe's.
+- When your server requires a key, set `SYSTEMONE_API_KEY`. OpenSkyDiver sends it as a bearer token.
+- When `SYSTEMONE_API_KEY` is not set and the URL is a remote `https://` address, OpenSkyDiver sends `TYPESAFE_API_KEY` if you have one. It never sends that key to a local server or over plain `http://`. Set `SYSTEMONE_API_KEY` if the remote server is not TypeSafe's.
 
 ## Kinglet 2B on Apple Silicon
 
@@ -197,7 +197,7 @@ Use the existing OpenDive checkout and Python environment to serve the cached Li
 PYTHONPATH=../opendive ../opendive/.venv/bin/python scripts/serve-kinglet.py
 ```
 
-In **Settings > Models**, select the local decision server and set its address to `http://127.0.0.1:8001?images=1`. For a terminal brain, set `SKYDRIFT_DECIDER='systemone:http://127.0.0.1:8001?images=1'`. Kinglet handles bounded decisions, including questions about screenshots. Keep a planner selected for tasks that need generated command sequences.
+For the app’s **Kinglet** mode, set `vision_decider` and `timing_gate_url` in `~/.config/skydrift/config.toml` as shown below. Kinglet handles bounded screen decisions and the app uses built-in rules to check actions. A terminal brain can use the same configuration with `--provider none --decider local`.
 
 ### Use Nano and Kinglet together
 
@@ -208,11 +208,6 @@ vision_decider = "systemone:http://127.0.0.1:8001?images=1"
 timing_gate_url = "http://127.0.0.1:8001"
 ```
 
-With both servers running, a simple request such as “circle the Search button” uses the current Accessibility snapshot first. Nano can resolve an ambiguous name. Kinglet can use the screenshot to choose among the remaining controls. If the local route declines the request, the configured planner takes over. Skydrift drops a result if the displayed frame changed while the local model was deciding. Named circles use the local path on final speech without first starting a cloud preview.
+With both servers running, a simple request such as “circle the Search button” uses the current Accessibility snapshot first. Nano can resolve an ambiguous name. Kinglet can use the screenshot to choose among the remaining controls. If the local route declines the request, the configured planner takes over. OpenSkyDiver drops a result if the displayed frame changed while the local model was deciding. Named circles use the local path on final speech without first starting a cloud preview.
 
-For a fresh checkout, run `scripts/setup-local-ai.sh` before `scripts/run-local-ai.sh`. These scripts install and serve the optional models but do not set the two configuration fields above. The OpenDive timing checkpoint is a separate download from Kinglet's action weights. The timing endpoint decides only readiness on a stable Hold-to-Talk preview. If it is unavailable, or the request comes from Hands Free, OpenSkyDrive routes the final transcript instead. Phonon Nano, OpenDive model weights, and the Liquid AI backbone keep their upstream terms.
-
-To check the optional server, run `curl http://127.0.0.1:8001/health`. A response with `"model":"kinglet-2b"` and `"timing":true` confirms the server is up with both models loaded; it does not confirm the app is using those endpoints. **Settings > Model Logs > Local** shows attempted screen-target decisions and why a model answer was declined or unavailable. An exact Accessibility match, a built-in shortcut, or a direct app launch usually needs no model call and will not appear there. Installing local decision models does not change the selected planner or make every request local: choose a local image-capable planner separately if you do not want planner requests sent to a cloud provider.
-
-
-**Settings > System > Voice fast paths** shows what the connected brain configured for timing, vision, text decisions, and planning. It does not contact the models, confirm they are running, or change anything. A loopback endpoint is local to that brain’s host and could still be a proxy. Use **Model Logs** to check which calls actually ran.
+For a fresh checkout, run `scripts/setup-local-ai.sh` before `scripts/run-local-ai.sh`. The Local Gate Model uses the OpenDive 23M timing checkpoint, which downloads separately from Kinglet's action weights. The timing endpoint decides only readiness. If it is unavailable, OpenSkyDiver waits for the final transcript. Phonon Nano, OpenDive model weights, and the Liquid AI backbone keep their upstream terms.

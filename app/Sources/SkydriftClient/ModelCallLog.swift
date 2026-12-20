@@ -9,24 +9,6 @@ public enum ModelCallLog {
         public var title: String { self == .local ? "Local" : "Cloud" }
     }
 
-    public enum FallbackReason: String, Sendable {
-        case noAnswer = "no_answer"
-        case noMatch = "no_match"
-        case lowConfidence = "low_confidence"
-        case timedOut = "timed_out"
-        case unavailable
-
-        public var title: String {
-            switch self {
-            case .noAnswer: return "No answer"
-            case .noMatch: return "No matching control"
-            case .lowConfidence: return "Low confidence"
-            case .timedOut: return "Timed out"
-            case .unavailable: return "Model request failed"
-            }
-        }
-    }
-
     public struct Entry: Identifiable, Equatable, Sendable {
         public let id: String
         public let requestNumber: Int?
@@ -37,9 +19,9 @@ public enum ModelCallLog {
         public let date: Date?
         public let location: Location
         public let model: String
+        public var modelTitle: String { model == "opendive-23m" ? "Local Gate Model" : model }
         public let operation: String
         public let outcome: String?
-        public let fallbackReason: FallbackReason?
         public let milliseconds: Double?
         public let firstTokenMilliseconds: Double?
         public let inputTokens: Int?
@@ -47,19 +29,6 @@ public enum ModelCallLog {
         public let cachedInputTokens: Int?
         public let images: Int?
     }
-
-    /// Synthetic display rows for the native screenshot harness, never read from disk.
-    public static let screenshotEntries: [Entry] = [
-        .init(id: "fixture/decision", requestNumber: 1, date: nil, location: .local, model: "Example text decider",
-              operation: "decision", outcome: "ok", fallbackReason: nil, milliseconds: 34,
-              firstTokenMilliseconds: nil, inputTokens: nil, outputTokens: nil, cachedInputTokens: nil, images: 0),
-        .init(id: "fixture/vision", requestNumber: 1, date: nil, location: .local, model: "Example vision decider",
-              operation: "screen_target", outcome: "fallback", fallbackReason: .lowConfidence, milliseconds: 165,
-              firstTokenMilliseconds: nil, inputTokens: nil, outputTokens: nil, cachedInputTokens: nil, images: 1),
-        .init(id: "fixture/planner", requestNumber: 1, date: nil, location: .cloud, model: "Example cloud planner",
-              operation: "plan", outcome: "ok", fallbackReason: nil, milliseconds: 713,
-              firstTokenMilliseconds: 285, inputTokens: 960, outputTokens: 44, cachedInputTokens: 320, images: 1),
-    ]
 
     private struct SessionHeader: Decodable {
         var type: String
@@ -75,7 +44,6 @@ public enum ModelCallLog {
         var model: String
         var operation: String
         var outcome: String?
-        var reason: String?
         var ms: Double?
         var ttft_ms: Double?
         var input_tokens: Int?
@@ -111,13 +79,6 @@ public enum ModelCallLog {
         .prefix(100).map(\.entry)
     }
 
-    /// Older session logs may have saved an adapter's URL as its model name.
-    private static func displayModel(_ name: String) -> String {
-        let namespace = name.prefix { $0 != ":" }.lowercased()
-        if namespace == "systemone" || namespace == "opendecider" { return "System One" }
-        return name.contains("://") ? "Model endpoint" : name
-    }
-
     private static func read(_ url: URL) throws -> [Entry] {
         let handle: FileHandle
         do {
@@ -150,8 +111,7 @@ public enum ModelCallLog {
             let id = session + "/" + (row.call_id ?? "\(row.t)/\(row.operation)")
             guard seen.insert(id).inserted else { return nil }
             return Entry(id: id, requestNumber: row.request_number, date: epoch.map { Date(timeIntervalSince1970: $0 + row.t) },
-                         location: row.location, model: displayModel(row.model), operation: row.operation, outcome: row.outcome,
-                         fallbackReason: row.outcome == "fallback" ? row.reason.flatMap(FallbackReason.init(rawValue:)) : nil,
+                         location: row.location, model: row.model, operation: row.operation, outcome: row.outcome,
                          milliseconds: row.ms, firstTokenMilliseconds: row.ttft_ms, inputTokens: row.input_tokens,
                          outputTokens: row.output_tokens, cachedInputTokens: row.cached_input_tokens, images: row.images)
         }

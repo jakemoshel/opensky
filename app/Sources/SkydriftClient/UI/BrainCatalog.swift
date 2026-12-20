@@ -22,24 +22,6 @@ public struct BrainChoice: Identifiable, Equatable, Sendable {
     }
 }
 
-/// A model installed in Ollama.
-public struct OllamaModel: Equatable, Sendable {
-    public let name: String
-    /// The brain sends screenshots, so a model without this cannot work.
-    public let readsImages: Bool
-    /// Nil means the server did not declare this model's capabilities.
-    public let reportsImageSupport: Bool?
-
-    /// Ollama lists what each model can do; older versions leave that out, and
-    /// then the name has to tell.
-    public init(name: String, capabilities: [String]? = nil) {
-        self.name = name
-        let declaration = capabilities.map { $0.contains("vision") && $0.contains("completion") }
-        reportsImageSupport = declaration
-        readsImages = declaration ?? BrainCatalog.readsImages(name)
-    }
-}
-
 public enum BrainCatalog {
     public static let chatGPT = BrainChoice(id: "codex", name: "ChatGPT Plus", keyAccount: nil, defaultModel: "gpt-6.1-terra",
                                             hint: "Uses the plan you already pay for")
@@ -48,22 +30,24 @@ public enum BrainCatalog {
     /// API key. Max, Ultra and Team plans include monthly credits for it.
     public static let claude = choice("anthropic", name: "Claude")
 
-    /// Everything else: keys, free tiers and models on this Mac.
+    public static let local = BrainChoice(id: "none", name: "Kinglet", keyAccount: nil, defaultModel: "",
+                                          hint: "Uses local speech, timing, and screen decisions.")
+
+    /// Everything else: keys, free tiers and demo.
     public static let others: [BrainChoice] = [
         BrainChoice(id: "deepseek", name: "DeepSeek Flash", keyAccount: "DEEPSEEK_API_KEY", defaultModel: "deepseek-flash",
                     hint: "Get a key at platform.deepseek.com"),
         choice("gemini", name: "Gemini"),
         choice("openrouter", name: "OpenRouter"),
         choice("vercel-ai-gateway", name: "Vercel AI Gateway"),
-        choice("openai", name: "OpenAI"),
+        choice("openai", name: "OpenAI API"),
         claude,
-        choice("ollama", name: "Ollama, on this Mac"),
         choice("fake", name: "Demo"),
     ]
 
-    public static let all = [chatGPT] + others
+    public static let all = [local, chatGPT] + others.filter { $0 != local }
 
-    public static func choice(id: String?) -> BrainChoice { all.first { $0.id == id } ?? chatGPT }
+    public static func choice(id: String?) -> BrainChoice { all.first { $0.id == id } ?? local }
 
     /// Names, defaults and hints that `BrainLaunch` already has.
     private static func choice(_ vendor: String, name: String) -> BrainChoice {
@@ -76,29 +60,6 @@ public enum BrainCatalog {
 
     /// Demo would click blindly, so it only ever plans.
     public static func effectiveMode(_ mode: InputMode, brain: BrainChoice) -> InputMode { brain.scripted ? .dryRun : mode }
-
-    /// The models in a reply from Ollama's `/api/tags`.
-    public static func ollamaModels(_ tags: Data) -> [OllamaModel] {
-        let reply = try? JSONDecoder().decode(JSONValue.self, from: tags)
-        return reply?["models"]?.array?.compactMap { model in
-            model["name"]?.string.map { OllamaModel(name: $0, capabilities: model["capabilities"]?.array?.compactMap(\.string)) }
-        } ?? []
-    }
-
-    private static let visionNames = ["vl", "vision", "llava", "minicpm-v", "pixtral", "moondream", "gemma3"]
-    /// The small Gemma 3 sizes have no image input.
-    private static let textOnly = ["gemma3:1b", "gemma3:270m"]
-
-    /// True when the model's name says it reads images.
-    public static func readsImages(_ model: String) -> Bool {
-        let name = model.lowercased().split(separator: "/").last.map(String.init) ?? ""
-        return visionNames.contains(where: name.contains) && !textOnly.contains(where: name.hasPrefix)
-    }
-
-    /// The model to switch to when `current` is not installed; nil keeps it.
-    public static func ollamaReplacement(for current: String, installed: [OllamaModel]) -> String? {
-        installed.contains { $0.name == current } ? nil : installed.first(where: \.readsImages)?.name
-    }
 }
 
 /// Who answers the small questions: is this step safe, which control is meant,

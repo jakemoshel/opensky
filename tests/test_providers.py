@@ -64,6 +64,7 @@ def test_anthropic_stream(mock, monkeypatch):
     assert body["stream"] is True
     assert body["messages"][0]["content"][0]["type"] == "image"
     assert p.timing.speed == "fast"
+    assert p.timing.cached_input_tokens == 9
     assert p.timing.input_tokens == 12 and p.timing.first_token_at is not None
 
 

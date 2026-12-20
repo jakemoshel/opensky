@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build OpenSkyDrive.app and FixtureApp.app into app/build/.
+# Build OpenSkyDiver.app and FixtureApp.app into app/build/.
 #
 #   scripts/bundle.sh                          release build (auto-uses "Skydrift Dev" cert if present, else ad-hoc)
 #   SKYDRIFT_CONFIG=debug scripts/bundle.sh debug build (faster, smaller disk use)
@@ -96,13 +96,13 @@ make_app() {
   cp "$plist" "$app/Contents/Info.plist"
   printf 'APPL????' > "$app/Contents/PkgInfo"
   if [ -n "$icon" ]; then cp "$icon" "$app/Contents/Resources/AppIcon.icns"; fi
-  if [ "$name" = OpenSkyDrive ]; then
+  if [ "$name" = OpenSkyDiver ]; then
     # The licenses of the code inside ask for their text to travel with every copy.
     cp -R "$BIN/Skydrift_SkydriftClient.bundle" "$app/Contents/Resources/"
     mkdir "$app/Contents/Resources/Legal"
     cp -R ../LICENSE ../THIRD_PARTY_NOTICES.md ../licenses "$app/Contents/Resources/Legal/"
   fi
-  if [ "$name" = OpenSkyDrive ] && [ "${SKYDRIFT_STANDALONE:-}" = 1 ]; then
+  if [ "$name" = OpenSkyDiver ] && [ "${SKYDRIFT_STANDALONE:-}" = 1 ]; then
     scripts/embed-python.sh "$app"
     # Everything inside is signed before the app around it.
     python="$app/Contents/Resources/python"
@@ -116,14 +116,14 @@ make_app() {
 }
 
 mkdir -p "$OUT"
-make_app "OpenSkyDrive" SkydriftApp Resources/Skydrift-Info.plist Resources/Skydrift.entitlements Resources/AppIcon.icns
+make_app "OpenSkyDiver" SkydriftApp Resources/Skydrift-Info.plist Resources/Skydrift.entitlements Resources/AppIcon.icns
 make_app "FixtureApp" FixtureApp Resources/FixtureApp-Info.plist Resources/FixtureApp.entitlements
 # Headless client next to the apps, same signature.
 cp "$BIN/skydrift-client" "$OUT/skydrift-client"
 sign_item "$OUT/skydrift-client"
 
-plutil -lint "$OUT/OpenSkyDrive.app/Contents/Info.plist" "$OUT/FixtureApp.app/Contents/Info.plist" >/dev/null
-echo "==> done: $OUT/OpenSkyDrive.app $OUT/FixtureApp.app $OUT/skydrift-client"
+plutil -lint "$OUT/OpenSkyDiver.app/Contents/Info.plist" "$OUT/FixtureApp.app/Contents/Info.plist" >/dev/null
+echo "==> done: $OUT/OpenSkyDiver.app $OUT/FixtureApp.app $OUT/skydrift-client"
 if [ -z "$SIGN_ID" ] || [ "$SIGN_ID" = "-" ]; then
   echo "    ad-hoc signed; run 'make sign-cert' for a persistent local cert or set SKYDRIFT_SIGN_ID"
 fi

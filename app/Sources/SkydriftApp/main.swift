@@ -2,7 +2,7 @@ import AppKit
 
 // Skydrift: a menu-bar app with a pill under the notch.
 //
-//   Skydrift.app                   normal launch
+//   OpenSkyDiver.app                   normal launch
 //   SkydriftApp --shot NAME [--theme light|dark] [--frame-file PATH] [--png PATH]
 //                                     render one surface with sample data (see Shots.swift)
 //   SkydriftApp --shots [DIR]         render every surface in both appearances

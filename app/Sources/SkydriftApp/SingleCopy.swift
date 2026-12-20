@@ -1,6 +1,6 @@
 import AppKit
 
-/// Keeps one Skydrift running, from a place where an update replaces it.
+/// Keeps one OpenSkyDiver running, from a place where an update replaces it.
 @MainActor
 enum SingleCopy {
     /// An older copy gets this long to quit, seconds.
@@ -26,8 +26,8 @@ enum SingleCopy {
     private static func askToMove(from url: URL) {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "Drag Skydrift into Applications first"
-        alert.informativeText = "In the installer window, drag Skydrift onto the Applications folder. If your Mac asks, choose Replace. Then open Skydrift from Applications."
+        alert.messageText = "Drag OpenSkyDiver into Applications first"
+        alert.informativeText = "In the installer window, drag OpenSkyDiver onto the Applications folder. If your Mac asks, choose Replace. Then open OpenSkyDiver from Applications."
         alert.addButton(withTitle: "OK")
         alert.runModal()
         if url.path.hasPrefix("/Volumes/") { NSWorkspace.shared.open(url.deletingLastPathComponent()) }

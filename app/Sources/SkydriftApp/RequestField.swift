@@ -12,8 +12,8 @@ final class RequestFieldFocus {
     }
 }
 
-/// The command bar: one rounded field with the microphone, Send, and the Line
-/// along its bottom edge. It grows from one to four lines, then scrolls.
+/// Overlay-style workspace composer (`.a-comp`): input field above, compact
+/// control bar below, monochrome VoiceLine along the bottom edge, circular Send button.
 /// Return sends, Shift-Return adds a line.
 struct CommandBar: View {
     static let radius: CGFloat = 16
@@ -27,38 +27,69 @@ struct CommandBar: View {
     let send: () -> Void
     @State private var height = RequestEditor.height(lines: 1)
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.displayScale) private var scale
 
     private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
         VStack(alignment: .leading, spacing: 10) {
-            RequestEditor(text: $text, height: $height, focus: focus, label: prompt, send: send)
-                .frame(height: height)
-                .overlay(alignment: .topLeading) {
-                    if text.isEmpty {
-                        Text(status ?? prompt).font(Sky.hero).foregroundStyle(status == nil ? Sky.ink2 : Sky.ink)
-                            .lineLimit(1).truncationMode(hearing ? .head : .middle)
-                            .allowsHitTesting(false).accessibilityHidden(status == nil || hearing)
+            HStack(alignment: .top, spacing: 8) {
+                RequestEditor(text: $text, height: $height, focus: focus, label: prompt, send: send)
+                    .frame(height: height)
+                    .overlay(alignment: .topLeading) {
+                        if text.isEmpty {
+                            Text(status ?? prompt)
+                                .font(Sky.hero)
+                                .foregroundStyle(status == nil ? Sky.faint : Sky.ink)
+                                .lineLimit(1)
+                                .truncationMode(hearing ? .head : .middle)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(status == nil || hearing)
+                        }
                     }
-                }
-            HStack(spacing: Sky.Space.s) {
-                voiceButton
-                Text(state.mode == .drive ? "Drive" : state.targetApp ?? "Background")
-                    .font(Sky.small.weight(.medium))
-                    .foregroundStyle(Sky.ink2)
-                    .lineLimit(1)
-                    .padding(.horizontal, Sky.Space.s)
-                    .frame(height: 24)
-                    .background(Sky.quiet, in: Capsule())
-                    .accessibilityLabel("Mode")
-                    .accessibilityValue(state.mode == .drive ? "Drive" : state.targetApp ?? "Background")
-                Spacer(minLength: 4)
                 if text.isEmpty, status != nil, !hearing, let ms = state.request?.milliseconds {
-                    Text("\(ms) ms").font(Sky.data).foregroundStyle(Sky.ink2).fixedSize()
+                    Text("\(ms) ms")
+                        .font(Sky.data)
+                        .foregroundStyle(Sky.ink2)
+                        .fixedSize()
                         .help("From your request to the first finished action")
                 }
+            }
+
+            HStack(spacing: 8) {
+                Button(action: state.toggle) {
+                    HStack(spacing: 5) {
+                        if state.canStop {
+                            WorkingOrbView(.working, size: 11, color: Sky.onFill)
+                        } else {
+                            Image(systemName: "mic.fill").font(.system(size: 11, weight: .medium))
+                        }
+                        Text(state.canStop ? "Stop" : "Speak")
+                            .font(Sky.small.weight(.medium))
+                    }
+                    .foregroundStyle(state.canStop ? Sky.onFill : Sky.ink)
+                    .padding(.horizontal, 10)
+                    .frame(height: Self.button)
+                    .background(state.canStop ? Sky.live : Sky.raised, in: Capsule())
+                    .overlay {
+                        if !state.canStop {
+                            Capsule().strokeBorder(Sky.hairline(increasedContrast: contrast == .increased), lineWidth: 1)
+                        }
+                    }
+                }
+                .buttonStyle(Pressable())
+                .help(state.canStop ? "Stop this task (tap Command)" : "Start listening")
+
+                Text(state.mode == .drive ? "Drive" : (state.targetApp ?? "Background"))
+                    .font(Sky.small)
+                    .foregroundStyle(Sky.ink2)
+                    .lineLimit(1)
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(Sky.quiet, in: Capsule())
+
+                Spacer(minLength: 0)
+
                 if !empty {
                     RoundButton(symbol: "arrow.up", tint: Sky.onFill, fill: Sky.live, action: send)
                         .accessibilityLabel("Send")
@@ -66,36 +97,10 @@ struct CommandBar: View {
                 }
             }
         }
-        .padding(Sky.Space.m)
-        .background(Sky.composer, in: shape)
-        .overlay(alignment: .bottom) {
-            Color.clear.voiceEdge(buddy, radius: Self.radius, reach: 10)
-                .clipShape(shape)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        .overlay { shape.strokeBorder(Sky.hairline(increasedContrast: contrast == .increased), lineWidth: 1 / scale).allowsHitTesting(false) }
-    }
-
-    private var voiceButton: some View {
-        let canStop = state.canStop
-        return Button(action: state.toggle) {
-            HStack(spacing: 5) {
-                if canStop {
-                    if hearing || state.isOn {
-                        WorkingOrbView(tint: Sky.onFill)
-                    } else {
-                        Image(systemName: "stop.fill").font(.system(size: 10, weight: .semibold))
-                    }
-                } else {
-                    Image(systemName: "mic").font(.system(size: 11, weight: .semibold))
-                }
-                Text(canStop ? "Stop" : "Speak")
-            }
-        }
-        .buttonStyle(SkyButton(fill: canStop ? Sky.live : nil, pill: true))
-        .accessibilityLabel(canStop ? "Stop" : "Speak")
-        .help(canStop ? "Stop this task (\(state.shortcut.text))" : "Start listening (\(state.shortcut.text))")
+        .padding(12)
+        .background { shape.fill(Sky.raised) }
+        .overlay { shape.strokeBorder(Sky.hairline(increasedContrast: contrast == .increased), lineWidth: 1) }
+        .overlay { Color.clear.voiceEdge(buddy, radius: Self.radius, reach: 10) }
     }
 
     /// The status is a sentence the user is still saying.
@@ -115,7 +120,7 @@ struct CommandBar: View {
     }
 }
 
-/// A round icon button of the command bar.
+/// A round icon button of the command bar (`.a-comp .send`).
 struct RoundButton: View {
     let symbol: String
     let tint: Color
@@ -126,7 +131,7 @@ struct RoundButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(tint)
+            Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(tint)
                 .frame(width: CommandBar.button, height: CommandBar.button)
                 .background { Circle().fill(fill) }
                 .overlay { if hovers && enabled { Circle().fill(Sky.quiet) } }
@@ -161,7 +166,7 @@ private struct RequestEditor: NSViewRepresentable {
         view.delegate = context.coordinator
         view.font = Self.font
         view.textColor = NSColor(Sky.ink)
-        view.insertionPointColor = NSColor(Sky.live)
+        view.insertionPointColor = NSColor(Sky.ink)
         view.drawsBackground = false
         view.isRichText = false
         view.allowsUndo = true
