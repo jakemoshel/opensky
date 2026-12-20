@@ -27,8 +27,21 @@ NEGATION_RE = re.compile(
     re.I,
 )
 
+# One address grammar for both fast-path normalization and voice routing.
+# Bare Open Sky Drive is also an app name ("open Sky Drive"), so only treat
+# it as a direct address with punctuation or an unmistakable next command.
+_BRAND_NAME = r"open\s*sky\s*drive"
+_LEGACY_NAMES = r"(?:skydive|skydrift)"
+_FOLLOWING_COMMAND = (
+    r"(?:can|could|would)\s+you|please|open|launch|switch|go|click|press|tap|scroll|zoom|"
+    r"find|copy|paste|undo|redo|reload|refresh|close|reopen|stop|cancel|read|show|summari[sz]e"
+)
+WAKE_ADDRESS = (
+    rf"(?:hey(?:\s*,\s*|\s+)(?:mac|{_LEGACY_NAMES}|{_BRAND_NAME})\b|{_LEGACY_NAMES}\b|"
+    rf"{_BRAND_NAME}\b(?=\s*[,:—]|\s+(?:{_FOLLOWING_COMMAND})\b))"
+)
 POLITE_PREFIX_RE = re.compile(
-    r"^\s*(?:(?:hey\s+(?:mac|skydive|skydrift)|skydive|skydrift)\s*,?\s*)?"
+    rf"^\s*(?:{WAKE_ADDRESS}\s*[,:—]?\s*)?"
     r"(?:(?:can\s+you|could\s+you|would\s+you|please)\s+(?:or\s+(?=can\s+you|could\s+you))?)*",
     re.I,
 )
