@@ -72,6 +72,10 @@ from .dispatch import (
 from .model_configuration import describe_model_configuration
 
 HEADER = struct.Struct(">BdI")
+# Keep one unpaired image (newest wins) and a small number of sanitized
+# metadata-first records; missing halves cannot grow an image backlog.
+PAIRED_METADATA_LIMIT = 4
+PAIRED_FRAME_LIMIT = (8 << 20) - HEADER.size
 MODES = {"dry-run", "background", "drive"}
 STOP_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 STOP_ACKS_KEPT = 64
@@ -356,6 +360,9 @@ class Session:
         self.capture = None
         self.transcription = None
         self.display = 0  # display of the newest frame
+        self._paired_image: Frame | None = None
+        self._paired_image_seq = -1
+        self._paired_metadata: dict[int, tuple[int, int, dict]] = {}
         self.want_display = None  # display the client is switching to, until a frame shows it
         self.want_since = 0.0
         self.live = None
@@ -573,6 +580,7 @@ class Session:
             wake_shortcut_preview=True,
             held_shortcut_preview=True,
             model_configuration=describe_model_configuration(self.cfg),
+            **({"paired_frame_meta": True} if self.paired_frame_meta else {}),
             **({"stop_barrier": True, "voice_correction_shortcut": True} if self.stop_barrier_enabled else {}),
         )
         await self.emit("computer.label.updated", label=self.status)
@@ -621,6 +629,10 @@ class Session:
         if prewarm is not None:
             prewarm(system_prompt(coordinate_space(provider, self.cfg.coordinate_space), pointer=self.pointer() is not None))
 
+    @property
+    def paired_frame_meta(self):
+        return "paired_frame_meta" in self.capabilities
+
     def media(self, msg):
         kind, ts, seq = HEADER.unpack_from(msg)
         if not math.isfinite(ts) or ts < 0:
@@ -638,8 +650,18 @@ class Session:
             self.audio.extend(payload)
             return
         prev = self.ring.newest()
-        if kind != 1 or (prev and seq <= self.ring.seq):
+        paired = self.paired_frame_meta
+        if kind != 1 or (prev and seq <= self.ring.seq) or (paired and seq <= self._paired_image_seq):
             raise ValueError("invalid frame kind or sequence")
+        if paired:
+            if len(payload) > PAIRED_FRAME_LIMIT:
+                raise ValueError("frame too large")
+            # A newer JPEG supersedes a missing older half, even if its own
+            # decode/guard fails. Never let a late metadata packet revive it.
+            self._paired_image_seq = seq
+            self._paired_image = None
+            self._paired_metadata = {k: v for k, v in self._paired_metadata.items() if k >= seq}
+        arrived = self.clock.now()
         if prev is not None and payload == prev.jpeg:
             w, h = prev.width, prev.height
             changed = False
@@ -654,6 +676,18 @@ class Session:
                 im.load()
                 w, h = im.size
             changed = True
+        if paired:
+            self._paired_image = Frame(payload, w, h, arrived, seq=seq, changed=changed, meta={"client_ts": ts})
+            self._publish_paired_frame()
+            return
+        if not self._frame_allowed(payload):
+            return
+        self.ring.push(
+            Frame(payload, w, h, self.clock.now(), changed=changed, meta={"client_ts": ts, "display": self.display}),
+            seq=seq,
+        )
+
+    def _frame_allowed(self, payload: bytes) -> bool:
         if self.frame_guard is not None and not self.frame_guard(payload):
             # Dropped before the ring, so no model ever sees it. A tripped
             # guard ends Live and any task at once; a frame of a new size
@@ -670,18 +704,84 @@ class Session:
                     self.guard_refresh = asyncio.get_running_loop().create_task(work)
                 except RuntimeError:
                     work.close()  # no event loop (unit tests)
+            return False
+        return True
+
+    def _receive_paired_metadata(self, data: dict) -> None:
+        seq = data.get("seq")
+        if type(seq) is not int or not 0 <= seq <= 0xFFFFFFFF:
+            raise ValueError("invalid frame metadata sequence")
+        if (seq < self._paired_image_seq or (seq == self._paired_image_seq and self._paired_image is None)
+                or seq in self._paired_metadata or (self.ring.newest() is not None and seq <= self.ring.seq)):
             return
-        self.ring.push(
-            Frame(
-                payload,
-                w,
-                h,
-                self.clock.now(),
-                changed=changed,
-                meta={"client_ts": ts, "display": self.display},
-            ),
-            seq=seq,
-        )
+
+        display = display_id(data.get("display"))
+        w, h = data.get("width"), data.get("height")
+        if (display is None or type(w) is not int or type(h) is not int
+                or not 0 < w <= 16000000 or not 0 < h <= 16000000 or w * h > 16000000):
+            raise ValueError("invalid frame metadata")
+        meta = {"display": display}
+        scale = data.get("scale")
+        if scale is not None:
+            if type(scale) not in (int, float) or not 0 < scale <= 64:
+                raise ValueError("invalid frame scale")
+            meta["scale"] = scale
+        region = data.get("region")
+        if region is not None:
+            if (not isinstance(region, list) or len(region) != 4
+                    or not all(type(x) in (int, float) and abs(x) <= 1e9 for x in region)
+                    or not all(x > 0 for x in region[2:])):
+                raise ValueError("invalid frame region")
+            meta["region"] = region
+        windows = data.get("windows")
+        if windows is not None:
+            if type(windows) is not int or not 0 <= windows <= 0xFFFFFFFF:
+                raise ValueError("invalid frame window count")
+            meta["windows"] = windows
+        rect = data.get("changed_rect")
+        if rect is not None:
+            if (not isinstance(rect, list) or len(rect) not in (0, 4)
+                    or not all(type(x) is int and 0 <= x <= 16000000 for x in rect)
+                    or (rect and (rect[0] + rect[2] > w or rect[1] + rect[3] > h))):
+                raise ValueError("invalid frame change region")
+            meta["changed_rect"] = rect
+
+        self._paired_metadata[seq] = (w, h, meta)
+        self._publish_paired_frame()
+        while len(self._paired_metadata) > PAIRED_METADATA_LIMIT:
+            del self._paired_metadata[next(iter(self._paired_metadata))]
+
+    def _publish_paired_frame(self) -> None:
+        frame = self._paired_image
+        if frame is None or (pair := self._paired_metadata.pop(frame.seq, None)) is None:
+            return
+        self._paired_image = None
+        w, h, meta = pair
+        if (w, h) != (frame.width, frame.height):
+            raise ValueError("frame metadata does not match JPEG dimensions")
+        if not self._frame_allowed(frame.jpeg):
+            return
+
+        # Only now can the ring, AX/launch waiters, and the display hint see
+        # this observation. An identical JPEG on a different capture geometry
+        # is still a change; an absent changed_rect never becomes a heartbeat.
+        prev = self.ring.newest()
+        if prev is not None:
+            geometry_changed = (
+                (prev.width, prev.height) != (w, h)
+                or any(prev.meta.get(k) != meta.get(k) for k in ("display", "region", "scale", "windows"))
+            )
+            if geometry_changed:
+                frame.changed = True
+            if geometry_changed or frame.seq != prev.seq + 1:
+                # Damage is relative to the preceding capture, not a missing
+                # image or an observation from another display/crop.
+                meta.pop("changed_rect", None)
+        frame.meta.update(meta)
+        self.display = meta["display"]
+        if self.display == self.want_display and frame.t > self.want_since:
+            self.want_display = None
+        self.ring.push(frame, seq=frame.seq)
 
     def guard_tripped(self):
         return self.frame_guard is not None and bool(self.frame_guard.tripped)
@@ -714,6 +814,9 @@ class Session:
             raise ValueError("invalid event data")
         match event["type"]:
             case "media.frame.meta":
+                if self.paired_frame_meta:
+                    self._receive_paired_metadata(d)
+                    return
                 if type(d["seq"]) is not int or ("display" in d and display_id(d["display"]) is None):
                     raise ValueError("invalid frame metadata")
                 updated = False
@@ -2713,6 +2816,8 @@ class Session:
             await self.publish_tasks()
 
     async def close(self):
+        self._paired_image = None
+        self._paired_metadata.clear()
         self._queued_utterance = None
         for future in list(self.pending.values()):
             if not future.done():
