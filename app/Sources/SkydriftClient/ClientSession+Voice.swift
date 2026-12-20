@@ -370,6 +370,11 @@ enum SpokenRunStop {
     private static let command = "(?:" + stop + "|" + no + ")"
     private static let leading = "(?i)" + lead + command
     private static let correction = #"(?i)(?:[.!?—–]\s*"# + command + #"|\bno[,\s]+(?:wait|stop|actually|instead)\b)"#
+    // Speech engines often separate an interruption with a comma rather
+    // than a sentence break. Only accept that weak separator after a clear
+    // desktop command, not after dictation such as "type 1, stop, 3".
+    private static let commandTail = "(?i)" + lead
+        + #"(?:open|launch|switch to|scroll|click|press)\s+[^!?;,.]+[,;]\s*"# + command
 
     static func isLeadingNo(_ text: String) -> Bool {
         text.range(of: "(?i)^\\s*" + no, options: .regularExpression) != nil
@@ -406,5 +411,6 @@ enum SpokenRunStop {
     static func matches(_ text: String) -> Bool {
         text.range(of: leading, options: .regularExpression) != nil
             || text.range(of: correction, options: .regularExpression) != nil
+            || text.range(of: commandTail, options: .regularExpression) != nil
     }
 }
