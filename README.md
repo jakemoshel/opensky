@@ -4,7 +4,7 @@
 
 Speak or type a request from the menu bar. OpenSkyDrive can point to controls, mark up your screen and carry out tasks on Apple Silicon Macs.
 
-[Install](#install-from-source) · [Agent setup](AGENTS.md) · [Local MLX models](docs/local-mlx.md) · [Safety](docs/safety.md) · [Contribute](CONTRIBUTING.md)
+[Install and update](docs/install-update.md) · [Agent setup](AGENTS.md) · [Local MLX models](docs/local-mlx.md) · [Safety](docs/safety.md) · [Contribute](CONTRIBUTING.md)
 
 **[v0.2.1 preview](https://github.com/jakemoshel/opensky/releases/tag/v0.2.1)** for macOS 14 and later. Built on [Skydrift / OpenSkydive](https://github.com/Heman10x-NGU/skydrift-openskydive).
 
@@ -21,6 +21,8 @@ Speak or type a request from the menu bar. OpenSkyDrive can point to controls, m
 | "How do I export this as a PDF?" | It points at the right button on your screen |
 
 ## Install from source
+
+The [install and update guide](docs/install-update.md) covers release notifications, checksummed disk images, macOS approval, and rollback.
 
 You need Apple Silicon, macOS 14+, Apple’s Command Line Tools with Swift 6, Git and either [uv](https://docs.astral.sh/uv/) or Python 3.11+. If the developer tools are missing, run `xcode-select --install` first.
 

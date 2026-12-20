@@ -57,6 +57,10 @@ Optional accelerated decisions are described in [local MLX setup](docs/local-mlx
 - If test fixture scripts report “No such file or directory”, check for spaces in the Python shebang. Run the tests from a short local path.
 - Report the app path, verification results, outstanding user prompts, optional downloads and how to stop anything you started.
 
+## Update or roll back
+
+Follow [Install or update OpenSkyDrive](docs/install-update.md) for the user’s install type. Verify the app version and signature after the update. Keep the previous release available until the new copy runs.
+
 ## Development checks
 
 Run `make test-python` and `app/scripts/test.sh`. Follow [DESIGN.md](DESIGN.md) and keep JSON Render output inside the existing TypeScript catalog. Keep routing and timing in the established task and action entry points. For early execution, verify wait and ready decisions, cancellation, stale-frame rejection and no duplicate drawing on the final transcript. Preserve safety checks. Keep model weights, user settings, captures, keys and transcripts out of Git.

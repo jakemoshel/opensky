@@ -4,11 +4,22 @@ Thanks for helping. A few rules keep this project safe to run on people's machin
 
 ## Setup
 
+Fork the repo on GitHub and start a branch from the current upstream `main`. See the [install guide](docs/install-update.md) for the Mac toolchain and local signing. To work on the menu bar app, build with `make app-debug` and open the app in `app/build/`. This registers the checkout’s Python service. Use a separate test checkout if you need to keep your regular app on a release.
+
+For Python-only work, install dev dependencies and run the tests.
+
+
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/python -m pytest
 ```
+
+## Send a change
+
+- Run `make test-python` for Python changes and `app/scripts/test.sh` for Swift changes. CI runs both on macOS.
+- Open a PR against `main`. Describe the user-visible change, how you tested it, and any permission, signing, or model setup it affects. Include light and dark screenshots for UI changes where practical.
+- For install and update issues, include the old and new app versions, macOS version, source or disk image install, and a redacted error. Report vulnerabilities privately using [SECURITY.md](SECURITY.md).
 
 ## Rules
 
