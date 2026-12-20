@@ -74,7 +74,7 @@ extension ClientSession {
     /// does. Only this utterance may finish, and only its final can redirect.
     @discardableResult public func consumeSpokenPartialStop(_ text: String) -> Bool {
         if spokenCorrection != nil {
-            if SpokenRunStop.isLeadingStop(text) { rejectSpokenCorrection() }
+            if SpokenRunStop.isLeadingStop(text) { endSpokenCorrection(warn: false) }
             return true
         }
         if hasVoiceInterruptibleWork, SpokenRunStop.isLeadingNo(text), let speech = deliberateSpeech,
@@ -103,6 +103,10 @@ extension ClientSession {
     /// retry. The original utterance ID belongs to the stopped request.
     @discardableResult public func finishSpokenCorrection(_ text: String, context: VoiceContext) -> Bool {
         guard var correction = spokenCorrection else { return false }
+        if SpokenRunStop.isPlainNo(text) || SpokenRunStop.isLeadingStop(text) {
+            endSpokenCorrection(warn: false)
+            return true
+        }
         guard correction.accepts(context),
               let appName = SpokenRunStop.correctionApp(text), hasCurrentCorrectionView(correction) else {
             rejectSpokenCorrection()
@@ -147,10 +151,18 @@ extension ClientSession {
 
     public func discardPendingSpokenCorrection() { rejectSpokenCorrection() }
 
-    func rejectSpokenCorrection() {
+    func rejectSpokenCorrection() { endSpokenCorrection(warn: true) }
+
+    private func endSpokenCorrection(warn: Bool) {
         guard spokenCorrection != nil else { return }
-        userStop()
-        overlay?.model.showError("Stopped. Repeat the new request.")
+        spokenCorrection = nil
+        deliberateSpeech = nil
+        clearHeldSpokenCorrection()
+        // The safety stop already happened at the first partial. Preserve
+        // its outstanding acknowledgement instead of creating another stop.
+        if stopped { stopVoice?() }
+        else { userStop() }
+        if warn { overlay?.model.showError("Stopped. Repeat the new request.") }
     }
 
     private static let correctionFrameAge = 1.5
@@ -349,6 +361,10 @@ enum SpokenRunStop {
 
     static func isLeadingNo(_ text: String) -> Bool {
         text.range(of: "(?i)^\\s*" + no, options: .regularExpression) != nil
+    }
+
+    static func isPlainNo(_ text: String) -> Bool {
+        text.range(of: #"(?i)^\s*no\s*[.!?]*\s*$"#, options: .regularExpression) != nil
     }
 
     static func isLeadingStop(_ text: String) -> Bool {

@@ -991,6 +991,12 @@ public final class ClientSession {
         holdAfterStop(.correction(id), stopID: stopID)
     }
 
+    func clearHeldSpokenCorrection() {
+        guard case .correction? = queuedAfterStop else { return }
+        queuedAfterStop = nil
+        queuedAfterStopID = nil
+    }
+
     @discardableResult func holdTranscriptIfStopping(_ text: String, _ context: VoiceContext) -> Bool {
         guard let stopID = stopBarrier.pendingID else { return false }
         // A general hands-free utterance near a stop must not become a queued

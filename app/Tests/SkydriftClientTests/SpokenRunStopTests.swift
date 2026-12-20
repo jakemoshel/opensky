@@ -113,6 +113,24 @@ import Testing
         #expect(session.spokenCorrection == nil && session.stopped)
     }
 
+    @MainActor @Test(arguments: ["No.", "Stop now"])
+    func plainStopEndsTheProtectedUtteranceWithoutCreatingAnotherStop(_ words: String) {
+        let session = ClientSession(config: SessionConfig())
+        session.userStop()
+        let correction = protection()
+        session.spokenCorrection = correction
+        session.stopBarrier.begin(id: correction.stopID)
+        var stoppedEvents = 0
+        var micClosed = false
+        session.events.stopped = { stoppedEvents += 1 }
+        session.stopVoice = { micClosed = true }
+        let focus = FocusedElement(isTextField: false, role: "AXButton", title: "")
+        let context = VoiceContext(app: correction.app, focused: focus, deliberate: true, utteranceID: correction.utteranceID)
+        #expect(session.finishSpokenCorrection(words, context: context))
+        #expect(session.stopped && session.spokenCorrection == nil && micClosed)
+        #expect(session.stopBarrier.pendingID == correction.stopID && stoppedEvents == 0)
+    }
+
     @Test(arguments: ["open Stopwatch", "write no", "type yes, no, or maybe", "write this: no thanks", "type stop in the box", "search for \"no time to stop\"", "not now", "nothing", "hey OpenSkyDrive, open Notes", "No problem, see you at five", "Stop by the store later", "type hello. No worries"])
     func doesNotTreatOrdinaryWordsAsAStop(_ text: String) {
         #expect(!SpokenRunStop.matches(text))

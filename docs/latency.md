@@ -135,7 +135,7 @@ Use the same Mac and capture permissions for baseline and candidate builds. Use 
 | Held or explicitly addressed “Open Notes,” without releasing or pausing after “Notes” | Notes can open on the stable partial. The matching final does not open it a second time. |
 | “Open Notes, then create a note” | Follow-up only reaches Notes after the foreground app and the fresh view agree. “Working” can replace “Opening…” before a new request is safe to send. |
 | Say “stop” or corrective “no” during a run | The client clears native input locally. The acknowledgement means the old run's dispatch is fenced; it does not undo an action already accepted by macOS. |
-| While holding to speak during an active run, say “No, open Safari instead” | Old work stops. The confirmed replacement takes the normal safety path after the old run is fenced. Plain “no” does not start anything. |
+| While holding to speak during an active run, say “No, open Notes instead” | Old work stops. The confirmed replacement takes the normal safety path after the old run is fenced. Plain “no” does not start anything. |
 | Try an exact shortcut and then a visual request with the local action route selected | The exact shortcut needs no planner. Verify the visual request shows a local call and whether a fallback ran. Settings → System shows configuration, not proof of a loaded model or a successful call. |
 
 To inspect the two launch waits and the stop barrier without sharing your session log:
