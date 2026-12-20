@@ -5,6 +5,7 @@ public enum EventType {
     // client -> brain
     public static let sessionCreate = "session.create"
     public static let inputTextAppend = "input.text.append"
+    public static let inputSpeechCorrect = "input.speech.correct"
     public static let inputAudioEnd = "input.audio.end"
     public static let commandResults = "computer.command.results"
     public static let inputNack = "computer.input.nack"
@@ -32,6 +33,7 @@ public enum EventType {
     public static let axQuery = "ax.query"
     public static let sessionCreated = "session.created"
     public static let labelUpdated = "computer.label.updated"
+    public static let stopAck = "computer.stop.ack"
     public static let commands = "computer.commands"
     public static let safetyStarted = "computer.safety.started"
     public static let safetyFinished = "computer.safety.finished"
@@ -296,8 +298,11 @@ public struct InputTextFinal: Codable, Equatable, Sendable {
     public var selected_text: String?
     public var heard: HeardTiming?
     public var deliberate: Bool?
+    /// Pairs a hands-free wake preview with its final transcript.
+    public var utterance_id: Int?
     public init(text: String, focusedIsText: Bool, focusedRole: String, appName: String, appPID: Int32? = nil, axSnapshot: AXResult? = nil,
-                display: UInt32? = nil, focusedIsAddressBar: Bool? = nil, selectedText: String? = nil, heard: HeardTiming? = nil, deliberate: Bool? = nil) {
+                display: UInt32? = nil, focusedIsAddressBar: Bool? = nil, selectedText: String? = nil, heard: HeardTiming? = nil, deliberate: Bool? = nil,
+                utteranceID: Int? = nil) {
         self.text = text
         focused_is_text = focusedIsText
         focused_role = focusedRole
@@ -309,6 +314,7 @@ public struct InputTextFinal: Codable, Equatable, Sendable {
         selected_text = selectedText
         self.heard = heard
         self.deliberate = deliberate
+        utterance_id = utteranceID
     }
 }
 
@@ -343,10 +349,22 @@ public struct InputNack: Codable, Equatable, Sendable {
     public var scope: NackScope
     public var cmd_ids: [String]
     public var released: [String]
-    public init(scope: NackScope, cmdIDs: [String], released: [String]) {
+    public var stop_id: String?
+    public init(scope: NackScope, cmdIDs: [String], released: [String], stopID: String? = nil) {
         self.scope = scope
         self.cmd_ids = cmdIDs
         self.released = released
+        stop_id = stopID
+    }
+}
+
+public struct StopAck: Codable, Equatable, Sendable {
+    public var stop_id: String
+    public var generation: Int
+
+    public init(stopID: String, generation: Int) {
+        stop_id = stopID
+        self.generation = generation
     }
 }
 
@@ -368,13 +386,15 @@ public struct ClientState: Codable, Equatable, Sendable {
     public struct Focus: Codable, Equatable, Sendable { public var role: String; public var title: String }
     public var held: [String]
     public var frontmost_app: String?
+    public var frontmost_pid: Int?
     public var pointer: Point
     public var ax_focus: Focus?
     public var custom_words: [String: String]?
     public init(held: [String], frontmostApp: String?, pointerX: Double, pointerY: Double, axFocus: (role: String, title: String)? = nil,
-                customWords: [String: String]? = nil) {
+                customWords: [String: String]? = nil, frontmostPID: Int? = nil) {
         self.held = held
         self.frontmost_app = frontmostApp
+        self.frontmost_pid = frontmostPID
         self.pointer = Point(x: pointerX, y: pointerY)
         self.ax_focus = axFocus.map { Focus(role: $0.role, title: $0.title) }
         self.custom_words = customWords.map(CustomWords.sanitize)
@@ -407,6 +427,25 @@ public struct FrameMeta: Codable, Equatable, Sendable {
     }
 }
 
+/// Only the server's negotiated, literal correction path accepts this.
+public struct SpeechCorrection: Codable, Equatable, Sendable {
+    public var text: String
+    public var stop_id: String
+    public var app_name: String
+    public var app_pid: Int
+    public var display: UInt32
+    public var frame_seq: UInt32
+
+    public init(text: String, stopID: String, app: String, pid: Int, display: UInt32, frame: UInt32) {
+        self.text = text
+        self.stop_id = stopID
+        self.app_name = app
+        self.app_pid = pid
+        self.display = display
+        self.frame_seq = frame
+    }
+}
+
 // MARK: - Typed payloads (brain -> client)
 
 public struct SessionCreated: Codable, Equatable, Sendable {
@@ -416,6 +455,48 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     public var decider: String?
     public var speech_previews: Bool?
     public var speech_gate: Bool?
+    public var wake_shortcut_preview: Bool?
+    public var held_shortcut_preview: Bool?
+    public var stop_barrier: Bool?
+    public var voice_correction_shortcut: Bool?
+    public var model_configuration: JSONValue?
+
+    public var modelConfiguration: ModelRoutingConfiguration? {
+        guard let fields = model_configuration?.object else { return nil }
+        return ModelRoutingConfiguration(fields)
+    }
+}
+
+/// What the connected brain configured, not confirmation of availability or use.
+/// Unknown or malformed fields never block the rest of the session handshake.
+public struct ModelRoutingConfiguration: Equatable, Sendable {
+    public enum Status: String, Equatable, Sendable {
+        case loopback
+        case nonLoopback = "non_loopback"
+        case notConfigured = "not_configured"
+        case nonLoopbackUnsupported = "non_loopback_unsupported"
+        case imagesDisabled = "images_disabled"
+        case unsupported
+        case builtIn = "built_in"
+        case scripted
+        case unknown
+    }
+
+    public let planner: Status
+    public let textDecider: Status
+    public let timing: Status
+    public let vision: Status
+
+    init(_ fields: [String: JSONValue]) {
+        func status(_ key: String) -> Status {
+            guard let raw = fields[key]?.string else { return .unknown }
+            return Status(rawValue: raw) ?? .unknown
+        }
+        planner = status("planner")
+        textDecider = status("text_decider")
+        timing = status("timing")
+        vision = status("vision")
+    }
 }
 
 public enum AgentLabel: String, Codable, CaseIterable, Sendable {
@@ -451,11 +532,13 @@ public struct WireCommand: Codable, Equatable, Sendable {
     public var mode: String?
     /// Newest frame seq the model had seen when it wrote this line.
     public var frame_seq: UInt32?
+    /// Optional native fence for the small protected voice-correction route.
+    public var required_foreground_pid: Int32?
     /// "window": scroll at the center of the target window; the X Y of the
     /// line count only when no window is found.
     public var anchor: String?
     public init(cmdID: String, line: String = "", frameSeq: UInt32? = nil, mode: String? = nil, anchor: String? = nil,
-                verb: String? = nil, args: [String: JSONValue]? = nil) {
+                verb: String? = nil, args: [String: JSONValue]? = nil, requiredForegroundPID: Int32? = nil) {
         self.cmd_id = cmdID
         self.line = line
         self.verb = verb
@@ -463,6 +546,7 @@ public struct WireCommand: Codable, Equatable, Sendable {
         self.frame_seq = frameSeq
         self.mode = mode
         self.anchor = anchor
+        self.required_foreground_pid = requiredForegroundPID
     }
 
     public init(from decoder: Decoder) throws {
@@ -475,6 +559,7 @@ public struct WireCommand: Codable, Equatable, Sendable {
         mode = try c.decodeIfPresent(String.self, forKey: .mode)
         frame_seq = try c.decodeIfPresent(UInt32.self, forKey: .frame_seq)
         anchor = try c.decodeIfPresent(String.self, forKey: .anchor)
+        required_foreground_pid = try c.decodeIfPresent(Int32.self, forKey: .required_foreground_pid)
     }
 }
 
@@ -579,11 +664,11 @@ public struct ErrorEvent: Codable, Equatable, Sendable {
 }
 
 public enum Skydrift {
-    public static let version = "0.2.0"
-    public static let clientName = "OpenSkyDrive.app/0.2"
+    public static let version = "0.2.1"
+    public static let clientName = "OpenSkyDrive.app/0.2.1"
     /// Value put in kCGEventSourceUserData on every event Skydrift posts, so the
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"
-    public static let capabilities = ["ax.query", "ax.read", "live", "voice.out"]
+    public static let capabilities = ["ax.query", "ax.read", "live", "voice.out", "stop_barrier"]
 }

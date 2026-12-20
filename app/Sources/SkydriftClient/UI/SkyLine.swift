@@ -191,7 +191,7 @@ private struct LinePen {
         }
     }
 
-    /// Clear at the ends, powder blue, then the crest in the middle.
+    /// Clear at the ends with a monochrome crest in the middle.
     func glow(_ color: Color, crest: Color = Sky.crest, over range: ClosedRange<CGFloat>? = nil) -> GraphicsContext.Shading {
         let range = range ?? 0...size.width
         let stops: [Gradient.Stop] = [

@@ -10,7 +10,7 @@ Build the app first using the [source instructions](../README.md). You need uv, 
 scripts/setup-mlx.sh
 ```
 
-The script creates separate environments under `.local-models`, fetches pinned snapshots and checks model hashes. Kinglet needs the original d1-2B vision tower, embeddings and output head. Its pinned Python model code runs locally with `trust_remote_code=True`. The action adapter is already merged into the decoder. Do not apply it twice. The setup leaves login items and your settings alone.
+The script creates separate environments under `.local-models`, fetches pinned snapshots and checks model hashes. When the checkout path contains a colon, run `scripts/install.sh` first: the MLX environments use the same checkout’s private environment directory, with links under `.local-models`. Weight files stay in the checkout. Kinglet needs the original d1-2B vision tower, embeddings and output head. Its pinned Python model code runs locally with `trust_remote_code=True`. The action adapter is already merged into the decoder. Do not apply it twice. The setup leaves login items and your settings alone.
 
 ## Start and check
 
@@ -38,7 +38,7 @@ vision_decider = "systemone:http://127.0.0.1:8001?images=1"
 timing_gate_url = "http://127.0.0.1:8001"
 ```
 
-Open OpenSkyDrive. In Settings → Models select **OpenDecider nano (local)** at `http://127.0.0.1:8000`. Restart the service if it was already running when you edited the file. Use a visible target and try “Circle the search button.” A direct Accessibility match can bypass model inference. Check Model Logs for the route.
+Open OpenSkyDrive. In Settings → Safety → Advanced model settings select **OpenDecider nano (local)** at `http://127.0.0.1:8000`. Restart the service if it was already running when you edited the file. Use a visible target and try “Circle the search button.” A direct Accessibility match can bypass model inference. Check Model Logs for the route.
 
 To stop both servers, press Control-C in their terminal. To revert, restore your previous decision model and configuration, then reopen the app. No original weights are overwritten.
 

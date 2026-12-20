@@ -152,6 +152,15 @@ import Testing
         #expect(BrainCatalog.ollamaModels(Data("<html>".utf8)).isEmpty)
     }
 
+    @Test func missingOllamaMetadataIsNotAClaimThatTheModelCannotReadImages() {
+        let unknown = OllamaModel(name: "custom-model")
+        let inferred = OllamaModel(name: "qwen-vl")
+        let declared = OllamaModel(name: "text-checkpoint", capabilities: ["completion"])
+        #expect(unknown.reportsImageSupport == nil && !unknown.readsImages)
+        #expect(inferred.reportsImageSupport == nil && inferred.readsImages)
+        #expect(declared.reportsImageSupport == false && !declared.readsImages)
+    }
+
     @Test func onlyOllamaModelsThatReadImagesArePicked() {
         for m in ["qwen3-vl:2b", "qwen2.5vl:7b", "LLaVA:13b", "llama3.2-vision", "minicpm-v:8b", "pixtral", "moondream", "gemma3:4b", "hf.co/org/Qwen3-VL-GGUF"] {
             #expect(BrainCatalog.readsImages(m), "\(m)")
@@ -237,6 +246,43 @@ import Testing
             s.brainID = BrainCatalog.claude.id
             #expect(s.providerSpec == "anthropic:claude-opus-5-5")
             #expect(s.missingKey == "Claude needs an API key.")
+        }
+    }
+
+    @Test func savedPlannerCredentialsDoNotBlockSeparateBrains() {
+        withState { s in
+            s.status = .connected
+            s.brainID = BrainCatalog.claude.id
+            #expect(s.missingKey == "Claude needs an API key.")
+
+            s.brainURL = "wss://example.invalid/v1/session"
+            #expect(s.modelPreferenceScope == .remote && s.missingKey == nil)
+
+            s.brainURL = "ws://127.0.0.1:8766/v1/session"
+            s.reusedExistingBrain = true
+            #expect(s.modelPreferenceScope == .existingLocal && s.missingKey == nil)
+
+            s.autoStartBrain = false
+            #expect(s.modelPreferenceScope == .manualLocal && s.missingKey == nil)
+            #expect(s.liveProblem == "Live video needs a Gemini API key.")
+        }
+    }
+
+    @Test func chatGPTSetupNoticeOnlyAppliesToTheManagedPlanner() {
+        withState { s in
+            s.status = .connected
+            s.account = ChatGPTAccount(installed: true, signedIn: false)
+            #expect(s.missingChatGPTSetup == "Sign in with ChatGPT to use your plan.")
+
+            s.autoStartBrain = false
+            #expect(s.missingChatGPTSetup == nil)
+
+            s.autoStartBrain = true
+            s.account = ChatGPTAccount(installed: false, signedIn: false)
+            #expect(s.missingChatGPTSetup == "ChatGPT needs the Codex tool.")
+
+            s.account = ChatGPTAccount(installed: true, signedIn: true)
+            #expect(s.missingChatGPTSetup == nil)
         }
     }
 

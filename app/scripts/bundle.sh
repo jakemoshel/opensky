@@ -81,10 +81,10 @@ sign_item() (
 )
 
 echo "==> swift build -c $CONFIG (SkydriftApp, FixtureApp, skydrift-client)"
-swift build -c "$CONFIG" --product SkydriftApp
-swift build -c "$CONFIG" --product FixtureApp
-swift build -c "$CONFIG" --product skydrift-client
-BIN="$(swift build -c "$CONFIG" --show-bin-path)"
+scripts/swiftpm.sh build -c "$CONFIG" --product SkydriftApp
+scripts/swiftpm.sh build -c "$CONFIG" --product FixtureApp
+scripts/swiftpm.sh build -c "$CONFIG" --product skydrift-client
+BIN="$(scripts/swiftpm.sh build -c "$CONFIG" --show-bin-path)"
 
 make_app() {
   name="$1"; exe="$2"; plist="$3"; ents="$4"; icon="${5:-}"

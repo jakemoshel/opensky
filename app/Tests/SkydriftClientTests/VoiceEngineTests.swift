@@ -53,6 +53,21 @@ import Testing
         }
     }
 
+    actor MicrophonePermission {
+        private(set) var requests = 0
+        private var waiting: CheckedContinuation<Bool, Never>?
+
+        func request() async -> Bool {
+            requests += 1
+            return await withCheckedContinuation { waiting = $0 }
+        }
+
+        func respond(_ allowed: Bool) {
+            waiting?.resume(returning: allowed)
+            waiting = nil
+        }
+    }
+
     struct Failure: LocalizedError { var errorDescription: String? { "offline" } }
 
     let source = FakeSource()
@@ -249,6 +264,55 @@ import Testing
         e.turnOn()
         await wait("error") { !error.isEmpty }
         #expect(!e.isOn && e.state == .off && source.starts == 0 && error.contains("Microphone"))
+        #expect(e.modelState == .idle)  // no download or load before permission
+
+        e.prepareModels()  // explicit Download remains independent of the microphone
+        await wait("explicit download") { e.modelState == .ready }
+        #expect(!e.isOn && source.starts == 0)
+    }
+
+    @Test func releasingHoldDuringPermissionDoesNotLoadOrStartListening() async {
+        let permission = MicrophonePermission(), t = transcriber
+        let e = ParakeetVoiceEngine(source: source, loader: { _, _, _ in
+            VoiceModels(detector: FakeDetector(), transcriber: t)
+        }, requestMicrophone: { await permission.request() })
+        e.mode = .holdToTalk
+        e.keyDown()
+        for _ in 0..<400 {
+            let count = await permission.requests
+            if count > 0 { break }
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let requests = await permission.requests
+        #expect(requests == 1 && e.modelState == .idle)
+        e.keyUp()
+        await permission.respond(true)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(!e.isOn && e.state == .off && e.modelState == .idle && source.starts == 0)
+    }
+
+    @Test func renewedHoldCanJoinPermissionWithoutReopeningThePrompt() async {
+        let permission = MicrophonePermission(), t = transcriber
+        let e = ParakeetVoiceEngine(source: source, loader: { _, _, _ in
+            VoiceModels(detector: FakeDetector(), transcriber: t)
+        }, requestMicrophone: { await permission.request() })
+        e.mode = .holdToTalk
+        e.keyDown()
+        for _ in 0..<400 {
+            let count = await permission.requests
+            if count > 0 { break }
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let requests = await permission.requests
+        #expect(requests == 1 && e.modelState == .idle)
+        e.keyUp()
+        e.keyDown()
+        await permission.respond(true)
+        await wait("only the renewed hold starts listening") { e.state == .hearing }
+        let totalRequests = await permission.requests
+        #expect(totalRequests == 1 && source.starts == 1 && e.modelState == .ready)
+        e.keyUp()
+        await wait("hold ends") { e.state == .off }
     }
 
     @Test func changingTheModelReloadsAndKeepsListening() async {
@@ -264,6 +328,34 @@ import Testing
         #expect(e.state == .preparing)
         await wait("listening again") { e.state == .listening }
         #expect(seen.v == [.unified, .v3] && source.starts == 2)
+    }
+
+    @Test func aFinalFromThePreviousVoiceModelIsDropped() async {
+        let e = engine()
+        var finals: [String] = []
+        e.onTranscript = { text, _, _ in finals.append(text) }
+        e.turnOn()
+        await wait("listening") { e.state == .listening }
+        await transcriber.hold()
+        say([loud, quiet, quiet])
+        for _ in 0..<400 {
+            let calls = await transcriber.calls
+            if !calls.isEmpty { break }
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let oldCalls = await transcriber.calls
+        #expect(oldCalls.count == 1 && e.state == .transcribing)
+
+        e.version = .v3
+        await wait("new model opened the microphone") { e.modelState == .ready && source.starts == 2 }
+        await transcriber.release()
+        await wait("the old final is no longer pending") { e.state == .listening }
+        #expect(finals.isEmpty)
+
+        say([loud, loud, quiet, quiet])
+        await wait("the new model's final is delivered") { finals.count == 1 }
+        #expect(finals == ["loud=\(2 * VoiceAudio.chunk) all=\(4 * VoiceAudio.chunk)"])
+        e.turnOff()
     }
 
     // MARK: With a session
@@ -283,8 +375,21 @@ import Testing
             e.turnOn()
             await wait("listening") { e.state == .listening }
         }
+        // Keep the fixture command in flight without relying on a timer
+        // staying pending while parallel suites run on a busy runner.
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let url = URL(fileURLWithPath: "/nonexistent/Fixture.app")
         s.executor.bind(to: 111)
-        s.queue = [WireCommand(cmdID: "a", line: "wait 5000", mode: "background"), WireCommand(cmdID: "b", line: "press a", mode: "background")]
+        s.executor.installedApps = { [] }
+        s.executor.registeredApp = { _ in .init(name: "Fixture", url: url) }
+        s.executor.isRunning = { _ in false }
+        s.executor.launchApp = { _ in
+            release.wait()
+            return .failure(.timedOut)
+        }
+        s.queue = [WireCommand(cmdID: "a", line: "open_app Fixture", mode: "background"),
+                   WireCommand(cmdID: "b", line: "press a", mode: "background")]
         s.pump()
         #expect(s.busy)
         if mode == .handsFree { say([loud]) } else { e.turnOn() }

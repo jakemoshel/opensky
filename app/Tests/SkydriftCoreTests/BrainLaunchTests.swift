@@ -2,6 +2,17 @@ import Testing
 @testable import SkydriftCore
 
 @Suite struct BrainLaunchTests {
+    @Test func modelPreferenceRespectsBrainOwnership() {
+        let own = Skydrift.defaultBrainURL
+        let custom = "ws://127.0.0.1:8766/v1/session"
+        let remote = "wss://brain.example/v1/session"
+        #expect(BrainLaunch.modelPreferenceScope(brainURL: own, autoStart: true, reusedExisting: true) == .managed)
+        #expect(BrainLaunch.modelPreferenceScope(brainURL: custom, autoStart: true, reusedExisting: false).appliesNow)
+        #expect(BrainLaunch.modelPreferenceScope(brainURL: custom, autoStart: true, reusedExisting: true) == .existingLocal)
+        #expect(BrainLaunch.modelPreferenceScope(brainURL: own, autoStart: false, reusedExisting: false) == .manualLocal)
+        #expect(BrainLaunch.modelPreferenceScope(brainURL: remote, autoStart: true, reusedExisting: false) == .remote)
+    }
+
     @Test func providerSpecUsesModelOrDefault() {
         #expect(BrainLaunch.spec(provider: "Vercel AI Gateway", model: "") == "vercel-ai-gateway:moonshotai/kimi-k3.1-pro")
         #expect(BrainLaunch.spec(provider: "OpenRouter", model: "google/gemini-3.1-flash-lite") == "openrouter:google/gemini-3.1-flash-lite")

@@ -119,6 +119,12 @@ public struct FrameHistory: Sendable {
         public var seq: UInt32
         public var ts: Double
         public var changedRect: [Int]?
+
+        public init(seq: UInt32, ts: Double, changedRect: [Int]?) {
+            self.seq = seq
+            self.ts = ts
+            self.changedRect = changedRect
+        }
     }
 
     public var staleMs: Double
@@ -140,10 +146,12 @@ public struct FrameHistory: Sendable {
     /// True when the command written against `seq` should be dropped. `point`
     /// is the command's target in frame pixels; when given, only changes that
     /// touch a small box around it count.
-    public func isStale(seq: UInt32?, now: Double, point: (x: Int, y: Int)? = nil, radius: Int = 48) -> Bool {
+    public func isStale(seq: UInt32?, now: Double, point: (x: Int, y: Int)? = nil, radius: Int = 48,
+                        pending: Entry? = nil) -> Bool {
         guard let seq, let base = entries.first(where: { $0.seq == seq }) else { return false }
         guard (now - base.ts) * 1000 > staleMs else { return false }
-        let later = entries.filter { $0.seq > seq }
+        var later = entries.filter { $0.seq > seq }
+        if let pending, pending.seq > seq { later.append(pending) }
         guard !later.isEmpty else { return false }
         guard let p = point else { return true }
         for e in later {

@@ -225,6 +225,14 @@ import Testing
         #expect(!s.busy && s.queue.isEmpty && s.inFlight == nil)
     }
 
+    @Test func launchContextRefreshHandlesStructuredAndLegacyCommands() {
+        #expect(ClientSession.canRefreshLaunchContext(WireCommand(cmdID: "1", verb: "open_app")))
+        #expect(ClientSession.canRefreshLaunchContext(WireCommand(cmdID: "2", line: #" open_url "https://example.com""#)))
+        #expect(ClientSession.canRefreshLaunchContext(WireCommand(cmdID: "3", verb: "open_beside")))
+        #expect(!ClientSession.canRefreshLaunchContext(WireCommand(cmdID: "4", line: #"type "open_app""#)))
+        #expect(!ClientSession.canRefreshLaunchContext(WireCommand(cmdID: "5", verb: "press")))
+    }
+
     @Test func dryRunPlansButPostsNothing() {
         let rec = RecordingPoster()
         let ex = Executor(mode: .dryRun, poster: rec)

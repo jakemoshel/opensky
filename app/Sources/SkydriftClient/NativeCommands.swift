@@ -193,7 +193,8 @@ extension Executor {
         if cancelled { return cancelledOutcome([]) }
         let t = clock.now()
         let wasRunning = isRunning(app.url)
-        switch launchApp(app.url) {
+        let launch = launchApp?(app.url) ?? AppCatalog.launch(app.url, cancelled: { self.cancelled })
+        switch launch {
         case .success(let pid):
             let current = stateLock.withLock { () -> Bool in
                 guard !cancelled else { return false }  // the next request is bound to its own app
@@ -203,33 +204,30 @@ extension Executor {
             guard current else { return cancelledOutcome([]) }
             let window = waitForWindow(of: pid, limit: wasRunning ? Self.runningAppWait : Self.launchedAppWait)
             if cancelled { return cancelledOutcome([]) }
-            var observed = ["app": app.name, "window_visible": String(window != nil)]
+            var observed = ["app": launchedAppName(pid, fallback: app.name), "window_visible": String(window != nil)]
             observed["display"] = window.flatMap(display)
             return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: observed)
         case .failure(let e):
-            return failed(e.rawValue)
+            return cancelled || e == .cancelled ? cancelledOutcome([]) : failed(e.rawValue)
         }
     }
 
     private func openURL(_ urlString: String, app appName: String?) -> ExecOutcome {
         guard let url = SafeURL.validate(urlString) else { return failed("bad_url") }
         if cancelled { return cancelledOutcome([]) }
-        let apps = installedApps()
         let browser: AppCatalog.Entry?
         if let rawApp = appName?.trimmingCharacters(in: .whitespacesAndNewlines), !rawApp.isEmpty {
             guard AppName.isSafe(rawApp) else { return failed("bad_app_name") }
-            guard let match = AppName.match(rawApp, in: apps.map(\.name)),
-                  let entry = apps.first(where: { $0.name == match }) else {
-                return failed("app_not_installed")
-            }
+            guard let entry = installedBrowser(named: rawApp) else { return failed("app_not_installed") }
             browser = entry
         } else if let pid = targetPID(at: nil),
                   let currentName = appNameForPID(pid),
                   BrowserApps.isBrowser(currentName),
-                  let match = AppName.match(currentName, in: apps.map(\.name)),
-                  let entry = apps.first(where: { $0.name == match }) {
+                  let entry = installedBrowser(named: currentName) {
             browser = entry
         } else if let defaultAppURL = defaultBrowserURL(url) {
+            // LaunchServices already supplies the exact default bundle.
+            // Don't enumerate Applications when no name needs resolving.
             browser = AppCatalog.Entry(name: defaultAppURL.deletingPathExtension().lastPathComponent, url: defaultAppURL)
         } else {
             browser = nil
@@ -243,7 +241,9 @@ extension Executor {
         }
 
         let wasRunning = isRunning(browser.url)
-        switch openURLInApp(url, browser.url) {
+        let launch = openURLInApp?(url, browser.url)
+            ?? AppCatalog.openURL(url, withAppAt: browser.url, cancelled: { self.cancelled })
+        switch launch {
         case .success(let pid):
             let current = stateLock.withLock { () -> Bool in
                 guard !cancelled else { return false }
@@ -254,21 +254,37 @@ extension Executor {
             let window = waitForWindow(of: pid, limit: wasRunning ? Self.runningAppWait : Self.launchedAppWait)
             if cancelled { return cancelledOutcome([]) }
             var observed = [
-                "app": browser.name,
+                "app": launchedAppName(pid, fallback: browser.name),
                 "url": url.absoluteString,
                 "window_visible": String(window != nil),
             ]
             observed["display"] = window.flatMap(display)
             return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: observed)
         case .failure(let e):
-            return failed(e.rawValue)
+            return cancelled || e == .cancelled ? cancelledOutcome([]) : failed(e.rawValue)
         }
     }
 
-    /// Longest wait for a window of an app that was already running, seconds.
-    static let runningAppWait = 1.5
-    /// The same for an app this command launched.
-    static let launchedAppWait = 3.0
+    private func installedBrowser(named name: String) -> AppCatalog.Entry? {
+        let apps = installedApps()
+        guard let match = AppName.match(name, in: apps.map(\.name)) else { return nil }
+        return apps.first { $0.name == match }
+    }
+
+    /// Compare launches with the frontmost app using the running process’s
+    /// name, not a possibly renamed .app bundle filename.
+    private func launchedAppName(_ pid: pid_t, fallback: String) -> String {
+        guard let name = appNameForPID(pid)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty else { return fallback }
+        return name
+    }
+
+    /// Window polling happens before the command is acknowledged. Give the
+    /// process a short head start without holding the input queue through a
+    /// long startup. A launch can succeed without a window; subsequent
+    /// commands still use the normal capture and target checks.
+    static let runningAppWait = 0.9
+    static let launchedAppWait = 1.0
     static let windowPoll = 0.05
     /// Without a window for this long, look for a minimized one.
     static let minimizedAfter = 0.5
@@ -277,27 +293,55 @@ extension Executor {
     /// its window does. Nil when none shows up in time or on a cancel.
     private func waitForWindow(of pid: pid_t, limit: Double) -> CGRect? {
         let start = uptime()
+        let deadline = start + limit
         var looked = false
         while !cancelled {
-            if let window = frontWindow(pid) { return window }
-            let waited = uptime() - start
-            guard waited < limit else { return nil }
-            if !looked, waited >= Self.minimizedAfter {
+            let window = frontWindow(pid)
+            guard !cancelled else { return nil }
+            if let window { return window }
+            let now = uptime()
+            guard now < deadline else { return nil }
+            if !looked, now - start >= Self.minimizedAfter {
                 looked = true
-                unminimize(pid)
+                if let unminimize {
+                    if !cancelled { unminimize(pid) }
+                } else {
+                    Self.restoreMinimizedWindow(of: pid, cancelled: { self.cancelled })
+                }
             } else {
-                pause(Self.windowPoll)
+                pause(min(Self.windowPoll, deadline - now))
             }
         }
         return nil
     }
 
-    static func restoreMinimizedWindow(of pid: pid_t) {
+    static func restoreMinimizedWindow(of pid: pid_t, cancelled: () -> Bool) {
+        guard !cancelled() else { return }
         let app = AXNode.application(pid: pid)
-        guard let window = app.allWindows.first(where: { ($0.attr(kAXMinimizedAttribute) as? Bool) == true }) else { return }
-        _ = window.set(kAXMinimizedAttribute, kCFBooleanFalse)
-        _ = window.perform(kAXRaiseAction)
-        _ = app.set(kAXFrontmostAttribute, kCFBooleanTrue)
+        for window in app.allWindows {
+            guard !cancelled() else { return }
+            guard (window.attr(kAXMinimizedAttribute) as? Bool) == true else { continue }
+            _ = issueWindowRestore(cancelled: cancelled,
+                                   unminimize: { _ = window.set(kAXMinimizedAttribute, kCFBooleanFalse) },
+                                   raise: { _ = window.perform(kAXRaiseAction) },
+                                   frontmost: { _ = app.set(kAXFrontmostAttribute, kCFBooleanTrue) })
+            return
+        }
+    }
+
+    /// Recheck the launch epoch before each mutation and after the final
+    /// call. Never hold the executor lock across AX: an already-issued call
+    /// may finish after Stop, but it must not schedule another mutation.
+    @discardableResult
+    static func issueWindowRestore(cancelled: () -> Bool, unminimize: () -> Void,
+                                   raise: () -> Void, frontmost: () -> Void) -> Bool {
+        guard !cancelled() else { return false }
+        unminimize()
+        guard !cancelled() else { return false }
+        raise()
+        guard !cancelled() else { return false }
+        frontmost()
+        return !cancelled()
     }
 
     /// The id of the display that shows most of `window`, as `observed` reports it.
@@ -308,8 +352,9 @@ extension Executor {
     /// Where a scroll without a place of its own goes: the window in front of
     /// the app the request is about, with the mapping of that window's display.
     /// Nil when there is no such window.
-    func scrollTarget(maxEdge: Int) -> (x: Int, y: Int, mapping: Mapping)? {
-        guard let pid = targetPID(at: nil), let window = frontWindow(pid),
+    func scrollTarget(maxEdge: Int, requiredPID: pid_t? = nil) -> (x: Int, y: Int, mapping: Mapping)? {
+        if let requiredPID, foregroundPID() != requiredPID { return nil }
+        guard let pid = requiredPID ?? targetPID(at: nil), let window = frontWindow(pid),
               let display = DisplayPicker.owner(of: window, displays: displays()),
               let p = DisplayPicker.scrollPoint(window: window, on: display, isTarget: { windowOwner($0) == pid }) else { return nil }
         let mapping = Displays.mapping(for: display, maxEdge: maxEdge)
@@ -412,7 +457,9 @@ public enum AppCatalog {
         public var url: URL
     }
 
-    public enum LaunchError: String, Error { case failed = "open_failed", timedOut = "open_timeout" }
+    public enum LaunchError: String, Error {
+        case failed = "open_failed", timedOut = "open_timeout", cancelled
+    }
 
     /// Safari lives on the cryptex; `/Applications/Safari.app` is a hidden link to it.
     static var folders: [URL] {
@@ -466,29 +513,81 @@ public enum AppCatalog {
         return !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
     }
 
-    /// Open the bundle through NSWorkspace and wait briefly for its process.
-    static func launch(_ url: URL) -> Result<pid_t, LaunchError> {
-        final class Box: @unchecked Sendable { var result: Result<pid_t, LaunchError> = .failure(.timedOut) }
+    typealias LaunchResult = Result<pid_t, LaunchError>
+    typealias LaunchReply = @Sendable (LaunchResult) -> Void
+
+    private final class PendingLaunch: @unchecked Sendable {
         let done = DispatchSemaphore(value: 0)
-        let box = Box()
-        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { app, _ in
-            box.result = app.map { .success($0.processIdentifier) } ?? .failure(.failed)
-            done.signal()
+        private let lock = NSLock()
+        private var result: (reply: LaunchResult, received: DispatchTime)?
+        private var abandoned = false
+
+        func finish(_ reply: LaunchResult) {
+            let received = DispatchTime.now()
+            let first = lock.withLock {
+                guard !abandoned, result == nil else { return false }
+                result = (reply, received)
+                return true
+            }
+            if first { done.signal() }
         }
-        return done.wait(timeout: .now() + 5) == .success ? box.result : .failure(.timedOut)
+
+        func response(by deadline: DispatchTime) -> LaunchResult {
+            lock.withLock {
+                guard let result, result.received <= deadline else { return .failure(.timedOut) }
+                return result.reply
+            }
+        }
+
+        func abandon() {
+            lock.withLock {
+                abandoned = true
+                result = nil
+            }
+        }
     }
 
-    /// Open `url` directly in the browser bundle at `appURL` via NSWorkspace.
-    /// Fast, native, inherits the user's active profile/cookies, and never
-    /// triggers AppleScript Automation permission prompts.
-    static func openURL(_ url: URL, withAppAt appURL: URL) -> Result<pid_t, LaunchError> {
-        final class Box: @unchecked Sendable { var result: Result<pid_t, LaunchError> = .failure(.timedOut) }
-        let done = DispatchSemaphore(value: 0)
-        let box = Box()
-        NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration()) { app, _ in
-            box.result = app.map { .success($0.processIdentifier) } ?? .failure(.failed)
-            done.signal()
+    /// The OS may still honor the submitted request after cancellation. Only
+    /// the wait is canceled, so the serial executor can take new work promptly.
+    static func waitForLaunch(timeout: DispatchTimeInterval = .seconds(5),
+                              poll: DispatchTimeInterval = .milliseconds(20),
+                              cancelled: () -> Bool, request: (@escaping LaunchReply) -> Void) -> LaunchResult {
+        guard !cancelled() else { return .failure(.cancelled) }
+        let pending = PendingLaunch()
+        let deadline = DispatchTime.now() + timeout
+        request { pending.finish($0) }
+        while !cancelled() {
+            if pending.done.wait(timeout: min(.now() + poll, deadline)) == .success {
+                if cancelled() {
+                    pending.abandon()
+                    return .failure(.cancelled)
+                }
+                return pending.response(by: deadline)
+            }
+            if DispatchTime.now() >= deadline {
+                pending.abandon()
+                return cancelled() ? .failure(.cancelled) : .failure(.timedOut)
+            }
         }
-        return done.wait(timeout: .now() + 5) == .success ? box.result : .failure(.timedOut)
+        pending.abandon()
+        return .failure(.cancelled)
+    }
+
+    /// Open the bundle through NSWorkspace and wait briefly for its process.
+    static func launch(_ url: URL, cancelled: () -> Bool) -> LaunchResult {
+        waitForLaunch(cancelled: cancelled) { reply in
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { app, _ in
+                reply(app.map { .success($0.processIdentifier) } ?? .failure(.failed))
+            }
+        }
+    }
+
+    /// Open the URL in its chosen browser via NSWorkspace without AppleScript.
+    static func openURL(_ url: URL, withAppAt appURL: URL, cancelled: () -> Bool) -> LaunchResult {
+        waitForLaunch(cancelled: cancelled) { reply in
+            NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration()) { app, _ in
+                reply(app.map { .success($0.processIdentifier) } ?? .failure(.failed))
+            }
+        }
     }
 }

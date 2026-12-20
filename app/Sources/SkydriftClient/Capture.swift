@@ -77,6 +77,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
     var gate = FrameGate()
     var seq: UInt32 = 0
     var lastSent: Double = -1
+    private var freshFrameRequest: FreshCaptureRequest?  // capture queue only
+    static let freshFrameWait = 0.5
     let ci = CIContext(options: [.cacheIntermediates: false])
     /// What the frames of `stream` show (capture queue): all of `fullDisplay`, or a crop of it.
     var display: DisplayGeometry
@@ -218,6 +220,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
     /// Frames of `s` are the ones sent from now on (capture queue).
     private func take(_ s: SCStream, _ shown: Shown, ownPending: Bool) {
         stream = s
+        freshFrameRequest = nil
         fullDisplay = shown.full
         display = shown.area
         lock.withLock { currentShown = shown }
@@ -303,6 +306,22 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
         case .start(let g): launch(g, next)
         }
         return true
+    }
+
+    /// Favor one already-arriving complete frame after a confirmed native
+    /// open. No new stream or capture is started, even when the display is
+    /// changing or WindowServer sends only idle samples.
+    func requestFreshFrame(on id: CGDirectDisplayID) {
+        let after = mach_absolute_time()
+        let deadline = clock.now() + Self.freshFrameWait
+        queue.async { [weak self] in
+            guard let self, !self.stopped, self.clock.now() < deadline,
+                  self.lock.withLock({ self.switcher.pending == nil }),
+                  self.pending == nil, !self.regionPending,
+                  let stream = self.stream, self.fullDisplay.id == id else { return }
+            self.freshFrameRequest = FreshCaptureRequest(stream: ObjectIdentifier(stream), display: id,
+                                                         afterHostTime: after, deadline: deadline)
+        }
     }
 
     private func shown(on full: DisplayGeometry) -> Shown {
@@ -518,6 +537,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
         // only frames captured after the switch (and of the new size) are
         // used, so no frame is masked or mapped with the other geometry.
         regionPending = true
+        freshFrameRequest = nil
         s.updateConfiguration(configuration(for: next, in: fullDisplay)) { [weak self] error in
             guard let self else { return }
             let applied = mach_absolute_time()
@@ -583,6 +603,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
             for s in [self.stream, self.pending?.stream] { s.map(Self.halt) }
             self.stream = nil
             self.pending = nil
+            self.freshFrameRequest = nil
         }
     }
 
@@ -599,6 +620,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
             }
             if isPending, let p = self.pending { return self.switchFailed(p.generation, why) }
             self.stream = nil
+            self.freshFrameRequest = nil
             self.lock.withLock { self.switcher.lost() }
             self.onLog?("capture interrupted: \(why)")
             // A move to another display that is under way replaces it anyway.
@@ -623,7 +645,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
         excludeOwnAppIfDue()
         guard let pb = sb.imageBuffer else { return }
         // This frame's own geometry: masking and mapping never use another config's.
-        guard let area = geometry(of: pb, displayTime: (info?[.displayTime] as? NSNumber)?.uint64Value) else { return }
+        let displayTime = (info?[.displayTime] as? NSNumber)?.uint64Value
+        guard let area = geometry(of: pb, displayTime: displayTime) else { return }
         // Only complete frames carry new pixels; idle/blank/suspended do not.
         if let status, status != .complete {
             if status != .idle { return }
@@ -640,8 +663,14 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
         CVPixelBufferUnlockBaseAddress(pb, .readOnly)
         guard let grid else { return }
         let changed = gate.feed(grid, width: w, height: h)
-        if changed != nil || clock.now() - lastSent >= options.heartbeat {
-            // An empty rect marks a heartbeat: same picture, nothing to re-check.
+        let now = clock.now()
+        if let request = freshFrameRequest, now >= request.deadline { freshFrameRequest = nil }
+        let requested = freshFrameRequest != nil && lock.withLock({ switcher.pending == nil })
+            && freshFrameRequest?.take(complete: status == .complete, stream: ObjectIdentifier(stream),
+                                       display: area.id, displayTime: displayTime,
+                                       hostNow: mach_absolute_time(), now: now) == true
+        if changed != nil || requested || now - lastSent >= options.heartbeat {
+            // Publication priority never changes the measured damage.
             emit(pb, width: w, height: h, changed: changed ?? [], area: area)
         }
     }

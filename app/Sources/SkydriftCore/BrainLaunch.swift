@@ -61,6 +61,21 @@ public enum BrainLaunch {
         return (host == "localhost" ? "127.0.0.1" : host, u.port ?? 8765)
     }
 
+    public enum ModelPreferenceScope: Equatable, Sendable {
+        case managed, existingLocal, manualLocal, remote
+
+        public var appliesNow: Bool { self == .managed }
+    }
+
+    /// An existing listener is only reused when auto-start is using a custom local port.
+    /// The default address starts an app-owned process on a free port instead.
+    public static func modelPreferenceScope(brainURL: String, autoStart: Bool, reusedExisting: Bool) -> ModelPreferenceScope {
+        guard localEndpoint(brainURL) != nil else { return .remote }
+        guard autoStart else { return .manualLocal }
+        if brainURL != Skydrift.defaultBrainURL && reusedExisting { return .existingLocal }
+        return .managed
+    }
+
     /// Child environment variable holding the bearer token the WebSocket upgrade must carry.
     public static let tokenVariable = "SKYDRIFT_TOKEN"
 

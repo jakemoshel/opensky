@@ -4,7 +4,7 @@ import asyncio
 import json
 import re
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from io import BytesIO
 
 from PIL import Image
@@ -15,17 +15,24 @@ from ..brain.loop import Brain
 from ..clock import ActionTiming
 from ..commands import MUTATING, POINTER, Command, format_command, parse_line, seen_size
 from ..diagram import excalidraw_clipboard
+from ..types import Frame
 from ..safety.request import ACTS_RE, about_this_page, return_may_run, shows_canvas, spoken_return
-from ..safety.gate import BARE_RETURN, HAS_NEWLINE, SafetyGate, Verdict, _norm_keys, is_chat_or_mail_app, is_risky_label, is_sensitive_app, is_vague_label
+from ..safety.gate import BARE_RETURN, HAS_NEWLINE, SafetyGate, Verdict, _norm_keys, is_browser_app, is_chat_or_mail_app, is_risky_label, is_sensitive_app, is_vague_label
 
 
 APP_NOT_INSTALLED = "app_not_installed"  # the client's error for an unknown app name
+LAUNCH_CONTEXT_PENDING = "launch_context_pending"
+LAUNCH_COMMANDS = {"open_app", "open_url"}
+# Keep cleanup and informational replies available while an app is starting.
+APP_CONTEXT_COMMANDS = MUTATING | POINTER | LAUNCH_COMMANDS | {
+    "box", "circle", "copy_region", "highlight", "label", "read_page", "tile",
+}
 NO_SPLIT = "no_split"  # its error (before the ":") for a browser that opened no split view
 # Client errors (the part before any ":") after which the planner looks again and tries
 # another way. Every other error ends the task: "cancelled" is a stop, and a missing
 # permission, mode or answer will not heal by itself.
 RETRY_ERRORS = frozenset({
-    APP_NOT_INSTALLED, "ax_uncertain", "bad_app_name", "bad_command", "bad_url", "no_frame_mapping", "no_screen",
+    APP_NOT_INSTALLED, LAUNCH_CONTEXT_PENDING, "ax_uncertain", "bad_app_name", "bad_command", "bad_url", "no_frame_mapping", "no_screen",
     "no_target_app", "no_window", "off_target_window", "open_failed", "open_timeout", "own_control", "target_changed",
     "tile_failed", "no_page_text", "no_canvas", "clipboard_failed", "text_not_found", "no_word_places", NO_SPLIT,
 })
@@ -42,10 +49,116 @@ CANVAS_WAIT_S = 6.0  # a drawing page that was just opened still loads
 NO_CANVAS = "no_canvas: no drawing app is in front; open_beside \"https://excalidraw.com\" (or open_url) first, then write the diagram line again"
 MAX_FAILURES = 3  # in a row, then the task ends
 MAY_HAVE_WORKED = "It may have worked anyway: the app was slow to answer. Repeat it only if the new screenshot shows no effect."
-NO_WINDOW = (
-    '"{app}" is open but shows no window on any screen. It may be on another Space. '
-    "Do not run open_app for it again: try press cmd+n, or tell the user with say."
+WINDOW_NOT_CONFIRMED = (
+    "The opening command succeeded for {target}, but no window was confirmed yet. "
+    "It may still be starting or be on another Space. Check the latest screenshot for the new app before "
+    "interacting; do not repeat the opening command or act in the previous app."
 )
+
+
+WINDOW_ACTIVATION_PENDING = (
+    "A window for {target} exists, but that app was not yet confirmed as frontmost. "
+    "Wait for its current view before interacting; do not reopen it or type into the previous app."
+)
+
+
+@dataclass(frozen=True)
+class VisibleActivation:
+    display: int | None
+    dispatched_at: float
+
+
+# Legacy no-window contexts keep their existing three fields. Visible
+# activation has a narrower, event-based test; a visual change is not required.
+LaunchContext = tuple[int, str, Frame | None] | tuple[int, str, Frame | None, VisibleActivation]
+
+
+def visible_activation(context: LaunchContext | None) -> VisibleActivation | None:
+    return context[3] if context is not None and len(context) == 4 else None
+
+
+def pending_launch(session):
+    ctx = session.launch_context
+    return ctx if ctx is not None and ctx[0] == session.generation else None
+
+
+def launch_view_ready(session, context, frame):
+    _, expected, before = context[:3]
+    front = str(session.state.get("frontmost_app") or "").strip()
+    matching_app = front.casefold() == expected.casefold() if expected else is_browser_app(front)
+    if not matching_app or frame is None:
+        return False
+    activation = visible_activation(context)
+    if activation is None:
+        return before is None or (frame.seq > before.seq and frame.jpeg != before.jpeg)
+    return (
+        (before is None or frame.seq > before.seq)
+        and frame.t >= max(activation.dispatched_at, session.frontmost_since)
+        and (activation.display is None or display_id(frame.meta.get("display")) == activation.display)
+    )
+
+
+def launch_window_on_view(session, context, frame):
+    """Modern clients can verify that the new app actually intersects this display."""
+    if "ax.query" not in session.capabilities:
+        return True  # retain compatibility with clients that cannot check windows
+    _, expected, before = context[:3]
+    activation = visible_activation(context)
+    refreshed_after = (
+        max(activation.dispatched_at, session.frontmost_since)
+        if activation is not None else (before.t if before else 0)
+    )
+    if activation is not None and activation.display is not None and session.last_ax_display != activation.display:
+        return False
+    ax_app = session.last_ax_app.strip()
+    return (
+        (ax_app.casefold() == expected.casefold() if expected else is_browser_app(ax_app))
+        and bool(session.ax_windows)
+        and session.last_ax_t >= refreshed_after
+        and same_display(session.last_ax_display, frame.meta.get("display"))
+    )
+
+
+async def wait_for_launch_view(session, timeout=0.55):
+    """Let the next planner observation see a late window without delaying the launch ACK."""
+    context = pending_launch(session)
+    if context is None:
+        return
+    start = session.clock.now()
+    try:
+        await _wait_for_launch_context(session, context, timeout)
+    except asyncio.CancelledError:
+        session.log("launch_view_wait", outcome="cancelled", ms=(session.clock.now() - start) * 1000)
+        raise
+    if pending_launch(session) is not context:
+        outcome = "invalidated"
+    elif launch_view_ready(session, context, session.ring.newest()):
+        outcome = "ready"
+    else:
+        outcome = "timeout"
+    session.log("launch_view_wait", outcome=outcome, ms=(session.clock.now() - start) * 1000)
+
+
+async def _wait_for_launch_context(session, context, timeout):
+    if visible_activation(context) is not None:
+        # A frame or a foreground-state event wakes the matcher. Only test
+        # the newest frame; an older matching display could now be stale.
+        await session.ring.wait_for(
+            lambda frame: pending_launch(session) is not context
+            or (frame.seq == session.ring.seq and launch_view_ready(session, context, frame)),
+            timeout,
+        )
+        return
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    # Client state is periodic and suppressed while busy. Check both it and
+    # the captured frame; a picture change alone may be the old app moving.
+    while pending_launch(session) is context and not launch_view_ready(session, context, session.ring.newest()):
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return
+        await asyncio.sleep(min(0.05, remaining))
 
 
 def error_code(error: str) -> str:
@@ -104,8 +217,9 @@ def stale(cmd, frame, latest, now):
 
 
 class WireGate(SafetyGate):
-    def __init__(self, session, decider):
+    def __init__(self, session, decider, *, source_generation=None):
         self.s = session
+        self.source_generation = session.generation if source_generation is None else source_generation
         cfg = session.cfg
         super().__init__(
             decider,
@@ -164,7 +278,11 @@ class WireGate(SafetyGate):
 
     async def ask(self, cmd, verdict):
         s = self.s
+        barrier = s.stop_barrier_enabled
+        if barrier and self.source_generation != s.generation:
+            return False
         key = uuid.uuid4().hex
+        cmd_id = s.cmd_id
         await s.label("Waiting for you")
         names = dict.fromkeys(n for n in (cmd.said_label, cmd.target_label) if n)
         label_part = f" [{' in '.join(names)}]" if names else ""
@@ -174,10 +292,13 @@ class WireGate(SafetyGate):
             "confirm.request",
             60,
             confirm_id=key,
-            cmd_id=s.cmd_id,
+            cmd_id=cmd_id,
             summary=cmd.raw + label_part + held_part,
             countdown_s=10,
+            **({"source_generation": self.source_generation} if barrier else {}),
         )
+        if barrier and self.source_generation != s.generation:
+            return False
         s.log("confirm_reply", approved=approved is True, timed_out=approved is None)
         await s.label("Working")
         cmd.approved = approved is True
@@ -282,20 +403,32 @@ def scripted(spec: str | None) -> bool:
 
 
 class WireSink(Executor):
-    def __init__(self, session, scripted=False):
+    def __init__(self, session, scripted=False, *, source_generation=None, foreground_pid=None):
         super().__init__(DryRunBackend(), session.clock)
         self.s = session
+        self.source_generation = session.generation if source_generation is None else source_generation
         # Set when a scripted planner drives this sink: its lines never leave dry-run.
         self.scripted = scripted
+        self.foreground_pid = foreground_pid
         self.observed = {}  # what the client reported for the last command; values are strings
         self.page_text = ""  # what read_page found, until the next turn has seen it
 
     async def execute(self, cmd, frame):
         s = self.s
         self.observed = {}
+        if s.stop_barrier_enabled and self.source_generation != s.generation:
+            return ExecResult(cmd, error="cancelled")
         ink = {} if frame is None else {"frame_seq": frame.seq}
         if self.scripted and not s.scripted_ok(s.mode):
             return ExecResult(cmd, error="dry_run_only")
+        pending = pending_launch(s)
+        if pending is not None and cmd.verb in APP_CONTEXT_COMMANDS:
+            if not launch_view_ready(s, pending, frame) or not launch_window_on_view(s, pending, frame):
+                # Even if a new frame has arrived, a line from the previous
+                # planner turn may still have been written against the old one.
+                return ExecResult(cmd, error=LAUNCH_CONTEXT_PENDING)
+            if visible_activation(pending) is None:
+                s.launch_context = None
         if cmd.verb == "say":
             await s.emit("say", text=cmd.args["text"])
             s.record_say(cmd.args["text"])
@@ -448,16 +581,34 @@ class WireSink(Executor):
             item["args"] = {"text": excalidraw_clipboard(cmd.args)}
         if cmd.anchor:
             item["anchor"] = cmd.anchor
+        if self.foreground_pid is not None:
+            item["required_foreground_pid"] = self.foreground_pid
         if getattr(s, "bound_pid", None) is not None:
             item["pid"] = s.bound_pid
         if frame is not None and (point := target(cmd, frame)):
             item["target"] = point
         elif cmd.verb in POINTER and "x" in cmd.args and "y" in cmd.args:
             item["target"] = dict(x=cmd.args["x"], y=cmd.args["y"], display=s.display)
+        cmd_id = item["cmd_id"]
+        barrier = s.stop_barrier_enabled
         await s.label("Working")
-        reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
+        pending = pending_launch(s)
+        activating = visible_activation(pending) is not None and cmd.verb in APP_CONTEXT_COMMANDS
+        if activating:
+            newest = s.ring.newest()
+            if not launch_view_ready(s, pending, newest) or not launch_window_on_view(s, pending, newest):
+                return ExecResult(cmd, error=LAUNCH_CONTEXT_PENDING)
+        before_launch = (s.ring.newest() or frame) if cmd.verb in LAUNCH_COMMANDS else None
+        dispatched_at = s.clock.now()
+        generation = self.source_generation if barrier else s.generation
+        reply = await s.request(
+            cmd_id, "computer.commands", 30, cmds=[item],
+            **({"source_generation": generation} if barrier else {}),
+        )
+        if barrier and generation != s.generation:
+            return ExecResult(cmd, error="cancelled")
         if not reply:
-            s.log("result", cmd_id=s.cmd_id, ok=False, error="no acknowledgement")
+            s.log("result", cmd_id=cmd_id, ok=False, error="no acknowledgement")
         if not reply or reply.get("ok") is not True:
             return ExecResult(
                 cmd, error=(reply or {}).get("error") or "no acknowledgement"
@@ -465,17 +616,38 @@ class WireSink(Executor):
         posted_t = s.clock.now()
         if isinstance(reply.get("observed"), dict):
             self.observed = reply["observed"]
-        if cmd.verb == "open_app":
-            s.app_opened(cmd.args["app"])
-        elif cmd.verb == "open_url":
-            opened = self.observed.get("app") or cmd.args.get("app") or ""
-            if isinstance(opened, str) and opened.strip():
+        if activating and s.launch_context is pending and generation == s.generation:
+            s.launch_context = None
+        if cmd.verb in LAUNCH_COMMANDS and generation == s.generation:
+            observed_app = self.observed.get("app")
+            names_opened_app = isinstance(observed_app, str) and bool(observed_app.strip())
+            opened = observed_app if names_opened_app else cmd.args.get("app") or ""
+            if opened.strip():
                 s.app_opened(opened.strip())
+            front = str(s.state.get("frontmost_app") or "").strip()
+            visible = self.observed.get("window_visible")
+            if visible == "false":
+                s.launch_context = (generation, opened.strip(), before_launch)
+            elif (
+                (cmd.verb == "open_app" or names_opened_app) and item["mode"] == "drive" and visible == "true"
+                and front and opened.strip() and front.casefold() != opened.strip().casefold()
+            ):
+                # A visible window may still be behind another app. Drive
+                # keystrokes go to the app macOS reports as foreground. The
+                # native URL fallback has no browser identity to verify.
+                activation = VisibleActivation(self.observed_display(), dispatched_at)
+                s.launch_context = (generation, opened.strip(), before_launch, activation)
+            else:
+                s.launch_context = None
         if cmd.verb in MUTATING:
             s.acted.append((posted_t, cmd.verb, cmd.raw))
         if cmd.verb in ("open_app", "open_url", "tile") and (display := self.observed_display()) is not None:
             s.want(display)
-            await s.on_display()
+            start = s.clock.now()
+            display_ready = await s.on_display()
+            if cmd.verb in LAUNCH_COMMANDS:
+                s.log("launch_display_wait", outcome="ready" if display_ready else "timeout",
+                      ms=(s.clock.now() - start) * 1000)
         return ExecResult(cmd, posted_t=posted_t)
 
     def observed_display(self) -> int | None:
@@ -489,6 +661,7 @@ class SessionBrain(Brain):
     _failures = 0  # commands in a row that failed with one of RETRY_ERRORS
     _page_hint = ""
     _pages: tuple[str, ...] = ()
+    _awaited_launch = None
 
     def _log(self, type_, **fields):
         if self._page_hint and isinstance(fields.get("context"), str):  # whole pages do not belong in the log
@@ -516,8 +689,14 @@ class SessionBrain(Brain):
         error = timing.extra.get("error")
         denied = timing.extra.get("verdict") == "deny"
         # The values are strings, and "false" is truthy.
-        if cmd.verb == "open_app" and not error and not denied and self.executor.observed.get("window_visible") == "false":
-            self.feedback.append(NO_WINDOW.format(app=cmd.args["app"]))
+        pending = pending_launch(s)
+        if cmd.verb in LAUNCH_COMMANDS and not error and not denied and pending is not None:
+            _, expected, _ = pending[:3]
+            target = json.dumps(expected, ensure_ascii=False) if expected else "the browser"
+            if self.executor.observed.get("window_visible") == "false":
+                self.feedback.append(WINDOW_NOT_CONFIRMED.format(target=target))
+            elif visible_activation(pending) is not None:
+                self.feedback.append(WINDOW_ACTIVATION_PENDING.format(target=target))
         if not error and not denied and cmd.verb in MUTATING:
             self._failures = 0
         if error or denied:
@@ -582,7 +761,24 @@ class SessionBrain(Brain):
                 hints.append(hint)
         return hints
 
+    async def _settle(self):
+        if pending_launch(self.executor.s) is not None:
+            # Do not stack the generic app-response wait on top of the
+            # explicit handoff wait for an unconfirmed open_url.
+            await self._wait_for_launch_once()
+        else:
+            await super()._settle()
+
+    async def _wait_for_launch_once(self):
+        s = self.executor.s
+        pending = pending_launch(s)
+        if pending is not None and pending is not self._awaited_launch:
+            self._awaited_launch = pending
+            await wait_for_launch_view(s)
+
     async def _turn(self, turn):
+        # Also cover a speech or direct-command handoff before our first turn.
+        await self._wait_for_launch_once()
         await self.executor.s.refresh_ax()
         result = await super()._turn(turn)
         await self.report_updates()
@@ -590,7 +786,14 @@ class SessionBrain(Brain):
 
     async def run(self, task):
         if self.gate.request and about_this_page(self.gate.request):
-            self.executor.page_text = await self.executor.s.read_page()  # saves the turn that would ask for it
+            s = self.executor.s
+            await self._wait_for_launch_once()
+            pending = pending_launch(s)
+            if pending is not None and "ax.query" in s.capabilities:
+                await s.refresh_ax()
+            frame = s.ring.newest()
+            if pending is None or (launch_view_ready(s, pending, frame) and launch_window_on_view(s, pending, frame)):
+                self.executor.page_text = await s.read_page()  # saves a planner turn
         result = await super().run(task)
         await self.report_updates()
         return result

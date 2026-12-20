@@ -3,6 +3,62 @@ import SkydriftClient
 import SkydriftCore
 import SwiftUI
 
+/// An icon-only destination on the 48-point workspace rail.
+struct WorkspaceRailItem: View {
+    let symbol: String
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+
+    @State private var hovering = false
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: selected ? .semibold : .medium))
+                .foregroundStyle(selected ? Sky.ink : Sky.ink2)
+                .frame(width: 34, height: 34)
+                .background { shape.fill(selected ? Sky.selected : hovering ? Sky.quiet : .clear) }
+                .overlay {
+                    if selected {
+                        shape.strokeBorder(Sky.hairline(increasedContrast: contrast == .increased), lineWidth: 1 / displayScale)
+                    }
+                }
+                .contentShape(shape)
+        }
+        .buttonStyle(Pressable())
+        .onHover { hovering = $0 }
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// The fixed 48-point header at the top of an elevated workspace panel.
+struct WorkspaceBreadcrumb: View {
+    let section: String
+    let title: String
+    let symbol: String
+
+    var body: some View {
+        HStack(spacing: Sky.Space.s) {
+            Image(systemName: symbol).foregroundStyle(Sky.ink2)
+            Text(section).foregroundStyle(Sky.ink2).fixedSize()
+            Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Sky.ink2)
+            Text(title).font(Sky.strong).foregroundStyle(Sky.ink).lineLimit(1)
+        }
+        .font(Sky.small)
+        .padding(.horizontal, Sky.Space.l)
+        .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(section), \(title)")
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
 /// Twenty ticks on the Line, filled up to what is left of the allowance.
 struct QuotaGauge: View {
     /// Nil draws empty ticks.
@@ -17,11 +73,11 @@ struct QuotaGauge: View {
             }
             let step = (size.width - Sky.lineWidth) / CGFloat(ticks - 1)
             func x(_ i: Int) -> CGFloat { CGFloat(i) * step + Sky.lineWidth / 2 }
-            line(CGPoint(x: 0, y: middle), CGPoint(x: size.width, y: middle), Sky.ink2.opacity(0.35))
-            if filled > 0 { line(CGPoint(x: 0, y: middle), CGPoint(x: x(filled - 1), y: middle), Sky.live) }
+            line(CGPoint(x: 0, y: middle), CGPoint(x: size.width, y: middle), Sky.ink2.opacity(0.28))
+            if filled > 0 { line(CGPoint(x: 0, y: middle), CGPoint(x: x(filled - 1), y: middle), Sky.running) }
             for i in 0..<ticks {
                 let reach: CGFloat = i.isMultiple(of: 5) || i == ticks - 1 ? 5 : 3
-                line(CGPoint(x: x(i), y: middle - reach), CGPoint(x: x(i), y: middle + reach), i < filled ? Sky.live : Sky.ink2.opacity(0.5))
+                line(CGPoint(x: x(i), y: middle - reach), CGPoint(x: x(i), y: middle + reach), i < filled ? Sky.running : Sky.ink2.opacity(0.4))
             }
         }
         .frame(height: 12)
@@ -58,19 +114,19 @@ struct Done: View {
     init(_ text: String) { self.text = text }
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Sky.live)
+            Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Sky.running)
             Text(text).font(Sky.body).foregroundStyle(Sky.ink2)
         }
         .accessibilityElement(children: .combine)
     }
 }
 
-/// Something went wrong, in words and with a sign. No color of its own.
+/// A warning is conveyed by its symbol and text, not color alone.
 struct Warning: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Label { Text(text).foregroundStyle(Sky.ink) } icon: { Image(systemName: "exclamationmark.triangle").foregroundStyle(Sky.ink2) }
+        Label { Text(text).foregroundStyle(Sky.ink) } icon: { Image(systemName: "exclamationmark.triangle").foregroundStyle(Sky.warning) }
             .font(Sky.small).fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -94,12 +150,16 @@ struct KeyField: View {
                     Button("Remove", role: .destructive) { state.removeKey(account: account) }
                 } else {
                     SecureField("API key", text: $value, prompt: Text("API key")).labelsHidden().onSubmit(save).skyField()
-                    Button("Save", action: save).disabled(key.isEmpty)
+                    Button("Save", action: save)
+                        .buttonStyle(SkyButton(fill: Sky.live, pill: true))
+                        .disabled(key.isEmpty)
                 }
             }
             Text(failed ? "macOS did not save the key. Unlock your login keychain and try again." : hint)
                 .font(Sky.small).foregroundStyle(failed ? Sky.ink : Sky.ink2)
         }
+        .padding(Sky.Space.s)
+        .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.composer) }
         .onChange(of: account) { _, _ in
             value = ""
             failed = false
@@ -136,10 +196,15 @@ struct CommandRow: View {
     let command: String
     var body: some View {
         HStack(spacing: Sky.Space.s) {
-            Text(command).font(Sky.small.monospaced()).foregroundStyle(Sky.ink).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+            Image(systemName: "terminal").font(Sky.small).foregroundStyle(Sky.ink2).accessibilityHidden(true)
+            Text(command)
+                .font(Sky.small.monospaced()).foregroundStyle(Sky.ink).textSelection(.enabled)
+                .lineLimit(1).truncationMode(.middle).help(command)
             Spacer(minLength: 0)
-            CopyButton(text: command)
+            CopyButton(text: command).buttonStyle(SkyButton(pill: true))
         }
+        .padding(Sky.Space.s)
+        .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.composer) }
     }
 }
 
@@ -251,8 +316,14 @@ struct BrainSetup: View {
                 SkyMenu("Model", selection: Binding(get: { state.model(for: brain) }, set: { state.pick(model: $0, for: brain) }),
                         options: models.map { ($0.name, $0.name) })
             }
+            if let chosen = models.first(where: { $0.name == state.model(for: brain) }), !chosen.readsImages {
+                Text(chosen.reportsImageSupport == false
+                     ? "The selected model reports no image support. Choose a vision model for screen actions."
+                     : "Image support is unknown for the selected model. Screen actions need a model that reads images.")
+                    .font(Sky.small).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
+            }
             if !models.contains(where: \.readsImages) {
-                Text("Skydrift needs a model that reads images. Run: ollama pull \(brain.defaultModel)")
+                Text("No installed model was identified as a vision model. Try: ollama pull \(brain.defaultModel)")
                     .font(Sky.small).foregroundStyle(Sky.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
         } else {

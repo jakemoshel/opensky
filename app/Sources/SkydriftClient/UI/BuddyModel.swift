@@ -209,8 +209,41 @@ public final class BuddyModel: ObservableObject {
 
     /// The app reported what the command did.
     func finished(_ command: Command, _ outcome: ExecOutcome) {
-        guard state == .working, let words = ActionWords.clicked(outcome) else { return }  // a dry run clicks nothing
-        acting = words
+        guard state == .working else { return }
+        let app = ActionWords.clipped(outcome.observed["app"] ?? "")
+        let destination: String
+        let confirmed: String
+        let waiting: String
+        switch command {
+        case .openApp(let name):
+            destination = app.isEmpty ? ActionWords.clipped(name) : app
+            confirmed = "Opened \(destination)"
+            waiting = "Waiting for \(destination)"
+        case .openURL(let url, _):
+            destination = SafeURL.host(of: url) ?? "the page"
+            confirmed = app.isEmpty ? "Browser window ready" : "\(app) window ready"
+            waiting = app.isEmpty ? "Waiting for the browser" : "Waiting for \(app)"
+        case .openBeside(let url):
+            destination = SafeURL.host(of: url) ?? "the page"
+            confirmed = "Browser window ready"
+            waiting = "Waiting for the page"
+        default:
+            if let words = ActionWords.clicked(outcome) { acting = words } // a dry run clicks nothing
+            return
+        }
+        if outcome.via == "dry-run" || outcome.via == "virtual" {
+            acting = "Dry run: opening simulated"
+        } else if !outcome.ok {
+            if outcome.error == "cancelled" {
+                acting = "Opening canceled"
+            } else {
+                showError("Couldn’t open \(destination)")
+            }
+        } else {
+            // A Workspace ACK can mean only that the process started. A URL
+            // ACK does not prove the page loaded, even with a visible window.
+            acting = outcome.observed["window_visible"] == "true" ? confirmed : waiting
+        }
     }
 
     public func showError(_ text: String) {

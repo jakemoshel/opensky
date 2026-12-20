@@ -1,36 +1,44 @@
 import AppKit
 import SkydriftClient
 
-/// The OpenSkyDrive mark as a template image that macOS tints.
+/// The menu-bar face is a template image that macOS tints. Use shapes, not
+/// color, to distinguish resting, active, awaiting approval and stopped.
 enum StatusIcon {
     static let size = CGSize(width: 22, height: 18)
 
     static func image(_ icon: PillState.Icon) -> NSImage {
         let image = NSImage(size: size, flipped: true) { _ in
-            NSColor.black.set()
-            let path = NSBezierPath()
-            path.lineWidth = 1.65
-            path.lineCapStyle = .round
-            path.lineJoinStyle = .round
+            let centerX: CGFloat = icon == .confirming ? 8.5 : size.width / 2
+            let centerY = size.height / 2
+            let diameter: CGFloat = 14
+            let face = NSBezierPath(ovalIn: NSRect(x: centerX - diameter / 2, y: centerY - diameter / 2,
+                                                    width: diameter, height: diameter))
+            let isOutline = icon == .off || icon == .stopped
+            NSColor.black.setFill()
+            NSColor.black.setStroke()
+            if isOutline {
+                face.lineWidth = 1.4
+                face.stroke()
+            } else {
+                face.windingRule = .evenOdd
+            }
 
-            switch icon {
-            case .off, .on:
-                path.appendArc(withCenter: CGPoint(x: 10.5, y: 9.5), radius: 5.7,
-                               startAngle: 7, endAngle: 272, clockwise: false)
-                if icon == .on {
-                    path.move(to: CGPoint(x: 10, y: 10))
-                    path.line(to: CGPoint(x: 15.6, y: 4.4))
-                    path.move(to: CGPoint(x: 13.1, y: 4.4))
-                    path.line(to: CGPoint(x: 15.6, y: 4.4))
-                    path.line(to: CGPoint(x: 15.6, y: 7.6))
-                }
-                path.stroke()
-            case .confirming:
-                for x in [6.0, 10.0, 14.0] {
-                    NSBezierPath(ovalIn: CGRect(x: x, y: 8, width: 2, height: 2)).fill()
-                }
-            case .stopped:
-                NSBezierPath(roundedRect: CGRect(x: 7, y: 5, width: 8, height: 8), xRadius: 1.5, yRadius: 1.5).fill()
+            // Slightly larger than the in-app mark to survive at menu-bar size.
+            let waiting = icon == .confirming
+            let stopped = icon == .stopped
+            let eyeWidth: CGFloat = stopped ? 2.6 : 1.5
+            let eyeHeight: CGFloat = stopped ? 1.35 : 3.5
+            for offset: CGFloat in [-1.65, 1.65] {
+                let rect = NSRect(x: centerX + offset - eyeWidth / 2,
+                                  y: centerY - eyeHeight / 2 - (waiting ? 0.65 : 0),
+                                  width: eyeWidth, height: eyeHeight)
+                let eye = NSBezierPath(roundedRect: rect, xRadius: min(eyeWidth, eyeHeight) / 2,
+                                       yRadius: min(eyeWidth, eyeHeight) / 2)
+                if isOutline { eye.fill() } else { face.append(eye) }
+            }
+            if !isOutline { face.fill() }
+            if waiting {
+                NSBezierPath(ovalIn: NSRect(x: 17, y: centerY - 1.5, width: 3, height: 3)).fill()
             }
             return true
         }

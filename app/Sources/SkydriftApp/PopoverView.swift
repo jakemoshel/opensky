@@ -2,46 +2,101 @@ import SkydriftClient
 import SkydriftCore
 import SwiftUI
 
-/// The command panel, with shortcuts above and routing controls below.
+/// A compact workspace: composer, current status, and optional routing controls.
 struct PopoverView: View {
-    static let width: CGFloat = 456
+    static let width: CGFloat = 468
 
     @ObservedObject var state: AppState
     @ObservedObject var buddy: BuddyModel
     let field: RequestFieldFocus
-    var open: (AppWindow) -> Void = { _ in }
+    let open: (AppWindow) -> Void
     /// The app menu is open because Background needs an app.
-    @State private var expanded = false
     @State private var pickingApp = false
+    @State private var showsControls: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var backgroundWaits = false
 
+    init(state: AppState, buddy: BuddyModel, field: RequestFieldFocus, showsControls: Bool = false,
+         open: @escaping (AppWindow) -> Void = { _ in }) {
+        self.state = state
+        self.buddy = buddy
+        self.field = field
+        self.open = open
+        _showsControls = State(initialValue: showsControls)
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: Sky.Space.s) {
+            header
             CommandBar(state: state, buddy: buddy, text: $state.draft, focus: field, send: send)
-                .padding(8)
-            if let problem { notice(problem) }
-            Hairline()
-            HStack(spacing: 16) {
-                Button { expanded.toggle() } label: {
-                    Label(expanded ? "Hide controls" : (state.mode == .drive ? "Use pointer" : "Background"),
-                          systemImage: expanded ? "chevron.up" : "chevron.down")
-                }
-                Spacer()
-                Button("Tasks") { open(.history) }
-                Button("Activity") { openSettings(.logs) }
-                Button("Settings") { open(.settings) }
-            }
-            .buttonStyle(.plain).font(Sky.body).foregroundStyle(Sky.ink)
-            .padding(.horizontal, 18).frame(height: 38)
-            if expanded {
-                Hairline()
-                strip.padding(8).background(Sky.raised)
-            }
+            if let problem { notice(problem).overlayPanel() }
+            if showsControls { strip.overlayPanel() }
+            footer
         }
-        .skySurface(radius: Sky.Radius.panel)
+        .padding(10)
+        .skySurface(radius: 16)
         .frame(width: Self.width)
-        .buttonStyle(SkyButton())
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var header: some View {
+        HStack(spacing: Sky.Space.s) {
+            OverlayMark(size: 18, expression: .blink)
+            Text("OpenSkyDrive").font(Sky.strong).foregroundStyle(Sky.ink)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundStyle(Sky.ink2)
+                .accessibilityHidden(true)
+            switch buddy.pill {
+            case .preparing, .heard, .acting:
+                OverlayStatusBadge("Working")
+            case .listening, .hearing:
+                OverlayStatusBadge("Listening")
+            case .confirm:
+                OverlayStatusBadge("Needs approval", color: Sky.warning)
+            case .stopped:
+                OverlayStatusBadge("Stopped", color: Sky.faint)
+            case .control:
+                OverlayStatusBadge("Manual control", color: Sky.faint)
+            case .idle:
+                if case .connecting = state.status {
+                    OverlayStatusBadge("Connecting", color: Sky.faint)
+                } else {
+                    OverlayStatusBadge("Ready", color: Sky.faint)
+                }
+            }
+            Spacer(minLength: 0)
+            StripButton(symbol: "clock.arrow.circlepath") { open(.history) }
+                .accessibilityLabel("Task history").help("Task history")
+            StripButton(symbol: "list.bullet.rectangle") { openSettings(.logs) }
+                .accessibilityLabel("Model Logs").help("Model Logs")
+            StripButton(symbol: "gearshape") { open(.settings) }
+                .accessibilityLabel("Settings").help("Settings")
+        }
+        .padding(.horizontal, Sky.Space.xs)
+        .frame(height: 26)
+    }
+
+    private var footer: some View {
+        HStack(spacing: Sky.Space.l) {
+            Button {
+                withAnimation(reduceMotion ? nil : Sky.Motion.control) { showsControls.toggle() }
+            } label: {
+                Label("Controls", systemImage: "slider.horizontal.3")
+                    .foregroundStyle(showsControls ? Sky.ink : Sky.ink2)
+            }
+            .buttonStyle(Pressable())
+            .accessibilityValue(showsControls ? "Expanded" : "Collapsed")
+            .help(showsControls ? "Hide controls" : state.mode == .drive ? "Show pointer controls" : "Show background controls")
+            Spacer()
+            Button("Tasks") { open(.history) }.buttonStyle(Pressable())
+            Button("Activity") { openSettings(.logs) }.buttonStyle(Pressable())
+            Button("Settings") { open(.settings) }.buttonStyle(Pressable())
+        }
+        .font(Sky.small.weight(.semibold))
+        .foregroundStyle(Sky.ink2)
+        .padding(.horizontal, Sky.Space.xs + 3)
+        .frame(height: 26)
     }
 
     private func send() {
@@ -63,14 +118,14 @@ struct PopoverView: View {
     private var problem: Problem? {
         if case .unreachable(let why) = state.status { return Problem(text: why, action: "Try again") { state.connect() } }
         if let missing = state.missingKey { return Problem(text: missing, action: "Add key") { openSettings(.models) } }
-        if let a = state.account, state.brainChoice == BrainCatalog.chatGPT, !a.signedIn {
-            return Problem(text: a.installed ? "Sign in with ChatGPT to use your plan." : "ChatGPT needs the Codex tool.", action: "Set up") { openSettings(.models) }
+        if let setup = state.missingChatGPTSetup {
+            return Problem(text: setup, action: "Set up") { openSettings(.models) }
         }
         if !state.permissions.granted.contains(.accessibility) {
-            return Problem(text: "Without Accessibility, Skydrift clicks nothing.", action: "Allow") { state.permissions.allow(.accessibility) }
+            return Problem(text: "Without Accessibility, OpenSkyDrive clicks nothing.", action: "Allow") { state.permissions.allow(.accessibility) }
         }
         if !state.permissions.granted.contains(.screen) {
-            return Problem(text: "Without Screen Recording, Skydrift sees nothing.", action: "Allow") { state.permissions.allow(.screen) }
+            return Problem(text: "Without Screen Recording, OpenSkyDrive sees nothing.", action: "Allow") { state.permissions.allow(.screen) }
         }
         if case .failed(let why) = state.voice.modelState {
             return Problem(text: "Voice model: \(why)", action: "Retry") { state.voice.prepareModels() }
@@ -80,12 +135,13 @@ struct PopoverView: View {
     }
 
     private func notice(_ p: Problem) -> some View {
-        HStack(spacing: Sky.Space.m) {
-            Text(p.text).font(Sky.small).foregroundStyle(Sky.ink).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: Sky.Space.s) {
+            Circle().fill(Sky.warning).frame(width: 6, height: 6).accessibilityHidden(true)
+            Text(p.text).font(Sky.body).foregroundStyle(Sky.ink).lineLimit(3).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             if !p.action.isEmpty {
-                Button(p.action, action: p.run).buttonStyle(Pressable())
-                    .font(Sky.small.weight(.semibold)).foregroundStyle(Sky.live).fixedSize()
+                Button(p.action, action: p.run)
+                    .buttonStyle(SkyButton(fill: Sky.live, pill: true))
             }
         }
         .padding(.horizontal, Sky.Space.l)

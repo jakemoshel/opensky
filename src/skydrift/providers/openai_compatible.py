@@ -2,6 +2,7 @@
 server that speaks /v1/chat/completions. OpenRouter subclasses this."""
 from __future__ import annotations
 
+from contextlib import aclosing
 from typing import AsyncIterator, Sequence
 
 from ..commands import model_space
@@ -32,6 +33,7 @@ def build_payload(model: str, messages: list[Message], images: Sequence[Frame], 
 class OpenAICompatibleProvider:
     supports_images = True
     supports_audio_in = False
+    planner_stream_retirable = True
     vendor = "openai-compatible"
 
     def __init__(self, model: str, api_key: str | None, base_url: str, vendor: str | None = None):
@@ -69,30 +71,33 @@ class OpenAICompatibleProvider:
         if not self.base_url:
             raise ProviderError(f"no base URL for {self.vendor}")
         self.timing = StreamTiming()
-        async for ev in sse_json(
+        # Keep ownership of the HTTP response even if the consumer closes
+        # this generator while it is suspended at a yielded text token.
+        async with aclosing(sse_json(
             f"{self.base_url}/chat/completions",
             headers=self.headers(),
             payload=self.payload(messages, images, max_tokens),
             timing=self.timing,
             base_url=self.base_url,
-        ):
-            if "error" in ev:
-                err = ev["error"]
-                msg = err.get("message", "") if isinstance(err, dict) else str(err)
-                raise ProviderError(f"{self.vendor} error: {msg[:200]}")
-            for choice in ev.get("choices") or []:
-                text = (choice.get("delta") or {}).get("content")
-                if text:
-                    self.timing.mark_token()
-                    yield text
-            usage = ev.get("usage")
-            if usage:
-                self.timing.input_tokens = usage.get("prompt_tokens")
-                details = usage.get("prompt_tokens_details") or {}
-                cached = details.get("cached_tokens")
-                if type(cached) is int and cached >= 0:
-                    self.timing.cached_input_tokens = cached
-                self.timing.output_tokens = usage.get("completion_tokens")
+        )) as events:
+            async for ev in events:
+                if "error" in ev:
+                    err = ev["error"]
+                    msg = err.get("message", "") if isinstance(err, dict) else str(err)
+                    raise ProviderError(f"{self.vendor} error: {msg[:200]}")
+                for choice in ev.get("choices") or []:
+                    text = (choice.get("delta") or {}).get("content")
+                    if text:
+                        self.timing.mark_token()
+                        yield text
+                usage = ev.get("usage")
+                if usage:
+                    self.timing.input_tokens = usage.get("prompt_tokens")
+                    details = usage.get("prompt_tokens_details") or {}
+                    cached = details.get("cached_tokens")
+                    if type(cached) is int and cached >= 0:
+                        self.timing.cached_input_tokens = cached
+                    self.timing.output_tokens = usage.get("completion_tokens")
         self.timing.mark_done()
 
 

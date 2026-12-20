@@ -6,7 +6,7 @@ Speak or type a request from the menu bar. OpenSkyDrive can point to controls, m
 
 [Install](#install-from-source) · [Agent setup](AGENTS.md) · [Local MLX models](docs/local-mlx.md) · [Safety](docs/safety.md) · [Contribute](CONTRIBUTING.md)
 
-**[v0.2.0 preview](https://github.com/jakemoshel/opensky/releases/tag/v0.2.0)** for macOS 14 and later. Built on [Skydrift / OpenSkydive](https://github.com/Heman10x-NGU/skydrift-openskydive).
+**[v0.2.1 preview](https://github.com/jakemoshel/opensky/releases/tag/v0.2.1)** for macOS 14 and later. Built on [Skydrift / OpenSkydive](https://github.com/Heman10x-NGU/skydrift-openskydive).
 
 ## Things to say
 

@@ -26,19 +26,13 @@ struct SettingsView: View {
     var openHistory: () -> Void = {}
 
     var body: some View {
-        VStack(spacing: 0) {
-            Picker("Settings", selection: $state.settingsPane) {
-                ForEach(Pane.allCases) { pane in
-                    Text(pane == .logs ? "Activity" : pane.rawValue).tag(pane)
-                }
-            }
-            .pickerStyle(.segmented).labelsHidden().padding(16)
-            Hairline()
+        HStack(spacing: 6) {
+            SettingsSidebar(pane: $state.settingsPane, openHistory: openHistory)
+
             VStack(alignment: .leading, spacing: 0) {
-                Text(state.settingsPane == .logs ? "Task activity" : state.settingsPane.rawValue)
-                    .font(.system(size: 23, weight: .semibold))
-                    .foregroundStyle(Sky.ink).accessibilityAddTraits(.isHeader)
-                    .padding(.horizontal, 20).padding(.top, 16)
+                WorkspaceBreadcrumb(section: "Settings", title: state.settingsPane.rawValue, symbol: state.settingsPane.symbol)
+                Hairline()
+
                 ScrollView {
                     VStack(spacing: Sky.Space.m) {
                         switch state.settingsPane {
@@ -50,14 +44,14 @@ struct SettingsView: View {
                         case .system: SystemPane(state: state)
                         }
                     }
-                    .padding(.horizontal, Sky.Space.l + Sky.Space.xs)
-                    .padding(.vertical, Sky.Space.m)
+                    .padding(Sky.Space.l)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Sky.panel)
+            .overlayPanel()
         }
-        .background(Sky.raised)
+        .padding([.top, .trailing, .bottom], 6)
+        .background { Sky.panel.ignoresSafeArea() }
         .font(Sky.body)
         .tint(Sky.live)
         .buttonStyle(SkyButton())
@@ -67,6 +61,46 @@ struct SettingsView: View {
             state.refreshAccount()
         }
         .onDisappear { state.permissions.unwatch() }
+    }
+}
+
+/// The list of panes. Drawn here because the system's selection takes the
+/// accent color of the Mac.
+private struct SettingsSidebar: View {
+    @Binding var pane: SettingsView.Pane
+    let openHistory: () -> Void
+
+    var body: some View {
+        VStack(spacing: 4) {
+            OverlayMark(size: 24)
+                .accessibilityHidden(true)
+                .frame(width: 48, height: 48)
+
+            ForEach(SettingsView.Pane.allCases) { item in
+                if item == .overlay {
+                    WorkspaceRailItem(symbol: "clock.arrow.circlepath", title: "Activity", selected: false, action: openHistory)
+                }
+                WorkspaceRailItem(symbol: item.symbol, title: item.rawValue, selected: item == pane) {
+                    pane = item
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(width: 48)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Settings panes")
+        .focusable()
+        .onMoveCommand(perform: move)
+    }
+
+    private func move(_ direction: MoveCommandDirection) {
+        let all = SettingsView.Pane.allCases
+        guard let i = all.firstIndex(of: pane) else { return }
+        switch direction {
+        case .up: pane = all[max(0, i - 1)]
+        case .down: pane = all[min(all.count - 1, i + 1)]
+        default: break
+        }
     }
 }
 
@@ -97,7 +131,7 @@ struct SettingRow<Control: View>: View {
             Spacer(minLength: 0)
             control
         }
-        .frame(minHeight: 26)
+        .frame(minHeight: 32)
     }
 }
 
@@ -107,10 +141,9 @@ private struct Card<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) { content }
-            .padding(.horizontal, Sky.Space.l)
-            .padding(.vertical, Sky.Space.m)
+            .padding(Sky.Space.m)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .skyCard()
+            .overlayPanel()
     }
 }
 
@@ -141,7 +174,7 @@ private struct GeneralPane: View {
                 .padding(.vertical, 6)
                 .padding(.horizontal, 3)
                 .frame(height: 112)
-                .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.quiet) }
+                .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.composer) }
                 .accessibilityLabel("Custom instructions")
         }
         Card {
@@ -163,6 +196,12 @@ private struct GeneralPane: View {
 private struct VoicePane: View {
     @ObservedObject var state: AppState
 
+    private var speech: SpeechModelReadiness {
+        SpeechModelReadiness(version: state.voice.version, state: state.voice.modelState, filesFound: state.voiceOnDisk)
+    }
+
+    private var canDownloadSpeech: Bool { state.voice.modelState == .idle && !state.voiceOnDisk }
+
     var body: some View {
         Card {
             SettingRow(title: "Activation", note: state.activation == .handsFree ? "Tap once to talk, again to turn it off."
@@ -174,11 +213,11 @@ private struct VoicePane: View {
             if state.shortcutTaken { Warning("Another app uses this shortcut. Choose a different one.") }
         }
         Card {
-            SettingRow(title: "Speech model", note: "Runs locally in English.") {
-                if state.voice.modelState == .idle, !state.voiceOnDisk {
+            SettingRow(title: "Speech model", note: "\(speech.model) · \(canDownloadSpeech ? speech.status : "Runs on this Mac")") {
+                if canDownloadSpeech {
                     Button("Download") { state.prepareVoice() }
                 } else {
-                    Text("Phonon Nano")
+                    Text(speech.status).foregroundStyle(Sky.ink2)
                 }
             }
             VoiceModelView(voice: state.voice)
@@ -207,7 +246,7 @@ private struct VoicePane: View {
                     .padding(.horizontal, 3)
             }
             .frame(height: 92)
-            .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.quiet) }
+            .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.composer) }
             .accessibilityLabel("Custom words")
         }
     }
@@ -220,8 +259,39 @@ private struct ModelsPane: View {
 
     private var usesChatGPT: Bool { state.brainChoice == BrainCatalog.chatGPT }
 
+    private var brainScopeNote: String? {
+        switch state.modelPreferenceScope {
+        case .managed: return nil
+        case .existingLocal: return "OpenSkyDrive is using a brain that was already running on this Mac."
+        case .manualLocal: return "Automatic brain startup is off."
+        case .remote: return "The brain address points outside this Mac."
+        }
+    }
+
+    private var connectedPlanner: String {
+        switch state.modelConfiguration?.planner {
+        case .loopback: return "On the brain’s host"
+        case .nonLoopback: return "Network endpoint"
+        case .builtIn: return "Built-in rules"
+        case .scripted: return "Scripted"
+        default: return "Not reported"
+        }
+    }
+
     var body: some View {
         Card {
+            if let note = brainScopeNote {
+                RowLabel(title: "Model preference", note: "\(note) Changes here are saved for a brain started by OpenSkyDrive; they don’t change the current brain.")
+                Hairline()
+            }
+            if state.status == .connected {
+                SettingRow(title: "Connected planner", note: "Configuration only. See Model Logs for actual calls.") {
+                    Text(connectedPlanner)
+                        .foregroundStyle(Sky.ink2)
+                        .multilineTextAlignment(.trailing)
+                }
+                Hairline()
+            }
             SettingRow(title: "Service") {
                 SkyMenu("Service", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) }),
                         options: BrainCatalog.all.map { ($0.id, $0.name) })
@@ -247,16 +317,21 @@ private struct ModelsPane: View {
                     Hairline()
                 }
                 BrainSetup(state: state, brain: state.brainChoice)
+                if state.brainChoice.id == "ollama" {
+                    Text("The model list comes from Ollama on this Mac. A separate brain can use a different endpoint.")
+                        .font(Sky.small).foregroundStyle(Sky.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .onAppear {
             load()
-            install = BrainProcess.readInstall()
+            if !state.isSample { install = BrainProcess.readInstall() }
         }
         .onChange(of: state.brainID) { _, _ in load() }
         if state.brainID != "gemini" {
             Card {
-                RowLabel(title: "Live video key")
+                RowLabel(title: "Live video key", note: "Live video uses Gemini separately from your planner choice.")
                 KeyField(state: state, account: AppState.liveKey, hint: "Gemini has a free tier: aistudio.google.com/apikey")
             }
         }
@@ -438,8 +513,92 @@ private struct SystemPane: View {
             if let note = state.brainNote { Text(note).font(Sky.small).foregroundStyle(Sky.ink2) }
         }
         .onAppear { brainURL = state.brainURL }
+        VoiceFastPathsCard(state: state)
         Card {
             SettingRow(title: "Version") { Text(Skydrift.version).font(Sky.data).foregroundStyle(Sky.ink2).textSelection(.enabled) }
+        }
+    }
+}
+
+private struct VoiceFastPathsCard: View {
+    @ObservedObject var state: AppState
+
+    private var speech: SpeechModelReadiness {
+        SpeechModelReadiness(version: state.voice.version, state: state.voice.modelState, filesFound: state.voiceOnDisk)
+    }
+
+    private var connected: Bool { state.status == .connected }
+
+    private func shortcutRow(_ title: String, trigger: VoiceShortcutEligibility.Trigger, supported: Bool) -> some View {
+        let config = state.session?.config
+        let eligibility = VoiceShortcutEligibility(
+            trigger: trigger, liveVideo: state.liveVideo, handsFree: state.activation == .handsFree,
+            microphoneAllowed: state.permissions.granted.contains(.microphone),
+            screenAllowed: state.permissions.granted.contains(.screen),
+            connected: connected, negotiated: connected && supported,
+            drive: config?.mode == .drive && config?.driveConsent == true && config?.targetApp == nil,
+            modelLoaded: state.voice.modelState == .ready,
+            listening: state.voice.state == .listening || state.voice.state == .hearing
+        )
+        let support = connected ? (supported ? "Supported by the connected brain" : "The connected brain did not advertise support")
+            : "Brain support not checked"
+        return SettingRow(title: title, note: support) {
+            Text(eligibility.rawValue).foregroundStyle(Sky.ink2)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
+    private func modelRow(_ title: String, note: String, status: ModelRoutingConfiguration.Status) -> some View {
+        SettingRow(title: title, note: note) {
+            Text(Self.modelStatus(status))
+                .foregroundStyle(Sky.ink2)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
+    private static func modelStatus(_ status: ModelRoutingConfiguration.Status) -> String {
+        switch status {
+        case .loopback: return "Loopback configured"
+        case .nonLoopback: return "Network endpoint configured"
+        case .notConfigured: return "Not configured"
+        case .nonLoopbackUnsupported: return "Requires a loopback endpoint"
+        case .imagesDisabled: return "Image input not enabled"
+        case .unsupported: return "Unsupported configuration"
+        case .builtIn: return "Built-in rules"
+        case .scripted: return "Scripted"
+        case .unknown: return "Not reported"
+        }
+    }
+
+    var body: some View {
+        Card {
+            Text("Voice fast paths").font(Sky.strong).foregroundStyle(Sky.ink)
+                .accessibilityAddTraits(.isHeader)
+            SettingRow(title: "Local speech", note: speech.model) {
+                Text(speech.status).foregroundStyle(Sky.ink2)
+            }
+            Hairline()
+            shortcutRow("Wake shortcuts", trigger: .wakePhrase, supported: state.session?.supportsWakeShortcutPreview == true)
+            Hairline()
+            shortcutRow("Hold to Talk shortcuts", trigger: .holdToTalk, supported: state.session?.supportsHeldShortcutPreview == true)
+            Hairline()
+            if connected, let models = state.modelConfiguration {
+                modelRow("OpenDive speech timing", note: "Optional readiness check for Hold to Talk.", status: models.timing)
+                Hairline()
+                modelRow("Vision decision", note: "Optional screenshot questions for a loopback server.", status: models.vision)
+                Hairline()
+                modelRow("Text decisions", note: "Small routing and risk questions.", status: models.textDecider)
+                Hairline()
+                modelRow("Planner", note: "Used when a task needs a generated plan.", status: models.planner)
+                Hairline()
+                Text("Configuration only. Loopback means on the brain’s host, not proof of offline inference. See Model Logs for actual calls. Exact shortcuts can run without a planner.")
+                    .font(Sky.small).foregroundStyle(Sky.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                RowLabel(title: "Model configuration",
+                         note: connected ? "The connected brain didn’t report configuration details. See Model Logs for actual calls."
+                                         : "Connect to a brain to see its configuration.")
+            }
         }
     }
 }

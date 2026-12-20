@@ -86,6 +86,8 @@ struct NoteView: View {
     let note: NoteLayout.Note  // screen-local
     let color: OverlayColor
     @State private var shown = false
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.displayScale) private var scale
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous)
@@ -95,13 +97,17 @@ struct NoteView: View {
                 p.addLine(to: note.to)
             }.stroke(color.color, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
             Text(text).font(Sky.strong).foregroundStyle(Sky.noteInk)
+                .tracking(-0.1)
                 .lineLimit(NoteLayout.maxLines)
                 .padding(.horizontal, NoteLayout.padding.width)
                 .frame(width: note.frame.width, height: note.frame.height, alignment: .leading)
                 .background(shape.fill(Sky.notePanel))
-                .overlay(alignment: .leading) { Rectangle().fill(color.color).frame(width: 3) }
+                .overlay(alignment: .leading) { Rectangle().fill(color.color).frame(width: 2) }
                 .clipShape(shape)
-                .shadow(color: .black.opacity(0.22), radius: 8, y: 2)
+                .overlay {
+                    shape.strokeBorder(Sky.noteInk.opacity(contrast == .increased ? 0.45 : 0.14), lineWidth: 1 / scale)
+                }
+                .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
                 .position(x: note.frame.midX, y: note.frame.midY)
         }
         .opacity(shown ? 1 : 0)

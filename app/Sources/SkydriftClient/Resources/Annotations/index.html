@@ -10,15 +10,16 @@
     svg { inset: 0; }
     .label, .reply {
       box-sizing: border-box;
-      background: #15171d;
-      color: #f1f3f7;
+      background: #111113;
+      color: #f5f5f5;
       border: 1px solid rgb(255 255 255 / 14%);
       font: 13px/16px -apple-system, sans-serif;
+      letter-spacing: -0.1px;
       overflow: hidden;
     }
-    .label { border-radius: 7px; padding: 5px 9px; font-weight: 600; box-shadow: 0 2px 6px #0004; }
+    .label { border-radius: 7px; padding: 5px 9px; font-weight: 600; box-shadow: 0 2px 6px rgb(0 0 0 / 22%); }
     .reply-area { display: flex; flex-direction: column; }
-    .reply { border-radius: 12px; padding: 11px 15px; line-height: 19px; box-shadow: 0 5px 14px #0005; }
+    .reply { border-radius: 12px; padding: 11px 15px; line-height: 19px; box-shadow: 0 4px 12px rgb(0 0 0 / 24%); }
     .label span, .reply span { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
     .label span { -webkit-line-clamp: 2; }
     .reply span { -webkit-line-clamp: 14; white-space: pre-wrap; }
@@ -26,7 +27,7 @@
       .label, .reply { border-color: rgb(255 255 255 / 45%); }
     }
   </style>
-  <title>Skydrift annotations</title>
+  <title>OpenSkyDrive annotations</title>
 </head>
 <body><div id="annotations"></div><script src="renderer.js"></script></body>
 </html>
