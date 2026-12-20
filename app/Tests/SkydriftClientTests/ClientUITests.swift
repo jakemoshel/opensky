@@ -298,6 +298,25 @@ import Testing
         }
     }
 
+    @Test func voiceModelDirectoryRecoversFromADanglingLinkAndPreservesAWorkingLink() throws {
+        let files = FileManager.default
+        let parent = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: parent, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: parent) }
+        let oldCache = parent.appendingPathComponent("old-cache")
+        let models = parent.appendingPathComponent("models")
+        try files.createDirectory(at: oldCache, withIntermediateDirectories: false)
+        try files.createSymbolicLink(at: models, withDestinationURL: oldCache)
+
+        try FluidVoice.prepareModelDirectory(models)
+        #expect(try files.destinationOfSymbolicLink(atPath: models.path) == oldCache.path)
+
+        try files.removeItem(at: oldCache)
+        try FluidVoice.prepareModelDirectory(models)
+        try files.createDirectory(at: models.appendingPathComponent("test-model"), withIntermediateDirectories: false)
+        #expect(!files.fileExists(atPath: oldCache.path))
+    }
+
     @Test func theVoiceModelIsFoundWhereItIsKept() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("voice-test-\(UUID().uuidString)")
         #expect(!ParakeetVoiceEngine.onDisk(.unified, in: folder))

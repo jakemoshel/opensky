@@ -217,6 +217,8 @@ def test_prose_with_dots_never_parsed_as_url():
     ("open the Notes app", "Notes"),
     ("open Safari application", "Safari"),
     ("open up my Notes app", "Notes"),
+    ("open iMessage", "Messages"),
+    ("open my texts", "Messages"),
     ("switch over to Text Edit", "Text Edit"),
 ])
 def test_tier0_open_app_browser_suffix_and_aliases(utterance, expected_app):

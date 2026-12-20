@@ -131,6 +131,9 @@ APP_ALIASES: dict[str, str] = {
     **BROWSER_ALIASES,
     "vscode": "Visual Studio Code",
     "vs code": "Visual Studio Code",
+    "imessage": "Messages",
+    "my imessages": "Messages",
+    "my texts": "Messages",
 }
 
 WELL_KNOWN_SITES: dict[str, str] = {

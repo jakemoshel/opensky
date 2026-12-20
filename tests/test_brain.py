@@ -6,6 +6,7 @@ from skydrift.brain import Brain, BrainConfig, timing_table
 from skydrift.capture.ring import FrameRing
 from skydrift.clock import SessionClock
 from skydrift.decide.fake import FakeDecider
+from skydrift.providers import DisabledPlanner
 from skydrift.providers.fake import FakeProvider
 from skydrift.safety.gate import SafetyGate
 from skydrift.safety.killswitch import KillSwitch
@@ -34,6 +35,16 @@ def make(script, decider=None, delay=0.0, **cfg):
         printer=lambda msg: None,
     )
     return brain, provider, backend, decider
+
+
+def test_disabled_planner_stops_without_calling_the_screen_verifier():
+    brain, _, backend, _ = make("", decider=FakeDecider({"step_done": 0.08}))
+    brain.provider = DisabledPlanner()
+    result = asyncio.run(brain.run("What are my messages?"))
+    assert result.status == "error"
+    assert "Cloud backup is off" in result.error
+    assert result.turns == 0 and result.commands == 0
+    assert not backend.posted
 
 
 def test_commands_dispatch_while_model_is_still_streaming():
