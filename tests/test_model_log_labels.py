@@ -1,4 +1,5 @@
 """Model-call display labels must never be endpoints."""
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -41,3 +42,21 @@ def test_other_metadata_labels_redact_embedded_urls_but_not_model_ids(name, labe
     assert [row["model"] for row in rows] == [label, label]
     assert [row["location"] for row in rows] == ["cloud", "cloud"]
     assert "private-password" not in json.dumps(rows)
+
+def test_cancelled_before_producer_starts_does_not_reuse_previous_http_usage():
+    backend = SimpleNamespace(name="ollama:test", base_url="http://127.0.0.1:11434/v1")
+    backend.timing = SimpleNamespace(input_tokens=123, request_start=1, first_token_at=1.25)
+    rows = []
+
+    def log(kind, **fields):
+        rows.append({"type": kind, **fields})
+
+    with pytest.raises(asyncio.CancelledError):
+        with model_call(log, backend, "plan", fresh_timing=True):
+            raise asyncio.CancelledError
+    row = rows[-1]
+    assert row["outcome"] == "cancelled" and "input_tokens" not in row and "ttft_ms" not in row
+
+    with model_call(log, backend, "plan", fresh_timing=True):
+        backend.timing = SimpleNamespace(input_tokens=7, request_start=3, first_token_at=3.1)
+    assert rows[-1]["input_tokens"] == 7 and rows[-1]["ttft_ms"] == 100.0

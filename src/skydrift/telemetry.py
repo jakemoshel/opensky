@@ -39,7 +39,8 @@ def _model_label(name: str) -> str:
 
 
 @contextmanager
-def model_call(log, model, operation: str, *, base_url: str = "", image_count: int | None = None):
+def model_call(log, model, operation: str, *, base_url: str = "", image_count: int | None = None,
+               fresh_timing: bool = False):
     """Record only call metadata in the local session log."""
     from .providers._http import is_loopback
 
@@ -51,6 +52,7 @@ def model_call(log, model, operation: str, *, base_url: str = "", image_count: i
     if image_count is not None:
         fields["images"] = image_count
     start = time.perf_counter()
+    previous_timing = getattr(model, "timing", None) if fresh_timing else None
     log("model_call_started", **fields)
     outcome = "ok"
     result = ModelCallResult()
@@ -64,6 +66,10 @@ def model_call(log, model, operation: str, *, base_url: str = "", image_count: i
         raise
     finally:
         timing = getattr(model, "timing", None)
+        if fresh_timing and timing is previous_timing:
+            # A stopped background HTTP task may not have started executing
+            # its generator. Do not charge this call for a previous turn.
+            timing = None
         usage = {}
         for key in ("input_tokens", "cached_input_tokens", "output_tokens"):
             if (value := getattr(timing, key, None)) is not None:

@@ -483,7 +483,8 @@ class Brain:
         retires = vars(type(provider)).get("planner_stream_retirable") is True
         retirement = self.planner_stream_retirement if operation == "plan" and retires else None
         transport = retirement.stream(provider, open_stream) if retirement is not None else open_stream()
-        with model_call(self._log, provider, operation, image_count=len(images)):
+        with model_call(self._log, provider, operation, image_count=len(images),
+                        fresh_timing=retirement is not None):
             async with aclosing(transport) as stream:
                 async for chunk in stream:
                     yield chunk
