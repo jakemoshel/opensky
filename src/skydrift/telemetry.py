@@ -29,6 +29,15 @@ class ModelCallResult:
     fallback_reason: FallbackReason | None = None
 
 
+def _model_label(name: str) -> str:
+    """System One's adapter identity is an address, not a model label."""
+    if name.partition(":")[0].casefold() in {"systemone", "opendecider"}:
+        return "System One"
+    # Other adapters accept configurable model IDs. Never log an embedded URL;
+    # a repository-style ID such as vendor/org/model is not an address.
+    return "Model endpoint" if "://" in name else name
+
+
 @contextmanager
 def model_call(log, model, operation: str, *, base_url: str = "", image_count: int | None = None):
     """Record only call metadata in the local session log."""
@@ -38,7 +47,7 @@ def model_call(log, model, operation: str, *, base_url: str = "", image_count: i
     endpoint = base_url or getattr(model, "base_url", "")
     local = name in {"local", "speech-transcriber"} or name.split(":")[0] == "fake" or is_loopback(endpoint)
     call = uuid.uuid4().hex[:12]
-    fields = {"call_id": call, "model": name, "operation": operation, "location": "local" if local else "cloud"}
+    fields = {"call_id": call, "model": _model_label(name), "operation": operation, "location": "local" if local else "cloud"}
     if image_count is not None:
         fields["images"] = image_count
     start = time.perf_counter()

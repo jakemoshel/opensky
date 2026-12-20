@@ -92,6 +92,13 @@ public enum ModelCallLog {
         .prefix(100).map(\.entry)
     }
 
+    /// Older session logs may have saved an adapter's URL as its model name.
+    private static func displayModel(_ name: String) -> String {
+        let namespace = name.prefix { $0 != ":" }.lowercased()
+        if namespace == "systemone" || namespace == "opendecider" { return "System One" }
+        return name.contains("://") ? "Model endpoint" : name
+    }
+
     private static func read(_ url: URL) throws -> [Entry] {
         let handle: FileHandle
         do {
@@ -123,7 +130,7 @@ public enum ModelCallLog {
             let id = session + "/" + (row.call_id ?? "\(row.t)/\(row.operation)")
             guard seen.insert(id).inserted else { return nil }
             return Entry(id: id, date: epoch.map { Date(timeIntervalSince1970: $0 + row.t) },
-                         location: row.location, model: row.model, operation: row.operation, outcome: row.outcome,
+                         location: row.location, model: displayModel(row.model), operation: row.operation, outcome: row.outcome,
                          fallbackReason: row.outcome == "fallback" ? row.reason.flatMap(FallbackReason.init(rawValue:)) : nil,
                          milliseconds: row.ms, firstTokenMilliseconds: row.ttft_ms, inputTokens: row.input_tokens,
                          outputTokens: row.output_tokens, cachedInputTokens: row.cached_input_tokens, images: row.images)

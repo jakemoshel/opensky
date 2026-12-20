@@ -46,6 +46,26 @@ struct ModelCallLogTests {
         #expect(rows.last?.fallbackReason?.title == "Low confidence")
     }
 
+    @Test func oldEndpointLabelsAreHiddenWithoutChangingSlashModelIdentifiers() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let data = """
+        {"type":"session","at":1700000000.0}
+        {"type":"model_call_started","t":1,"call_id":"a","location":"local","model":"systemone:http://localhost:8000/private-route","operation":"decision"}
+        {"type":"model_call","t":2,"call_id":"a","location":"local","model":"systemone:http://localhost:8000/private-route","operation":"decision","outcome":"ok"}
+        {"type":"model_call","t":3,"call_id":"b","location":"cloud","model":"openai-compatible:https://user:private-password@example.invalid/private-route","operation":"plan","outcome":"ok"}
+        {"type":"model_call","t":4,"call_id":"c","location":"cloud","model":"openrouter:google/gemini-3.1","operation":"plan","outcome":"ok"}
+        {"type":"model_call_started","t":5,"call_id":"d","location":"cloud","model":"opendecider:https://example.invalid/private-route","operation":"decision"}
+        """
+        try data.write(to: directory.appendingPathComponent("s_a.jsonl"), atomically: true, encoding: .utf8)
+
+        let rows = try ModelCallLog.recent(in: directory)
+
+        #expect(rows.map(\.model) == ["System One", "openrouter:google/gemini-3.1", "Model endpoint", "System One"])
+        #expect(rows.map(\.location) == [.cloud, .cloud, .cloud, .local])
+    }
+
     @Test func missingDirectoryIsAnEmptyLog() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         #expect(try ModelCallLog.recent(in: url).isEmpty)
