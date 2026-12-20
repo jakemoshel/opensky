@@ -3,6 +3,13 @@ import Testing
 @testable import SkydriftClient
 
 @Suite struct LatestCaptureQueueTests {
+    @Test func nativeCaptureOptInLeavesOtherClientCapabilitiesUnchanged() {
+        let legacy = SessionCreate(displays: [], mode: .background, inputBackend: "pid-events")
+        #expect(legacy.capabilities?.contains("paired_frame_meta") == false)
+        #expect(ClientSession.sessionCapabilities.contains("paired_frame_meta"))
+        #expect(ClientSession.sessionCapabilities.contains("stop_barrier"))
+    }
+
     @Test func keepsOnlyTheNewestCaptureWhileAFrameIsBeingSent() {
         var queue = LatestCaptureQueue<Int>()
         let first = queue.offer(1)

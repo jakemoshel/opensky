@@ -256,6 +256,10 @@ public final class ClientSession {
         }
     }
 
+    // Only this native sender promises the ordered image and metadata pair.
+    // Keep the generic SessionCreate contract compatible with other clients.
+    static let sessionCapabilities = Skydrift.capabilities + ["paired_frame_meta"]
+
     func opened() {
         spokenCorrection = nil
         deliberateSpeech = nil
@@ -268,7 +272,8 @@ public final class ClientSession {
         captureSends.reset()
         captureSendEpoch = UUID()
         let displays = Displays.all().map(Displays.info)
-        let create = SessionCreate(displays: displays, mode: config.mode, inputBackend: executor.inputBackend, targetApp: config.targetApp)
+        let create = SessionCreate(displays: displays, mode: config.mode, inputBackend: executor.inputBackend,
+                                   targetApp: config.targetApp, capabilities: Self.sessionCapabilities)
         var data = (try? JSONValue.from(create)) ?? [:]
         if case .object(var o) = data {
             o["drive_consent"] = .bool(config.driveConsent)
