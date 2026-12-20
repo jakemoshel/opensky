@@ -26,19 +26,13 @@ struct SettingsView: View {
     var openHistory: () -> Void = {}
 
     var body: some View {
-        VStack(spacing: 0) {
-            Picker("Settings", selection: $state.settingsPane) {
-                ForEach(Pane.allCases) { pane in
-                    Text(pane == .logs ? "Activity" : pane.rawValue).tag(pane)
-                }
-            }
-            .pickerStyle(.segmented).labelsHidden().padding(16)
-            Hairline()
+        HStack(spacing: 6) {
+            SettingsSidebar(pane: $state.settingsPane, openHistory: openHistory)
+
             VStack(alignment: .leading, spacing: 0) {
-                Text(state.settingsPane == .logs ? "Task activity" : state.settingsPane.rawValue)
-                    .font(.system(size: 23, weight: .semibold))
-                    .foregroundStyle(Sky.ink).accessibilityAddTraits(.isHeader)
-                    .padding(.horizontal, 20).padding(.top, 16)
+                WorkspaceBreadcrumb(section: "Settings", title: state.settingsPane.rawValue, symbol: state.settingsPane.symbol)
+                Hairline()
+
                 ScrollView {
                     VStack(spacing: Sky.Space.m) {
                         switch state.settingsPane {
@@ -50,14 +44,14 @@ struct SettingsView: View {
                         case .system: SystemPane(state: state)
                         }
                     }
-                    .padding(.horizontal, Sky.Space.l + Sky.Space.xs)
-                    .padding(.vertical, Sky.Space.m)
+                    .padding(Sky.Space.l)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Sky.panel)
+            .overlayPanel()
         }
-        .background(Sky.raised)
+        .padding([.top, .trailing, .bottom], 6)
+        .background { Sky.panel.ignoresSafeArea() }
         .font(Sky.body)
         .tint(Sky.live)
         .buttonStyle(SkyButton())
@@ -67,6 +61,46 @@ struct SettingsView: View {
             state.refreshAccount()
         }
         .onDisappear { state.permissions.unwatch() }
+    }
+}
+
+/// The list of panes. Drawn here because the system's selection takes the
+/// accent color of the Mac.
+private struct SettingsSidebar: View {
+    @Binding var pane: SettingsView.Pane
+    let openHistory: () -> Void
+
+    var body: some View {
+        VStack(spacing: 4) {
+            OverlayMark(size: 24)
+                .accessibilityHidden(true)
+                .frame(width: 48, height: 48)
+
+            ForEach(SettingsView.Pane.allCases) { item in
+                if item == .overlay {
+                    WorkspaceRailItem(symbol: "clock.arrow.circlepath", title: "Activity", selected: false, action: openHistory)
+                }
+                WorkspaceRailItem(symbol: item.symbol, title: item.rawValue, selected: item == pane) {
+                    pane = item
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(width: 48)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Settings panes")
+        .focusable()
+        .onMoveCommand(perform: move)
+    }
+
+    private func move(_ direction: MoveCommandDirection) {
+        let all = SettingsView.Pane.allCases
+        guard let i = all.firstIndex(of: pane) else { return }
+        switch direction {
+        case .up: pane = all[max(0, i - 1)]
+        case .down: pane = all[min(all.count - 1, i + 1)]
+        default: break
+        }
     }
 }
 
@@ -97,7 +131,7 @@ struct SettingRow<Control: View>: View {
             Spacer(minLength: 0)
             control
         }
-        .frame(minHeight: 26)
+        .frame(minHeight: 32)
     }
 }
 
@@ -107,10 +141,9 @@ private struct Card<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) { content }
-            .padding(.horizontal, Sky.Space.l)
-            .padding(.vertical, Sky.Space.m)
+            .padding(Sky.Space.m)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .skyCard()
+            .overlayPanel()
     }
 }
 
@@ -141,7 +174,7 @@ private struct GeneralPane: View {
                 .padding(.vertical, 6)
                 .padding(.horizontal, 3)
                 .frame(height: 112)
-                .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.quiet) }
+                .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.composer) }
                 .accessibilityLabel("Custom instructions")
         }
         Card {
@@ -207,7 +240,7 @@ private struct VoicePane: View {
                     .padding(.horizontal, 3)
             }
             .frame(height: 92)
-            .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.quiet) }
+            .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.composer) }
             .accessibilityLabel("Custom words")
         }
     }

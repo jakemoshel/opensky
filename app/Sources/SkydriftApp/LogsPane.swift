@@ -23,7 +23,11 @@ struct LogsPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) {
-            HStack {
+            Text("On-device records of local and cloud model calls.")
+                .font(Sky.small)
+                .foregroundStyle(Sky.ink2)
+
+            HStack(spacing: Sky.Space.s) {
                 SkySegments("Model location", selection: $location,
                             options: [(nil, "All"), (.local, "Local"), (.cloud, "Cloud")])
                 Spacer()
@@ -34,7 +38,13 @@ struct LogsPane: View {
             if failed {
                 message("Model logs are unavailable", "OpenSkyDrive will retry while this view is open.", "exclamationmark.circle")
             } else if !loaded {
-                ProgressView().controlSize(.small).accessibilityLabel("Loading activity")
+                HStack(spacing: Sky.Space.s) {
+                    WorkingOrbView(size: 12)
+                    Text("Loading activity").font(Sky.body).foregroundStyle(Sky.ink2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(Sky.Space.m)
+                .overlayPanel()
             } else if visible.isEmpty {
                 message("No \(location.map { $0.rawValue + " " } ?? "")activity",
                         "Run a task to see its steps.", "list.bullet.rectangle")
@@ -43,17 +53,19 @@ struct LogsPane: View {
                     ForEach(groups) { group in
                         VStack(alignment: .leading, spacing: 0) {
                             HStack {
-                                Text(group.title).font(Sky.strong)
+                                Text(group.title).font(Sky.strong).foregroundStyle(Sky.ink)
+                                    .accessibilityAddTraits(.isHeader)
                                 Spacer()
                                 Text(group.route).font(Sky.small).foregroundStyle(Sky.ink2)
+                                    .multilineTextAlignment(.trailing)
                             }
-                            .padding(12).background(Sky.quiet)
+                            .padding(Sky.Space.m).background(Sky.composer)
                             ForEach(group.calls.filter { location == nil || $0.location == location }) { entry in
                                 Hairline()
                                 ModelCallRow(entry: entry)
                             }
                         }
-                        .skyCard()
+                        .overlayPanel()
                     }
                 }
             }
@@ -89,7 +101,7 @@ struct LogsPane: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Sky.Space.l)
-        .skyCard()
+        .overlayPanel()
     }
 }
 
@@ -99,8 +111,8 @@ private struct TaskTrace: Identifiable {
 
     var title: String {
         guard let number = calls.first?.requestNumber else { return "Other activity" }
-        let start = calls.first?.date?.formatted(date: .omitted, time: .standard) ?? ""
-        return "Task \(number) · \(start)"
+        let start = calls.first?.date.map { " · " + $0.formatted(date: .omitted, time: .standard) } ?? ""
+        return "Task \(number)\(start)"
     }
 
     var route: String {
@@ -136,13 +148,26 @@ private struct ModelCallRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.xs) {
             HStack(spacing: Sky.Space.s) {
-                Image(systemName: status.icon).foregroundStyle(status.color)
-                    .frame(width: 16).accessibilityHidden(true)
+                Group {
+                    if entry.outcome == nil {
+                        WorkingOrbView(size: 12)
+                    } else {
+                        Image(systemName: status.icon)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(status.color)
+                    }
+                }
+                .frame(width: 24, height: 24)
+                .background { Circle().fill(Sky.quiet) }
+                .accessibilityHidden(true)
                 Text(entry.model).font(Sky.strong).foregroundStyle(Sky.ink).lineLimit(1)
                     .truncationMode(.middle).help(entry.model)
                 Spacer(minLength: Sky.Space.xs)
                 Label(entry.location.title, systemImage: entry.location == .local ? "desktopcomputer" : "cloud")
                     .font(Sky.small).foregroundStyle(Sky.ink2).fixedSize()
+                    .padding(.horizontal, Sky.Space.s)
+                    .padding(.vertical, Sky.Space.xs)
+                    .background { Capsule().fill(Sky.composer) }
                 Text(entry.milliseconds.map { "\($0.formatted(.number.precision(.fractionLength(0)))) ms" } ?? "—")
                     .font(Sky.data).foregroundStyle(Sky.ink).frame(minWidth: 59, alignment: .trailing)
             }

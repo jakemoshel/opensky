@@ -218,14 +218,12 @@ enum AppWindow: String {
         let w = NSWindow(contentViewController: NSHostingController(rootView: view))
         w.styleMask = [.titled, .closable]
         w.title = title
-        if self != .history {
-            // The title bar takes the color of the page.
-            w.titlebarAppearsTransparent = true
-            w.backgroundColor = NSColor(Sky.panel)
-        }
+        // Native window chrome follows the same light/dark rail as the SwiftUI workspace.
+        w.titlebarAppearsTransparent = true
+        w.backgroundColor = NSColor(Sky.panel)
         if self == .settings {
-            // The sidebar runs up to the window buttons; the pane draws its own title.
-            w.styleMask.formUnion([.miniaturizable, .resizable, .fullSizeContentView])
+            // Keep the rail below the native traffic lights. The pane draws its own title.
+            w.styleMask.formUnion([.miniaturizable, .resizable])
             w.titleVisibility = .hidden
             w.setContentSize(SettingsView.size)
         }
