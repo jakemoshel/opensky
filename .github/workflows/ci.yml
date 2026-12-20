@@ -62,7 +62,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
-          path: voice-ui-qa
+          path: "voice-ui-qa : combined fixture"
           persist-credentials: false
       - name: Fetch the pinned UI head without persisting credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -72,7 +72,7 @@ jobs:
           path: pinned-ui-source
           persist-credentials: false
       - name: Combine the trees only in the disposable checkout
-        working-directory: voice-ui-qa
+        working-directory: "voice-ui-qa : combined fixture"
         shell: bash
         run: |
           base=$(git rev-parse HEAD)
@@ -87,15 +87,15 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install integrated debug app
-        working-directory: voice-ui-qa
+        working-directory: "voice-ui-qa : combined fixture"
         env:
           SKYDRIFT_SIGN_ID: "-"
         run: scripts/install.sh --debug
       - name: Run integrated Swift tests
-        working-directory: voice-ui-qa
+        working-directory: "voice-ui-qa : combined fixture"
         run: app/scripts/test.sh
-      - name: Render eight synthetic Settings fixtures
-        working-directory: voice-ui-qa
+      - name: Render ten synthetic Settings fixtures
+        working-directory: "voice-ui-qa : combined fixture"
         shell: bash
         timeout-minutes: 4
         run: |
@@ -103,7 +103,7 @@ jobs:
           mkdir -p "$output"
           app="app/build/OpenSkyDrive.app/Contents/MacOS/OpenSkyDrive"
           test -x "$app"
-          for pane in voice overlay system logs; do
+          for pane in voice models overlay system logs; do
             for theme in light dark; do
               fixture="$output/settings-$pane-$theme.png"
               "$app" --shot "settings-$pane" --theme "$theme" --png "$fixture"
@@ -111,7 +111,7 @@ jobs:
             done
           done
           count=$(find "$output" -type f -name '*.png' | wc -l | tr -d '[:space:]')
-          test "$count" -eq 8
+          test "$count" -eq 10
       - name: Upload synthetic integration fixtures
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
