@@ -63,4 +63,6 @@ Follow [Install or update OpenSkyDrive](docs/install-update.md) for the user’s
 
 ## Development checks
 
+For code changes, follow [How to Contribute](coding-agents.md).
+
 Run `make test-python` and `app/scripts/test.sh`. Follow [DESIGN.md](DESIGN.md) and keep JSON Render output inside the existing TypeScript catalog. Keep routing and timing in the established task and action entry points. For early execution, verify wait and ready decisions, cancellation, stale-frame rejection and no duplicate drawing on the final transcript. Preserve safety checks. Keep model weights, user settings, captures, keys and transcripts out of Git.

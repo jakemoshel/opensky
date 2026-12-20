@@ -1,5 +1,7 @@
 # Contributing
 
+Start with [How to Contribute](coding-agents.md) for a walkthrough from finding an issue to opening a pull request, with guidance for people and coding agents.
+
 Thanks for helping. A few rules keep this project safe to run on people's machines.
 
 ## Setup
