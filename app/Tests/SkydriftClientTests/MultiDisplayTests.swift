@@ -355,9 +355,21 @@ import Testing
     @Test func openAppStillSucceedsWithoutAWindow() {
         let running = open { _, _ in nil }
         #expect(running.out.ok && running.out.observed == ["app": "Notes", "window_visible": "false"])
-        #expect((1.5..<1.6).contains(running.waited) && running.restored.count == 1)
+        #expect((0.9...0.901).contains(running.waited) && running.restored.count == 1)
         let launched = open(wasRunning: false) { _, _ in nil }
-        #expect(launched.out.ok && (3.0..<3.1).contains(launched.waited))
+        #expect(launched.out.ok && (1.0...1.001).contains(launched.waited))
+        #expect(launched.out.observed == ["app": "Notes", "window_visible": "false"])
+        #expect(launched.ex.targetPID(at: nil) == 4242)
+    }
+
+    @Test func coldLaunchReportsDisplayOnlyWhenWindowAppearsInTime() {
+        let justInTime = open(wasRunning: false) { t, _ in t >= 0.94 ? leftHalfOfD3 : nil }
+        #expect(justInTime.out.observed == ["app": "Notes", "window_visible": "true", "display": "9003"])
+        #expect(justInTime.waited < 1.0)
+
+        let stillLaunching = open(wasRunning: false) { t, _ in t >= 1.05 ? leftHalfOfD3 : nil }
+        #expect(stillLaunching.out.ok && stillLaunching.out.observed == ["app": "Notes", "window_visible": "false"])
+        #expect(stillLaunching.waited <= 1.001)
     }
 
     @Test func openAppStopsWaitingWhenCancelled() {
@@ -383,6 +395,24 @@ import Testing
     }
 
     // MARK: open_url
+
+    @Test func openingURLDoesNotBlockOnAnUnconfirmedWindow() {
+        let ex = Executor(mode: .background, poster: RecordingPoster())
+        let browserURL = URL(fileURLWithPath: "/Applications/Safari.app")
+        var now = 0.0
+        ex.installedApps = { [.init(name: "Safari", url: browserURL)] }
+        ex.isRunning = { _ in false }
+        ex.openURLInApp = { _, _ in .success(5050) }
+        ex.frontWindow = { _ in nil }
+        ex.unminimize = { _ in }
+        ex.uptime = { now }
+        ex.pause = { now += $0 }
+
+        let result = ex.execute(.openURL(url: "https://example.com", app: "Safari"), mapping: nil)
+        #expect(result.ok && (1.0...1.001).contains(now))
+        #expect(result.observed == ["app": "Safari", "url": "https://example.com", "window_visible": "false"])
+        #expect(ex.targetPID(at: nil) == 5050)
+    }
 
     @Test func openURLUsesExplicitBoundOrDefaultBrowserAndReportsDisplay() {
         let chromeURL = URL(fileURLWithPath: "/Applications/Google Chrome.app")

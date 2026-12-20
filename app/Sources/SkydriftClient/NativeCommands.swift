@@ -265,10 +265,12 @@ extension Executor {
         }
     }
 
-    /// Longest wait for a window of an app that was already running, seconds.
-    static let runningAppWait = 1.5
-    /// The same for an app this command launched.
-    static let launchedAppWait = 3.0
+    /// Window polling happens before the command is acknowledged. Give the
+    /// process a short head start without holding the input queue through a
+    /// long startup. A launch can succeed without a window; subsequent
+    /// commands still use the normal capture and target checks.
+    static let runningAppWait = 0.9
+    static let launchedAppWait = 1.0
     static let windowPoll = 0.05
     /// Without a window for this long, look for a minimized one.
     static let minimizedAfter = 0.5
@@ -277,16 +279,17 @@ extension Executor {
     /// its window does. Nil when none shows up in time or on a cancel.
     private func waitForWindow(of pid: pid_t, limit: Double) -> CGRect? {
         let start = uptime()
+        let deadline = start + limit
         var looked = false
         while !cancelled {
             if let window = frontWindow(pid) { return window }
-            let waited = uptime() - start
-            guard waited < limit else { return nil }
-            if !looked, waited >= Self.minimizedAfter {
+            let now = uptime()
+            guard now < deadline else { return nil }
+            if !looked, now - start >= Self.minimizedAfter {
                 looked = true
                 unminimize(pid)
             } else {
-                pause(Self.windowPoll)
+                pause(min(Self.windowPoll, deadline - now))
             }
         }
         return nil
