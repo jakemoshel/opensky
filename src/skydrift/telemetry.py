@@ -9,14 +9,24 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager
+from dataclasses import dataclass
 import json
 import os
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from .clock import SessionClock
+
+
+FallbackReason = Literal["no_answer", "no_match", "low_confidence", "timed_out", "unavailable"]
+
+
+@dataclass
+class ModelCallResult:
+    # Constrained codes only; don't include inputs, provider errors, or raw answers.
+    fallback_reason: FallbackReason | None = None
 
 
 @contextmanager
@@ -34,8 +44,9 @@ def model_call(log, model, operation: str, *, base_url: str = "", image_count: i
     start = time.perf_counter()
     log("model_call_started", **fields)
     outcome = "ok"
+    result = ModelCallResult()
     try:
-        yield
+        yield result
     except (asyncio.CancelledError, GeneratorExit):
         outcome = "cancelled"
         raise
@@ -50,7 +61,12 @@ def model_call(log, model, operation: str, *, base_url: str = "", image_count: i
                 usage[key] = value
         if token := getattr(timing, "first_token_at", None):
             usage["ttft_ms"] = round((token - timing.request_start) * 1000, 1)
-        log("model_call", **fields, **usage, outcome=outcome, ms=round((time.perf_counter() - start) * 1000, 1))
+        resolution = {}
+        if outcome == "ok" and result.fallback_reason is not None:
+            outcome = "fallback"
+            resolution["reason"] = result.fallback_reason
+        log("model_call", **fields, **usage, **resolution,
+            outcome=outcome, ms=round((time.perf_counter() - start) * 1000, 1))
 
 
 class Telemetry:

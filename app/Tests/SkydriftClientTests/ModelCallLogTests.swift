@@ -28,6 +28,24 @@ struct ModelCallLogTests {
         #expect(rows[1].date == Date(timeIntervalSince1970: 1_700_000_002))
     }
 
+    @Test func readsKnownFallbackReasonsWithoutDisplayingRawText() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let data = """
+        {"type":"session","at":1700000000.0}
+        {"type":"model_call_started","t":1,"call_id":"a","location":"local","model":"Vision decider","operation":"screen_target"}
+        {"type":"model_call","t":2,"call_id":"a","location":"local","model":"Vision decider","operation":"screen_target","outcome":"fallback","reason":"low_confidence","images":1}
+        {"type":"model_call","t":3,"call_id":"b","location":"local","model":"Vision decider","operation":"screen_target","outcome":"fallback","reason":"raw provider error"}
+        """
+        try data.write(to: directory.appendingPathComponent("s_a.jsonl"), atomically: true, encoding: .utf8)
+        let rows = try ModelCallLog.recent(in: directory)
+        #expect(rows.count == 2)
+        #expect(rows.map(\.outcome) == ["fallback", "fallback"])
+        #expect(rows.map(\.fallbackReason) == [nil, .lowConfidence])
+        #expect(rows.last?.fallbackReason?.title == "Low confidence")
+    }
+
     @Test func missingDirectoryIsAnEmptyLog() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         #expect(try ModelCallLog.recent(in: url).isEmpty)

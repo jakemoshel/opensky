@@ -80,6 +80,7 @@ private struct ModelCallRow: View {
     private var status: (text: String, icon: String, color: Color) {
         switch entry.outcome {
         case "ok": return ("Completed", "checkmark.circle", Sky.running)
+        case "fallback": return ("Fell back", "arrow.turn.down.right", Sky.ink2)
         case "cancelled", "canceled": return ("Cancelled", "minus.circle", Sky.ink2)
         case nil: return ("Started", "clock", Sky.live)
         default: return ("Failed", "exclamationmark.circle", Sky.delete)
@@ -88,6 +89,7 @@ private struct ModelCallRow: View {
 
     private var metrics: [String] {
         [
+            entry.fallbackReason?.title,
             entry.firstTokenMilliseconds.map { "\($0.formatted(.number.precision(.fractionLength(0)))) ms first token" },
             entry.images.map { "\($0) frames" },
             entry.inputTokens.map { "\($0.formatted()) in" },
