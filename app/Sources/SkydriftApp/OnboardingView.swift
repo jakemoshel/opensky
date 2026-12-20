@@ -54,7 +54,7 @@ struct OnboardingView: View {
             if step == 0 {
                 main("Continue") { state.onboardingStep = 1 }
             } else {
-                main(state.brainChoice == BrainCatalog.local && !state.offlineModelReady ? "Set up later" : "Get started") {
+                main("Get started") {
                     state.onboarded = true
                     state.onboardingStep = 0
                     finish()

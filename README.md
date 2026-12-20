@@ -73,7 +73,7 @@ Reopen Skydrift, use the English speech model, and select **Hold to talk**. Remo
 
 ## Run offline
 
-On first launch, choose **On this Mac**. Install and open Ollama, then download the vision model from setup. Download voice recognition in the permissions step if you want to speak offline. You can finish either download later in Settings. Once downloaded, voice and screenshot requests can use local models without an API key.
+On first launch, choose **On this Mac**. Download voice recognition in the permissions step to speak offline. Supported actions run locally. You can choose a cloud backup action model in Settings.
 
 ## Use the plan you have
 
@@ -84,7 +84,7 @@ On first launch, choose **On this Mac**. Install and open Ollama, then download 
 | Claude Max, Ultra, or Team | Your monthly API credits, with an API key |
 | Google Antigravity | The Antigravity CLI uses Skydrift as its tool. One command |
 | An API key | OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, or Vercel AI Gateway |
-| None of these | A local model through [Ollama](https://ollama.com/). Nothing leaves your Mac |
+| On this Mac | Supported local actions without a cloud backup |
 
 To connect your own agent, run its line from this folder:
 

@@ -222,7 +222,7 @@ private struct ModelsPane: View {
 
     var body: some View {
         Card {
-            SettingRow(title: "Service", note: "Starts on this Mac each time you launch.") {
+            SettingRow(title: "Backup action model", note: "Used when a request needs more than local actions can handle.") {
                 SkyMenu("Service", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) }),
                         options: BrainCatalog.all.map { ($0.id, $0.name) })
             }
@@ -237,7 +237,7 @@ private struct ModelsPane: View {
                     }
                 }
             } else {
-                if state.brainChoice.id != "ollama", !state.brainChoice.scripted {
+                if state.brainChoice != BrainCatalog.local, !state.brainChoice.scripted {
                     SettingRow(title: "Model") {
                         TextField("Model", text: $model, prompt: Text(state.brainChoice.defaultModel))
                             .onSubmit { state.pick(model: model, for: state.brainChoice) }

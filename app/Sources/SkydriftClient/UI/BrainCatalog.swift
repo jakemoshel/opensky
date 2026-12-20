@@ -22,20 +22,6 @@ public struct BrainChoice: Identifiable, Equatable, Sendable {
     }
 }
 
-/// A model installed in Ollama.
-public struct OllamaModel: Equatable, Sendable {
-    public let name: String
-    /// The brain sends screenshots, so a model without this cannot work.
-    public let readsImages: Bool
-
-    /// Ollama lists what each model can do; older versions leave that out, and
-    /// then the name has to tell.
-    public init(name: String, capabilities: [String]? = nil) {
-        self.name = name
-        readsImages = capabilities.map { $0.contains("vision") && $0.contains("completion") } ?? BrainCatalog.readsImages(name)
-    }
-}
-
 public enum BrainCatalog {
     public static let chatGPT = BrainChoice(id: "codex", name: "ChatGPT Plus", keyAccount: nil, defaultModel: "gpt-6.1-terra",
                                             hint: "Uses the plan you already pay for")
@@ -44,7 +30,7 @@ public enum BrainCatalog {
     /// API key. Max, Ultra and Team plans include monthly credits for it.
     public static let claude = choice("anthropic", name: "Claude")
 
-    public static let local = choice("ollama", name: "On this Mac")
+    public static let local = BrainChoice(id: "none", name: "On this Mac", keyAccount: nil, defaultModel: "", hint: "")
 
     /// Everything else: keys, free tiers and demo.
     public static let others: [BrainChoice] = [
@@ -74,31 +60,6 @@ public enum BrainCatalog {
 
     /// Demo would click blindly, so it only ever plans.
     public static func effectiveMode(_ mode: InputMode, brain: BrainChoice) -> InputMode { brain.scripted ? .dryRun : mode }
-
-    /// The models in a reply from Ollama's `/api/tags`.
-    public static func ollamaModels(_ tags: Data) -> [OllamaModel] {
-        let reply = try? JSONDecoder().decode(JSONValue.self, from: tags)
-        return reply?["models"]?.array?.compactMap { model in
-            guard let name = model["name"]?.string, !name.hasSuffix(":cloud"), !name.hasSuffix("-cloud"),
-                  model["remote_host"]?.string == nil else { return nil }
-            return OllamaModel(name: name, capabilities: model["capabilities"]?.array?.compactMap(\.string))
-        } ?? []
-    }
-
-    private static let visionNames = ["vl", "vision", "llava", "minicpm-v", "pixtral", "moondream", "gemma3"]
-    /// The small Gemma 3 sizes have no image input.
-    private static let textOnly = ["gemma3:1b", "gemma3:270m"]
-
-    /// True when the model's name says it reads images.
-    public static func readsImages(_ model: String) -> Bool {
-        let name = model.lowercased().split(separator: "/").last.map(String.init) ?? ""
-        return visionNames.contains(where: name.contains) && !textOnly.contains(where: name.hasPrefix)
-    }
-
-    /// The model to switch to when `current` is not installed; nil keeps it.
-    public static func ollamaReplacement(for current: String, installed: [OllamaModel]) -> String? {
-        installed.contains { $0.name == current && $0.readsImages } ? nil : installed.first(where: \.readsImages)?.name
-    }
 }
 
 /// Who answers the small questions: is this step safe, which control is meant,

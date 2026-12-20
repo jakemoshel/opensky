@@ -175,11 +175,11 @@ def doctor_fixes(perms: list[tuple[str, str, str]], key_vendors: set[str], local
                      f"{host_app}, then quit and reopen it. Shortcut: "
                      f"open 'x-apple.systempreferences:com.apple.preference.security?{pane}'")
     vendor, _ = split_spec(cfg.provider)
-    usable = bool(key_vendors) or bool(local_up) or vendor == "codex"  # codex: uses the ChatGPT sign-in
+    usable = bool(key_vendors) or bool(local_up) or vendor in {"none", "codex"}
     if not usable:
         fixes.append("No model is reachable: no API key in the environment and no local server running. Pick one: "
                      "export OPENROUTER_API_KEY=... (one key, many models), or paste a key in Skydrift.app > "
-                     "Settings > Models, or start Ollama (ollama serve). To try it with no model at all: "
+                     "Settings > Models. To try it with no model at all: "
                      "skydrift run --provider fake:demo --text hi")
     elif not _vendor_has_key(cfg, cfg.provider):
         env = KEY_ENV_FOR.get(vendor, f"the {vendor} key")

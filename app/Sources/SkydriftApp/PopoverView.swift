@@ -34,7 +34,6 @@ struct PopoverView: View {
         .buttonStyle(SkyButton())
         .fixedSize(horizontal: false, vertical: true)
         .task(id: state.brainID) {
-            if state.brainChoice == BrainCatalog.local { state.detectOllama() }
         }
     }
 
@@ -126,9 +125,6 @@ struct PopoverView: View {
         }
         if !state.permissions.granted.contains(.screen) {
             return Problem(text: "Without Screen Recording, OpenSkyDrive sees nothing.", action: "Allow") { state.permissions.allow(.screen) }
-        }
-        if state.brainChoice == BrainCatalog.local, state.checkedOllama, !state.offlineModelReady {
-            return Problem(text: "Set up a vision model for offline screen requests.", action: "Set up") { openSettings(.models) }
         }
         if case .failed(let why) = state.voice.modelState {
             return Problem(text: "Voice model: \(why)", action: "Retry") { state.voice.prepareModels() }
