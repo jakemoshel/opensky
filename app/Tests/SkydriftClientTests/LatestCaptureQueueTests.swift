@@ -40,7 +40,8 @@ import Testing
         let held = try #require(queue.pending)
         let heldChange = FrameHistory.Entry(seq: 11, ts: 0.1, changedRect: held.coalesced ? nil : held.frame)
         #expect(history.isStale(seq: 10, now: 0.2, point: (20, 20), radius: 0, pending: heldChange))
-        let sent = try #require(queue.completed())
+        let completed = queue.completed()
+        let sent = try #require(completed)
         history.record(seq: 11, ts: 0.1, changedRect: sent.coalesced ? nil : sent.frame)
         #expect(history.isStale(seq: 10, now: 0.2, point: (20, 20), radius: 0))
     }
