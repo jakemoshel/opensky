@@ -152,6 +152,15 @@ import Testing
         #expect(BrainCatalog.ollamaModels(Data("<html>".utf8)).isEmpty)
     }
 
+    @Test func missingOllamaMetadataIsNotAClaimThatTheModelCannotReadImages() {
+        let unknown = OllamaModel(name: "custom-model")
+        let inferred = OllamaModel(name: "qwen-vl")
+        let declared = OllamaModel(name: "text-checkpoint", capabilities: ["completion"])
+        #expect(unknown.reportsImageSupport == nil && !unknown.readsImages)
+        #expect(inferred.reportsImageSupport == nil && inferred.readsImages)
+        #expect(declared.reportsImageSupport == false && !declared.readsImages)
+    }
+
     @Test func onlyOllamaModelsThatReadImagesArePicked() {
         for m in ["qwen3-vl:2b", "qwen2.5vl:7b", "LLaVA:13b", "llama3.2-vision", "minicpm-v:8b", "pixtral", "moondream", "gemma3:4b", "hf.co/org/Qwen3-VL-GGUF"] {
             #expect(BrainCatalog.readsImages(m), "\(m)")

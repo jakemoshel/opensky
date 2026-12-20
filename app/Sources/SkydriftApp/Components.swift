@@ -251,8 +251,14 @@ struct BrainSetup: View {
                 SkyMenu("Model", selection: Binding(get: { state.model(for: brain) }, set: { state.pick(model: $0, for: brain) }),
                         options: models.map { ($0.name, $0.name) })
             }
+            if let chosen = models.first(where: { $0.name == state.model(for: brain) }), !chosen.readsImages {
+                Text(chosen.reportsImageSupport == false
+                     ? "The selected model reports no image support. Choose a vision model for screen actions."
+                     : "Image support is unknown for the selected model. Screen actions need a model that reads images.")
+                    .font(Sky.small).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
+            }
             if !models.contains(where: \.readsImages) {
-                Text("Skydrift needs a model that reads images. Run: ollama pull \(brain.defaultModel)")
+                Text("No installed model was identified as a vision model. Try: ollama pull \(brain.defaultModel)")
                     .font(Sky.small).foregroundStyle(Sky.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
         } else {
