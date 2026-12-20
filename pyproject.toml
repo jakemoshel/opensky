@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skydrift"
-version = "0.2.0"
+version = "0.2.1"
 description = "Open-source, model-agnostic voice-and-screen computer-use agent for macOS"
 readme = "README.md"
 license = { text = "MIT" }
@@ -51,7 +51,7 @@ dependencies = [
   "typing-extensions==4.16.0",
   "websockets==15.0.1",
   "pillow==13.0.0",
-  "mss==10.2.0",
+  "mss==10.2.1",
   "pyobjc-core==13.1; sys_platform == 'darwin'",
   "pyobjc-framework-Cocoa==13.1; sys_platform == 'darwin'",
   "pyobjc-framework-Quartz==13.1; sys_platform == 'darwin'",

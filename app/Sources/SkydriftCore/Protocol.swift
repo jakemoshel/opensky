@@ -664,8 +664,8 @@ public struct ErrorEvent: Codable, Equatable, Sendable {
 }
 
 public enum Skydrift {
-    public static let version = "0.2.0"
-    public static let clientName = "OpenSkyDrive.app/0.2"
+    public static let version = "0.2.1"
+    public static let clientName = "OpenSkyDrive.app/0.2.1"
     /// Value put in kCGEventSourceUserData on every event Skydrift posts, so the
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE
