@@ -4,7 +4,7 @@ You can help improve OpenSkyDrive by fixing a bug, adding a test, or making an i
 
 ## 1. Pick a change you can verify
 
-Check the [issues](https://github.com/jakemoshel/opensky/issues) and [pull requests](https://github.com/jakemoshel/opensky/pulls) for related work. A good first contribution has a concrete before and after. For example, “The disk-image instructions omit the command to check the download. Add the command and verify it against a published asset.”
+Check the [issues](https://github.com/jakemoshel/openskydiver/issues) and [pull requests](https://github.com/jakemoshel/openskydiver/pulls) for related work. A good first contribution has a concrete before and after. For example, “The disk-image instructions omit the command to check the download. Add the command and verify it against a published asset.”
 
 For a bug, record the version, steps to reproduce, what you expected, and what happened. Use a sample that contains no private screen content, transcripts, or credentials. Discuss new dependencies, broad redesigns, and changes to permissions or model behavior before investing in a large patch. Use [private reporting](SECURITY.md) for vulnerabilities.
 
@@ -15,7 +15,7 @@ Fork the project on GitHub if you need your own copy to push to. Clone the fork,
 ```sh
 git clone https://github.com/YOUR-USERNAME/opensky.git
 cd opensky
-git remote add upstream https://github.com/jakemoshel/opensky.git
+git remote add upstream https://github.com/jakemoshel/openskydiver.git
 git fetch upstream main
 git switch -c fix/setup-example upstream/main
 ```
@@ -48,6 +48,22 @@ git diff --check
 
 For UI changes, include light and dark screenshots with sample data when practical. For docs-only changes, check links and run the commands you modified where practical. If you lack an Apple Silicon Mac, say which checks you couldn’t run.
 
-Review your diff, commit the intended files, and push your branch to your fork. On GitHub, open a pull request against `jakemoshel/opensky` on `main`. Explain the problem, what changed, and how you verified it. Link the issue if there is one. Call out changes to install, permissions, or model setup. Keep credentials, private logs, captures, and model weights out of the patch.
+Review your diff, commit the intended files, and push your branch to your fork. On GitHub, open a pull request against `jakemoshel/openskydiver` on `main`. Explain the problem, what changed, and how you verified it. Link the issue if there is one. Call out changes to install, permissions, or model setup. Keep credentials, private logs, captures, and model weights out of the patch.
 
 Use a draft PR if you want feedback before the change is ready. After review, update the same branch and rerun the affected checks. Small, clearly verified changes make it easier for maintainers to help.
+
+## 5. Update your local checkout after the merge
+
+After GitHub merges your PR, update the local checkout you used for the work. Save any uncommitted changes before switching branches. Run these commands from the repo root with a clean working tree.
+
+```sh
+git switch main &&
+git fetch https://github.com/jakemoshel/openskydiver.git main &&
+git merge --ff-only FETCH_HEAD &&
+git merge-base --is-ancestor FETCH_HEAD HEAD &&
+git log -1 --oneline
+```
+
+Fetching the original repository directly works even when `origin` points to your fork. The fast-forward check protects local commits. If it fails because the branches diverged, preserve your work and resolve the divergence before continuing. If you keep a personal fork, you can also sync its remote `main` through GitHub’s **Sync fork** control.
+
+If you are the coding agent, complete and verify this local sync before reporting the merge done. Report the local commit or the specific blocker.
