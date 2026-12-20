@@ -2,7 +2,13 @@
 
 <img src="docs/assets/openskydiver.png" alt="OpenSkyDiver app icon" width="96" height="96">
 
-Local-first voice and screen annotations for Apple Silicon Macs. Forked from [Skydrift / OpenSkydive](https://github.com/Heman10x-NGU/skydrift-openskydive).
+**Control your Mac with your voice.**
+
+Ask OpenSkyDiver to open an app, find a control, or mark where to click. On Apple Silicon, the local voice and screen models can prepare supported actions while you speak. You can add a cloud backup for requests that need it.
+
+[Install, update, or roll back](docs/install-update.md) · [Set up local models](docs/decision-models.md#kinglet-2b-on-apple-silicon) · [Preview releases](https://github.com/jakemoshel/opensky/releases)
+
+Built on [Skydrift / OpenSkydive](https://github.com/Heman10x-NGU/skydrift-openskydive).
 
 ## Things to say
 
@@ -15,8 +21,6 @@ Local-first voice and screen annotations for Apple Silicon Macs. Forked from [Sk
 | "Show my pull requests in vLLM" | Your own pull requests open on GitHub |
 | "Tweet that I am talking to my Mac" | The post is filled in and waits for you |
 | "How do I export this as a PDF?" | It points at the right button on your screen |
-
-[Install, update, or roll back](docs/install-update.md) · [GitHub Releases](https://github.com/jakemoshel/opensky/releases)
 
 ## Install from source
 
@@ -33,12 +37,10 @@ The source build is locally signed or ad hoc signed. It is not notarized. An age
 
 For Phonon Nano, the Local Gate Model, and Kinglet vision, run `scripts/setup-local-ai.sh` and then `scripts/run-local-ai.sh`. See [local model setup](docs/decision-models.md#use-nano-and-kinglet-together). Model weights are downloaded separately under their publishers' terms.
 
-### The first run
-
 ### First run
 
 1. Choose **Allow** beside each feature you want. Accessibility enables clicks and typing. Screen Recording enables visual guidance. Microphone is optional for speaking. Approve each request in macOS and reopen the app if asked.
-2. Download voice recognition if you want to speak. Select a planner or finish and return to **Settings → Models** later. Cloud providers can receive requests and screenshots.
+2. Download voice recognition if you want to speak. Keep the default Kinglet mode or choose a backup model in **Settings → Models**. If you enable a cloud backup, it can receive finalized requests and relevant screenshots.
 3. Open the menu bar panel and type **Open Calculator**. Try **Circle the black box** with a dark rectangle visible. Press **Esc twice** to stop an active task.
 
 Use **Permissions…** in the app menu to revisit setup. If access is missing, check **Settings → System** and run `make doctor`. [Agent instructions and troubleshooting](AGENTS.md)
@@ -52,7 +54,7 @@ To build the installer yourself, run `make dmg` (it needs uv). It writes `app/bu
   <img src="docs/assets/flow-light.svg" alt="You speak. Your Mac turns it into text. Then instant rules, a small local model, or your own AI model decide what to do. Every step passes a safety check before your Mac does it." width="100%">
 </picture>
 
-OpenSkyDiver tries the fastest way first. Instant rules handle what they know, a small local model handles near matches, and your AI model gets only the work that needs real thinking.
+Speech recognition turns your voice into text. The optional Local Gate Model checks when a supported request is ready, and Kinglet can use the screen to resolve the target. Local rules and safety checks govern which actions run. A configured backup can handle finalized requests the local route cannot resolve.
 
 ## Speed
 
@@ -65,7 +67,7 @@ The pause that tells OpenSkyDiver you have finished talking adds about 0.66 seco
 
 ### Try Earlybird while holding the talk key
 
-Earlybird runs locally in a separate Python environment. With **Hands-free**, a pause after speaking submits the request. With **Hold to talk**, releasing the shortcut submits it. The selected planner can receive unfinished speech and a screenshot during **Hold to talk** to prepare a plan. If the optional Local Gate Model is configured, OpenSkyDiver can start a supported request during Hold to Talk. The timing model judges readiness, and the normal local rules or planner use the current screenshot and task context. Matching final speech does not repeat the first step.
+Earlybird runs locally in a separate Python environment. With **Hands-free**, a pause after speaking submits the request. With **Hold to talk**, releasing the shortcut submits it. Voice previews stay on your Mac. With the Local Gate Model configured, OpenSkyDiver can prepare and start a supported action during **Hold to talk**. If the final transcript matches, the app keeps track of the action it already started and avoids running it twice.
 
 Use [uv](https://docs.astral.sh/uv/) and a local [Earlybird checkout](https://github.com/sahilmahendrakar/earlybird) at revision `ac67d66a4fde5bb6a371f1967cc5a7e6e4e212aa`:
 
@@ -84,7 +86,7 @@ OpenSkyDiver starts in **Kinglet** mode. Set up Phonon Nano and the local Kingle
 | You have | How it connects |
 |---|---|
 | ChatGPT Plus or Pro | Sign in from the app. It uses your plan through the Codex CLI |
-| Claude Pro or Max | Claude Code uses OpenSkyDrive as its tool. One command |
+| Claude Pro or Max | Claude Code uses OpenSkyDiver as its tool. One command |
 | Claude Max, Ultra, or Team | Your monthly API credits, with an API key |
 | Google Antigravity | The Antigravity CLI uses Skydrift as its tool. One command |
 | An API key | OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, or Vercel AI Gateway |
