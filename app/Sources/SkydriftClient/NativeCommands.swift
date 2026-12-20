@@ -203,7 +203,7 @@ extension Executor {
             guard current else { return cancelledOutcome([]) }
             let window = waitForWindow(of: pid, limit: wasRunning ? Self.runningAppWait : Self.launchedAppWait)
             if cancelled { return cancelledOutcome([]) }
-            var observed = ["app": app.name, "window_visible": String(window != nil)]
+            var observed = ["app": launchedAppName(pid, fallback: app.name), "window_visible": String(window != nil)]
             observed["display"] = window.flatMap(display)
             return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: observed)
         case .failure(let e):
@@ -254,7 +254,7 @@ extension Executor {
             let window = waitForWindow(of: pid, limit: wasRunning ? Self.runningAppWait : Self.launchedAppWait)
             if cancelled { return cancelledOutcome([]) }
             var observed = [
-                "app": browser.name,
+                "app": launchedAppName(pid, fallback: browser.name),
                 "url": url.absoluteString,
                 "window_visible": String(window != nil),
             ]
@@ -263,6 +263,14 @@ extension Executor {
         case .failure(let e):
             return failed(e.rawValue)
         }
+    }
+
+    /// Compare launches with the frontmost app using the running process’s
+    /// name, not a possibly renamed .app bundle filename.
+    private func launchedAppName(_ pid: pid_t, fallback: String) -> String {
+        guard let name = appNameForPID(pid)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty else { return fallback }
+        return name
     }
 
     /// Window polling happens before the command is acknowledged. Give the

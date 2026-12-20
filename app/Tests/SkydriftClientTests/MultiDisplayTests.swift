@@ -396,6 +396,22 @@ import Testing
 
     // MARK: open_url
 
+    @Test func launchAcknowledgmentUsesTheRunningAppNameWhenAvailable() {
+        let ex = Executor(mode: .background, poster: RecordingPoster())
+        let appURL = URL(fileURLWithPath: "/Applications/Notes.app")
+        ex.installedApps = { [.init(name: "Notes", url: appURL)] }
+        ex.launchApp = { _ in .success(5050) }
+        ex.isRunning = { _ in true }
+        ex.frontWindow = { _ in CGRect(x: 0, y: 0, width: 500, height: 400) }
+        ex.appNameForPID = { $0 == 5050 ? "Localized Notes" : nil }
+        let result = ex.execute(.openApp(name: "Notes"), mapping: nil)
+        #expect(result.ok && result.observed["app"] == "Localized Notes")
+        #expect(result.observed["window_visible"] == "true")
+        ex.appNameForPID = { _ in nil }
+        let fallback = ex.execute(.openApp(name: "Notes"), mapping: nil)
+        #expect(fallback.observed["app"] == "Notes")
+    }
+
     @Test func openingURLDoesNotBlockOnAnUnconfirmedWindow() {
         let ex = Executor(mode: .background, poster: RecordingPoster())
         let browserURL = URL(fileURLWithPath: "/Applications/Safari.app")
@@ -403,6 +419,7 @@ import Testing
         ex.installedApps = { [.init(name: "Safari", url: browserURL)] }
         ex.isRunning = { _ in false }
         ex.openURLInApp = { _, _ in .success(5050) }
+        ex.appNameForPID = { _ in nil }
         ex.frontWindow = { _ in nil }
         ex.unminimize = { _ in }
         ex.uptime = { now }
@@ -485,6 +502,7 @@ import Testing
         s.executor.installedApps = { [.init(name: "Dia", url: diaURL)] }
         s.executor.isRunning = { _ in true }
         s.executor.openURLInApp = { _, _ in .success(5050) }
+        s.executor.appNameForPID = { _ in nil }
 
         let goodCmd = WireCommand(cmdID: "u1", mode: "background", verb: "open_url",
                                   args: ["url": "https://youtube.com", "app": "Dia"])
