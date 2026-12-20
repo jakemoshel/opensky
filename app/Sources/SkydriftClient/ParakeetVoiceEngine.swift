@@ -203,11 +203,20 @@ public final class ParakeetVoiceEngine: ObservableObject {
 
     private enum Input: Sendable { case samples([Float]), released, commit, resetDetector }
 
+    private enum PreviewIntent {
+        case shortcut(text: String, candidate: String, held: Bool)
+        case speech(text: String, normalized: String, stablePrefix: String, plan: Bool, gate: Bool)
+    }
+
     private struct Utterance {
         let id: Int
         let deliberate: Bool
         var app: BoundApp?
+        let previewEpoch: Int
         var focused: Task<FocusedElement, Never>
+        var previewFocus: FocusedElement?
+        var pendingPreview: PreviewIntent?
+        var previewEnded = false
         var ax: Task<AXResult?, Never>
         var samples: [Float]
         /// How many of `samples` the last partial transcript had.
@@ -363,6 +372,8 @@ public final class ParakeetVoiceEngine: ObservableObject {
     /// waiting out the silence pause.
     public func commitCurrentUtterance() {
         guard utterance != nil else { return }
+        utterance?.previewEnded = true
+        utterance?.pendingPreview = nil
         // Queued behind the samples already captured, so the last word is kept.
         input?.yield(.commit)
     }
@@ -384,6 +395,8 @@ public final class ParakeetVoiceEngine: ObservableObject {
     public func keyUp() {
         guard mode == .holdToTalk, isOn else { return }
         isOn = false
+        utterance?.previewEnded = true
+        utterance?.pendingPreview = nil
         // Queued behind the samples already captured, so the last word is kept.
         if let input { input.yield(.released) } else { closeMicrophone() }
     }
@@ -533,7 +546,17 @@ public final class ParakeetVoiceEngine: ObservableObject {
         let prefetchAX = prefetchAX
         utteranceCount += 1
         // Detection lags the first sound, so the chunk before it is kept too.
-        utterance = Utterance(id: utteranceCount, deliberate: mode == .holdToTalk, app: app, focused: focused, ax: Task { await prefetchAX?(app) }, samples: preRoll)
+        let (id, mine, epoch) = (utteranceCount, session, cancelEpoch)
+        utterance = Utterance(id: id, deliberate: mode == .holdToTalk, app: app, previewEpoch: epoch, focused: focused,
+                              ax: Task { await prefetchAX?(app) }, samples: preRoll)
+        // AX can outlast several chunks. Await it outside the recognizer's
+        // sole partial slot; local Stop must never wait for AX.
+        Task { [weak self] in
+            let focus = await focused.value
+            guard let self, self.canPreview(id: id, session: mine, epoch: epoch) else { return }
+            self.utterance?.previewFocus = focus
+            self.deliverPreview(id: id, session: mine, epoch: epoch)
+        }
         onSpeechStarted?(app)
         refreshState()
     }
@@ -578,7 +601,11 @@ public final class ParakeetVoiceEngine: ObservableObject {
                 }
             }
             // The user finished, went on to another sentence or turned it off meanwhile.
-            guard let text, !text.isEmpty, self.utterance?.id == u.id, self.session == mine, self.cancelEpoch == epoch else { return }
+            guard self.utterance?.id == u.id, self.session == mine, self.cancelEpoch == epoch, !Task.isCancelled else { return }
+            // Every newer reading replaces or clears an undispatched intent,
+            // even a failed/empty reading or local control.
+            self.utterance?.pendingPreview = nil
+            guard let text, !text.isEmpty else { return }
             if rollingControl {
                 if !Task.isCancelled && self.interruptibleWorkActive() { self.onAddressedControlPartial?(text) }
                 return
@@ -597,7 +624,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
             if self.onControlPartial?(text) == true { return }
             self.onPartial?(text)
             // A callback can synchronously clear this utterance.
-            guard self.utterance?.id == u.id, self.cancelEpoch == epoch, !Task.isCancelled else { return }
+            guard self.canPreview(id: u.id, session: mine, epoch: epoch), !Task.isCancelled else { return }
             if wakeEnabled || heldEnabled {
                 let candidate = WakeShortcutSpeech.candidate(text, deliberate: heldEnabled)
                 let repeatCandidate = candidate != nil && self.utterance?.wakeCandidate == candidate
@@ -614,12 +641,9 @@ public final class ParakeetVoiceEngine: ObservableObject {
                     // speculative planner for an utterance with an early action.
                     return
                 }
-                if let candidate, repeatCandidate,
-                   case let focus = await u.focused.value, !focus.isTextField, !focus.isAddressBar,
-                   focus.role != "AXSecureTextField", focus.selectedText?.isEmpty != false,
-                   self.utterance?.id == u.id, self.cancelEpoch == epoch, !Task.isCancelled {
-                    let callback = heldEnabled ? self.onHeldShortcutPreview : self.onWakeShortcutPreview
-                    if callback?(text, u.app, focus, u.id) == true { self.utterance?.sentWakeShortcut = candidate }
+                if let candidate, repeatCandidate {
+                    self.utterance?.pendingPreview = .shortcut(text: text, candidate: candidate, held: heldEnabled)
+                    self.deliverPreview(id: u.id, session: mine, epoch: epoch)
                 }
                 if candidate != nil { return }
             }
@@ -633,13 +657,38 @@ public final class ParakeetVoiceEngine: ObservableObject {
             let canPlan = eligible && sentPrediction != text
             let canGate = self.utterance?.confidentPreview == text && !stablePrefix.isEmpty
                 && self.utterance?.sentStablePrefix != stablePrefix
-            if u.deliberate, canPlan || canGate, words.count >= 2,
-               case let focus = await u.focused.value, focus.role != "AXSecureTextField", !Task.isCancelled,
-               self.utterance?.id == u.id, self.cancelEpoch == epoch {
-                if canPlan { self.utterance?.sentPrediction = text }
-                if canGate { self.utterance?.sentStablePrefix = stablePrefix }
-                self.onSpeechPreview?(words.joined(separator: " "), u.app, stablePrefix, !canPlan, focus)
+            if u.deliberate, canPlan || canGate, words.count >= 2 {
+                self.utterance?.pendingPreview = .speech(text: text, normalized: words.joined(separator: " "),
+                                                         stablePrefix: stablePrefix, plan: canPlan, gate: canGate)
+                self.deliverPreview(id: u.id, session: mine, epoch: epoch)
             }
+        }
+    }
+
+    private func canPreview(id: Int, session mine: Int, epoch: Int) -> Bool {
+        guard let u = utterance else { return false }
+        return u.id == id && session == mine && cancelEpoch == epoch && u.previewEpoch == epoch && !u.previewEnded
+    }
+
+    private func deliverPreview(id: Int, session mine: Int, epoch: Int) {
+        guard canPreview(id: id, session: mine, epoch: epoch), let u = utterance,
+              let focus = u.previewFocus, let intent = u.pendingPreview else { return }
+        utterance?.pendingPreview = nil
+        guard focus.role != "AXSecureTextField", boundApp()?.pid == u.app?.pid else { return }
+        switch intent {
+        case let .shortcut(text, candidate, held):
+            guard !focus.isTextField, !focus.isAddressBar, focus.selectedText?.isEmpty != false,
+                  u.wakeCandidate == candidate, u.sentWakeShortcut == nil,
+                  (held ? heldShortcutsAvailable() : wakeShortcutsAvailable()) else { return }
+            let callback = held ? onHeldShortcutPreview : onWakeShortcutPreview
+            if callback?(text, u.app, focus, id) == true, canPreview(id: id, session: mine, epoch: epoch) {
+                utterance?.sentWakeShortcut = candidate
+            }
+        case let .speech(text, normalized, stablePrefix, plan, gate):
+            guard u.sentWakeShortcut == nil, let onSpeechPreview else { return }
+            if plan { utterance?.sentPrediction = text }
+            if gate { utterance?.sentStablePrefix = stablePrefix }
+            onSpeechPreview(normalized, u.app, stablePrefix, !plan, focus)
         }
     }
 

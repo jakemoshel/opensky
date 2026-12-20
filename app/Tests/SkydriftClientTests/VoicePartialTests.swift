@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import Testing
 @testable import SkydriftClient
@@ -104,6 +105,84 @@ import Testing
         e.keyUp()
         await fakes.wait("final") { final != nil }
         #expect(final == "Open Notes and then find my note")
+    }
+
+    @Test(arguments: ["resolve", "release", "cancel", "stop"])
+    func slowFocusDoesNotBlockPartialsOrEmitStalePreviews(_ ending: String) async {
+        struct Scripted: SpeechTranscribing {
+            func transcribe(_ samples: [Float]) async -> String {
+                switch samples.count / VoiceAudio.chunk {
+                case 1: return "Find old note"
+                case 2: return "Find latest note"
+                default: return "Stop"
+                }
+            }
+        }
+        let focusGate = DispatchSemaphore(value: 0)
+        let blockedFocus = DispatchSemaphore(value: 0)
+        defer { focusGate.signal() }
+        let e = fakes.engine(loader: { _, _, _ in
+            VoiceModels(detector: VoiceEngineTests.FakeDetector(), transcriber: Scripted())
+        })
+        defer { e.turnOff() }
+        e.version = .phononNano
+        e.mode = .holdToTalk
+        e.focusedElement = { _ in
+            blockedFocus.signal()
+            guard focusGate.wait(timeout: .now() + 10) == .success else {
+                return FocusedElement(isTextField: true, role: "AXSecureTextField", title: "")
+            }
+            return FocusedElement(isTextField: false, role: "AXWindow", title: "Notes")
+        }
+        var partials: [String] = [], previews: [String] = [], finals: [String] = [], stopped = false
+        e.onPartial = { partials.append($0) }
+        e.onSpeechPreview = { text, _, _, _, _ in previews.append(text) }
+        e.onTranscript = { text, _, _ in finals.append(text) }
+        e.interruptibleWorkActive = { true }
+        e.onControlPartial = { [weak e] text in
+            guard text == "Stop" else { return false }
+            stopped = true
+            e?.cancel()
+            return true
+        }
+        e.keyDown()
+        await fakes.wait("hold ready") { e.state == .hearing }
+        var focusEntered = false
+        await fakes.wait("focus lookup entered") {
+            if !focusEntered { focusEntered = blockedFocus.wait(timeout: .now()) == .success }
+            return focusEntered
+        }
+
+        fakes.say([loud])
+        await fakes.wait("first partial with focus blocked") { partials.count == 1 }
+        fakes.say([loud])
+        await fakes.wait("second partial with focus blocked") { partials.count == 2 }
+        #expect(previews.isEmpty)
+
+        switch ending {
+        case "resolve":
+            focusGate.signal()
+            // Focus completion alone flushes the newest eligible intent.
+            await fakes.wait("latest preview without more audio") { previews == ["Find latest note"] }
+        case "release":
+            e.keyUp()
+            #expect(!e.isOn)
+            focusGate.signal()
+            await fakes.wait("released final still obtains focus") { finals == ["Find latest note"] }
+            #expect(previews.isEmpty)
+        case "cancel":
+            e.cancel()
+            focusGate.signal()
+            await settle()
+            #expect(previews.isEmpty && finals.isEmpty)
+        default:
+            fakes.say([loud])
+            await fakes.wait("third partial reaches local Stop while focus is still blocked") { stopped }
+            #expect(!e.isOn && previews.isEmpty)
+            focusGate.signal()
+            await settle()
+            #expect(previews.isEmpty && finals.isEmpty)
+        }
     }
 
     @Test func localControlIsAvailableWithoutDisplayAndConsumesThePartial() async {
