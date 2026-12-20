@@ -44,6 +44,82 @@ jobs:
       - name: Doctor runs
         run: make doctor
 
+  voice-ui-integration:
+    name: Disposable voice and UI integration (macOS)
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'jake/voice-reliability-bug-bash'
+    runs-on: macos-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      UI_HEAD: 97472be6ec0f9dc0a5c74e7e8262803b687a4df9
+    steps:
+      - name: Check out the voice PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          path: voice-ui-qa
+          persist-credentials: false
+      - name: Fetch the pinned UI head without persisting credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ env.UI_HEAD }}
+          fetch-depth: 0
+          path: pinned-ui-source
+          persist-credentials: false
+      - name: Combine the trees only in the disposable checkout
+        working-directory: voice-ui-qa
+        shell: bash
+        run: |
+          base=$(git rev-parse HEAD)
+          test "$(git -C "$GITHUB_WORKSPACE/pinned-ui-source" rev-parse HEAD)" = "$UI_HEAD"
+          git fetch --no-tags "$GITHUB_WORKSPACE/pinned-ui-source" "$UI_HEAD"
+          test "$(git rev-parse FETCH_HEAD)" = "$UI_HEAD"
+          git -c user.name="Local integration QA" -c user.email="qa@users.noreply.github.com" \
+            merge --no-commit --no-ff --no-edit --no-gpg-sign "$UI_HEAD"
+          test "$(git rev-parse HEAD)" = "$base"
+          test "$(git rev-parse MERGE_HEAD)" = "$UI_HEAD"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install integrated debug app
+        working-directory: voice-ui-qa
+        env:
+          SKYDRIFT_SIGN_ID: "-"
+        run: scripts/install.sh --debug
+      - name: Run integrated Swift tests
+        working-directory: voice-ui-qa
+        run: app/scripts/test.sh
+      - name: Render eight synthetic Settings fixtures
+        working-directory: voice-ui-qa
+        shell: bash
+        timeout-minutes: 4
+        run: |
+          output="$RUNNER_TEMP/voice-ui-integration-shots"
+          mkdir -p "$output"
+          app="app/build/OpenSkyDrive.app/Contents/MacOS/OpenSkyDrive"
+          test -x "$app"
+          for pane in voice overlay system logs; do
+            for theme in light dark; do
+              fixture="$output/settings-$pane-$theme.png"
+              "$app" --shot "settings-$pane" --theme "$theme" --png "$fixture"
+              test -s "$fixture"
+            done
+          done
+          count=$(find "$output" -type f -name '*.png' | wc -l | tr -d '[:space:]')
+          test "$count" -eq 8
+      - name: Upload synthetic integration fixtures
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: openskydrive-voice-ui-integration-fixtures
+          path: ${{ runner.temp }}/voice-ui-integration-shots
+          if-no-files-found: error
+          retention-days: 7
+
   secrets:
     name: Secret scan (gitleaks)
     runs-on: macos-latest
