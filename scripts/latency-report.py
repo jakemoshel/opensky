@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
 import json
+from math import ceil
 from pathlib import Path
 from statistics import median
 import sys
@@ -66,7 +67,13 @@ def summary(values: list[int | float]) -> str:
     if len(values) == 1:
         return ms(values[0]) + " (1 measured)"
     if values:
-        return f"{ms(median(values))} median, {ms(min(values))} to {ms(max(values))} ({len(values)} measured)"
+        count = len(values)
+        details = f"{ms(median(values))} median, {ms(min(values))} to {ms(max(values))} ({count} measured)"
+        # An upper percentile from a few reads mainly reports the single
+        # slowest observation and is easy to overinterpret.
+        if count >= 20:
+            details += f", p95 {ms(sorted(values)[ceil(count * 0.95) - 1])}"
+        return details
     return "unknown (no measurements)"
 
 
@@ -75,6 +82,7 @@ class Calls:
     outcomes: Counter = field(default_factory=Counter)
     phases: Counter = field(default_factory=Counter)
     durations: list[int | float] = field(default_factory=list)
+    first_tokens: list[int | float] = field(default_factory=list)
 
 
 @dataclass
@@ -186,8 +194,12 @@ class Report:
         data.outcomes[outcome if outcome in OUTCOMES else "unknown"] += 1
         phase = MODEL_PHASES.get(op, "other") if isinstance(op, str) else "other"
         data.phases[phase] += 1
-        if (duration := number(record.get("ms"))) is not None:
+        duration = number(record.get("ms"))
+        if duration is not None:
             data.durations.append(duration)
+        first = number(record.get("ttft_ms"))
+        if first is not None and (duration is None or first <= duration):
+            data.first_tokens.append(first)
 
     def ack(self, record: dict[str, Any], t: int | float | None) -> None:
         cmd = token(record.get("cmd_id"))
@@ -240,6 +252,8 @@ class Report:
                          + f"; {pending[location]} started without a finish.")
             if n:
                 lines.append(f"    Recorded call duration: {summary(data.durations)}; phases: {phases}.")
+                if data.first_tokens:
+                    lines.append(f"    Time to first model token: {summary(data.first_tokens)}.")
         lines += ["", "Command acknowledgements (server clock)"]
         if self.first_ack is None:
             lines.append("  First live command ACK: unknown (no matched live ACK).")

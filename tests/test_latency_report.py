@@ -154,3 +154,20 @@ def test_reports_launch_handoffs_and_stop_barrier_with_only_fixed_labels(tmp_pat
     assert "Launch display handoff: ready 12.5 ms (1 measured)" in data.stdout
     assert "Launch foreground + fresh capture: timeout 550.0 ms (1 measured)" in data.stdout
     assert "Stop barrier drain before sending ACK: 25.0 ms (1 measured)" in data.stdout
+
+def test_model_first_token_is_separate_and_p95_requires_twenty_samples(tmp_path):
+    calls = [
+        {"type": "model_call", "location": "local", "operation": "plan", "call_id": f"call-{n}",
+         "ms": n * 20, "ttft_ms": n * 10, "outcome": "ok", "model": "private-model"}
+        for n in range(1, 21)
+    ]
+    smaller = report(tmp_path, [{"type": "session"}, *calls[:-1]])
+    assert smaller.returncode == 0 and "p95" not in smaller.stdout
+    full = report(tmp_path, [
+        {"type": "session"}, *calls,
+        {"type": "model_call", "location": "local", "operation": "plan", "outcome": "cancelled",
+         "ms": 0, "ttft_ms": 1_000_000, "endpoint": "private-address"},
+    ])
+    assert full.returncode == 0 and "private-" not in full.stdout
+    assert "Time to first model token: 105.0 ms median, 10.0 ms to 200.0 ms (20 measured), p95 190.0 ms." in full.stdout
+    assert "1000000" not in full.stdout
