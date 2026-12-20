@@ -50,6 +50,9 @@ extension ClientSession {
     /// so the task goes on until the brain has read the words and says
     /// "Paused". Holding the talk key is meant for us: `deliberate`.
     public func speechStarted(app: BoundApp?, deliberate: Bool, utteranceID: Int? = nil) {
+        if spokenCorrection != nil { return rejectSpokenCorrection() }
+        if deliberate, let utteranceID, let app { deliberateSpeech = (utteranceID, app) }
+        else { deliberateSpeech = nil }
         voiceInterruptedRun = working || overlay?.model.confirm != nil
         voicePreviewDispatched = false
         if working, !deliberate { voice.flush() } else { bargeIn(app: app, deliberate: deliberate, utteranceID: utteranceID) }
@@ -67,8 +70,107 @@ extension ClientSession {
         return true
     }
 
+    /// A leading No during an active hold stops the old request just as Stop
+    /// does. Only this utterance may finish, and only its final can redirect.
+    @discardableResult public func consumeSpokenPartialStop(_ text: String) -> Bool {
+        if spokenCorrection != nil {
+            if SpokenRunStop.isLeadingStop(text) { rejectSpokenCorrection() }
+            return true
+        }
+        if hasVoiceInterruptibleWork, SpokenRunStop.isLeadingNo(text), let speech = deliberateSpeech,
+           supportsStopBarrier, connection.isOpen, config.mode == .drive, config.driveConsent,
+           config.targetApp == nil, let mapping = latest, mapping.display.id == captureDisplay,
+           utteranceApp()?.pid == speech.app.pid, let frame = history.latest,
+           clock.now() - frame.ts <= Self.correctionFrameAge {
+            hardStop(keepMicrophone: true)
+            guard let stopID = stopBarrier.pendingID else {
+                userStop()
+                return true
+            }
+            let id = UUID()
+            spokenCorrection = ProtectedSpokenCorrection(id: id, utteranceID: speech.id, app: speech.app,
+                                                         mapping: mapping, frame: frame.seq, stopID: stopID)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                guard let self, self.spokenCorrection?.id == id else { return }
+                self.rejectSpokenCorrection()
+            }
+            return true
+        }
+        return consumeSpokenStop(text)
+    }
+
+    /// Do not let a protected final fall through to dictation or offline
+    /// retry. The original utterance ID belongs to the stopped request.
+    @discardableResult public func finishSpokenCorrection(_ text: String, context: VoiceContext) -> Bool {
+        guard var correction = spokenCorrection else { return false }
+        guard correction.accepts(context),
+              let appName = SpokenRunStop.correctionApp(text), hasCurrentCorrectionView(correction) else {
+            rejectSpokenCorrection()
+            return true
+        }
+        correction.receivedFinal = true
+        correction.appToOpen = appName
+        spokenCorrection = correction
+        stopVoice?()  // the microphone is not retained during ACK or focus verification
+        if correction.acknowledged, stopBarrier.pendingID == nil {
+            resolveSpokenCorrection(correction.id)
+        } else if stopBarrier.pendingID == correction.stopID {
+            holdSpokenCorrection(correction.id, stopID: correction.stopID)
+        } else {
+            rejectSpokenCorrection()
+        }
+        return true
+    }
+
+    func resolveSpokenCorrection(_ id: UUID) {
+        guard let correction = spokenCorrection, correction.id == id,
+              correction.acknowledged, stopBarrier.pendingID == nil, correction.receivedFinal,
+              let appName = correction.appToOpen, hasCurrentCorrectionView(correction) else {
+            return rejectSpokenCorrection()
+        }
+        let pid = correction.app.pid
+        axWork.async { [weak self] in
+            let focus = AXSearch.focusedTextFieldSnapshot(for: pid)
+            DispatchQueue.main.async {
+                guard let self, self.spokenCorrection?.id == id else { return }
+                guard self.stopBarrier.pendingID == nil, Self.isSafeCorrectionFocus(focus),
+                      self.hasCurrentCorrectionView(correction) else {
+                    return self.rejectSpokenCorrection()
+                }
+                self.spokenCorrection = nil
+                self.deliberateSpeech = nil
+                // A new explicit request, not a replay of the stopped final.
+                self.sendText("open \(appName)", app: correction.app)
+            }
+        }
+    }
+
+    public func discardPendingSpokenCorrection() { rejectSpokenCorrection() }
+
+    func rejectSpokenCorrection() {
+        guard spokenCorrection != nil else { return }
+        userStop()
+        overlay?.model.showError("Stopped. Repeat the new request.")
+    }
+
+    private static let correctionFrameAge = 1.5
+
+    private func hasCurrentCorrectionView(_ correction: ProtectedSpokenCorrection) -> Bool {
+        guard supportsStopBarrier, connection.isOpen, stopped,
+              utteranceApp() == correction.app, Apps.frontmost?.processIdentifier == correction.app.pid,
+              latest == correction.mapping, captureDisplay == correction.mapping.display.id,
+              let frame = history.latest, frame.seq >= correction.frame else { return false }
+        return clock.now() - frame.ts <= Self.correctionFrameAge
+    }
+
+    static func isSafeCorrectionFocus(_ focus: FocusedElement) -> Bool {
+        !focus.role.isEmpty && focus.role != "AXSecureTextField" && !focus.isTextField
+            && !focus.isAddressBar && focus.selectedText?.isEmpty != false
+    }
+
     /// A new request: stop the running action and aim what follows at `app`.
     public func bargeIn(app: BoundApp?, deliberate: Bool = false, utteranceID: Int? = nil) {
+        if spokenCorrection != nil { return rejectSpokenCorrection() }
         let redirect = deliberate ? beginSteeringBarrier() : nil
         halt(nack: nil)
         voice.flush()
@@ -108,7 +210,7 @@ extension ClientSession {
 
     public func sendSpeechPreview(_ text: String, app: BoundApp?, stablePrefix: String = "", gateOnly: Bool = false,
                                   focus: FocusedElement = .none) {
-        guard supportsSpeechPreviews, connection.isOpen, stopBarrier.pendingID == nil, !working,
+        guard supportsSpeechPreviews, connection.isOpen, stopBarrier.pendingID == nil, !working, !stopped,
               let app, !gateOnly || supportsSpeechGate else { return }
         voicePreviewDispatched = true
         struct Preview: Encodable {
@@ -151,7 +253,7 @@ extension ClientSession {
     }
 
     public func invalidateShortcutPreview(utteranceID: Int, deliberate: Bool, app: BoundApp?) {
-        guard let app, connection.isOpen, (deliberate ? supportsHeldShortcutPreview : supportsWakeShortcutPreview) else { return }
+        guard !stopped, let app, connection.isOpen, (deliberate ? supportsHeldShortcutPreview : supportsWakeShortcutPreview) else { return }
         let info: [String: JSONValue] = [
             "text": .string(" "), "shortcut_invalidated": .bool(true), "gate_only": .bool(true),
             "utterance_id": .number(Double(utteranceID)), "app_pid": .number(Double(app.pid)),
@@ -161,6 +263,7 @@ extension ClientSession {
     }
 
     public func cancelSpeechPreview() {
+        if spokenCorrection != nil { return rejectSpokenCorrection() }
         voicePreviewDispatched = false
         guard supportsSpeechPreviews, connection.isOpen else { return }
         send(EventType.inputTextPreview, ["text": ""])
@@ -169,6 +272,8 @@ extension ClientSession {
     /// Send one finished utterance. False when there is no connection.
     @discardableResult
     public func sendTranscript(_ text: String, context: VoiceContext, ax: AXResult?) -> Bool {
+        if finishSpokenCorrection(text, context: context) { return true }
+        deliberateSpeech = nil
         if consumeSpokenStop(text) { return true }
         if stopped && SpokenRunStop.matches(text) { return true }
         if holdTranscriptIfStopping(text, context) { return true }
@@ -214,6 +319,23 @@ extension ClientSession {
 }
 
 
+struct ProtectedSpokenCorrection: Sendable {
+    let id: UUID
+    let utteranceID: Int
+    let app: BoundApp
+    let mapping: Mapping
+    let frame: UInt32
+    let stopID: String
+    var acknowledged = false
+    var receivedFinal = false
+    var appToOpen: String?
+
+    func accepts(_ context: VoiceContext) -> Bool {
+        !receivedFinal && context.deliberate && context.utteranceID == utteranceID && context.app == app
+            && ClientSession.isSafeCorrectionFocus(context.focused)
+    }
+}
+
 /// Treat a leading stop/no or a clearly punctuated correction as control, not
 /// dictation. The caller applies this only to a current run. Don't scan for
 /// these words in arbitrary prose (e.g. "write no" or "open Stopwatch").
@@ -224,6 +346,30 @@ enum SpokenRunStop {
     private static let command = "(?:" + stop + "|" + no + ")"
     private static let leading = "(?i)" + lead + command
     private static let correction = #"(?i)(?:[.!?—–]\s*"# + command + #"|\bno[,\s]+(?:wait|stop|actually|instead)\b)"#
+
+    static func isLeadingNo(_ text: String) -> Bool {
+        text.range(of: "(?i)^\\s*" + no, options: .regularExpression) != nil
+    }
+
+    static func isLeadingStop(_ text: String) -> Bool {
+        text.range(of: "(?i)" + lead + stop, options: .regularExpression) != nil
+    }
+
+    static func correctionApp(_ text: String) -> String? {
+        let words = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: \.isWhitespace)
+        // Refuse arbitrary apps, URLs, missing terminal «instead», and tails.
+        guard words.count == 4, words[0] == "no" || words[0] == "no,", words[1] == "open",
+              ["instead", "instead.", "instead!", "instead?"].contains(String(words[3])) else { return nil }
+        switch words[2] {
+        case "calculator": return "Calculator"
+        case "calendar": return "Calendar"
+        case "finder": return "Finder"
+        case "notes": return "Notes"
+        case "textedit": return "TextEdit"
+        default: return nil
+        }
+    }
 
     static func matches(_ text: String) -> Bool {
         text.range(of: leading, options: .regularExpression) != nil

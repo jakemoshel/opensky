@@ -78,6 +78,7 @@ public final class ClientSession {
     private enum DeferredAfterStop {
         case text(String, BoundApp?)
         case voice(String, VoiceContext)
+        case correction(UUID)
     }
     public private(set) var busy = false
     public private(set) var stopped = false
@@ -99,6 +100,8 @@ public final class ClientSession {
     public var working: Bool { !stopped && (busy || !Self.isIdle(label)) }
     /// A deliberate interruption can pause the brain before a partial says "stop".
     var voiceInterruptedRun = false
+    var deliberateSpeech: (id: Int, app: BoundApp)?
+    var spokenCorrection: ProtectedSpokenCorrection?
     var voicePreviewDispatched = false
     public var hasVoiceInterruptibleWork: Bool {
         !stopped && (working || voiceInterruptedRun || voicePreviewDispatched || overlay?.model.confirm != nil)
@@ -196,12 +199,20 @@ public final class ClientSession {
         overlay?.model.onStop = { [weak self] in self?.userStop() }
         overlay?.model.onConfirm = { [weak self] id, ok in
             guard let self else { return }
-            self.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok && !self.stopped))
+            self.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: self.canApproveConfirmation(ok)))
         }
         installCrashRelease()
     }
 
+    func canApproveConfirmation(_ approved: Bool) -> Bool {
+        approved && !stopped && stopBarrier.pendingID == nil
+    }
+
     public func close() {
+        let droppedCorrection = spokenCorrection != nil
+        spokenCorrection = nil
+        deliberateSpeech = nil
+        if droppedCorrection { stopVoice?() }
         stopped = true
         queuedAfterStop = nil
         queuedAfterStopID = nil
@@ -219,6 +230,7 @@ public final class ClientSession {
         stateTimer?.invalidate()
         connection.close()
         overlay?.model.endActivity()
+        if droppedCorrection { overlay?.model.showError("Stopped. Repeat the new request.") }
     }
 
     /// Our own controls are how the user talks to the agent: typing in the
@@ -239,6 +251,8 @@ public final class ClientSession {
     }
 
     func opened() {
+        spokenCorrection = nil
+        deliberateSpeech = nil
         // The action-generation namespace belongs to one brain connection.
         stopBarrier = StopBarrier()
         queuedAfterStop = nil
@@ -355,6 +369,9 @@ public final class ClientSession {
     }
 
     func activated(_ pid: pid_t) {
+        if let correction = spokenCorrection, correction.app.pid != pid {
+            rejectSpokenCorrection()
+        }
         guard pid != executor.ownPID else { return }
         activation?.cancel()
         let follow = DispatchWorkItem { [weak self] in
@@ -415,7 +432,7 @@ public final class ClientSession {
     }
 
     public func resumeInput() {
-        guard stopBarrier.pendingID == nil else { return }
+        guard stopBarrier.pendingID == nil, spokenCorrection == nil else { return }
         stopped = false
         tap?.resetKillSwitch()
     }
@@ -424,6 +441,10 @@ public final class ClientSession {
     public func sendText(_ text: String) { sendText(text, app: utteranceApp()) }
 
     func sendText(_ text: String, app: BoundApp?) {
+        if spokenCorrection != nil {
+            rejectSpokenCorrection()
+            return
+        }
         if let stopID = stopBarrier.pendingID {
             holdAfterStop(.text(text, app), stopID: stopID)
             return
@@ -456,11 +477,15 @@ public final class ClientSession {
 
     public func endAudio() { connection.send(Envelope(type: EventType.inputAudioEnd, session: sessionID, ts: clock.now(), data: [:])) }
 
-    public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
+    public func taskAction(_ type: String, id: String) {
+        if spokenCorrection != nil { return rejectSpokenCorrection() }
+        send(type, ["task_id": id])
+    }
 
     /// Start the always-on live session (voice + screen). Audio then goes to
     /// the live model continuously via `sendAudio`; no `endAudio` needed.
     public func startLive(provider: String? = nil) {
+        if spokenCorrection != nil { return rejectSpokenCorrection() }
         stopped = false
         tap?.resetKillSwitch()
         send(EventType.liveStart, LiveStart(provider: provider))
@@ -613,7 +638,7 @@ public final class ClientSession {
                 pump()
             }
         case EventType.safetyStarted, EventType.safetyFinished:
-            guard !stopped else { return }
+            guard !stopped, stopBarrier.pendingID == nil else { return }
             if let s = try? env.payload(SafetyEvent.self) {
                 events.safety(s, env.type == EventType.safetyFinished)
                 if s.outcome == "block" { overlay?.model.showError(s.reason.map { String($0.prefix(40)) } ?? "Blocked for safety") }
@@ -627,17 +652,19 @@ public final class ClientSession {
                 }
             }
         case EventType.inkDraw:
-            guard !stopped else { return }
+            guard !stopped, stopBarrier.pendingID == nil else { return }
             if let i = try? env.payload(InkDraw.self) { ink(Self.taught(i, kind: env.data["kind"]?.string)) }
         case EventType.say:
-            guard !stopped else { return }
+            guard !stopped, stopBarrier.pendingID == nil else { return }
             if let s = try? env.payload(SayEvent.self) {
                 overlay?.model.say(s.text)
                 events.say(s.text)
             }
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
-                if !stopped, t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
+                if !stopped, stopBarrier.pendingID == nil, t.state == "done", overlay?.model.state != .error {
+                    overlay?.model.set(state: .done)
+                }
                 events.task(t)
             }
         case EventType.axQuery:
@@ -863,6 +890,12 @@ public final class ClientSession {
     /// Esc twice or Stop: nothing runs, nothing is held, the microphone is
     /// off and every callout is gone.
     public func userStop() {
+        spokenCorrection = nil
+        deliberateSpeech = nil
+        hardStop(keepMicrophone: false)
+    }
+
+    func hardStop(keepMicrophone: Bool) {
         queuedAfterStop = nil
         queuedAfterStopID = nil
         if supportsStopBarrier && connection.isOpen { stopBarrier.begin() }
@@ -871,7 +904,7 @@ public final class ClientSession {
         voiceInterruptedRun = false
         voicePreviewDispatched = false
         halt(nack: .escape)
-        stopVoice?()
+        if !keepMicrophone { stopVoice?() }
         overlay?.model.stopAll()
         events.stopped()
     }
@@ -898,10 +931,18 @@ public final class ClientSession {
         queuedAfterStopID = requestID
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
             guard let self, self.stopBarrier.pendingID == stopID, self.queuedAfterStopID == requestID else { return }
-            self.queuedAfterStop = nil
-            self.queuedAfterStopID = nil
-            self.overlay?.model.showError("Stopped. Wait before retrying.")
+            if case .correction? = self.queuedAfterStop {
+                self.rejectSpokenCorrection()
+            } else {
+                self.queuedAfterStop = nil
+                self.queuedAfterStopID = nil
+                self.overlay?.model.showError("Stopped. Wait before retrying.")
+            }
         }
+    }
+
+    func holdSpokenCorrection(_ id: UUID, stopID: String) {
+        holdAfterStop(.correction(id), stopID: stopID)
     }
 
     @discardableResult func holdTranscriptIfStopping(_ text: String, _ context: VoiceContext) -> Bool {
@@ -914,6 +955,9 @@ public final class ClientSession {
 
     private func acknowledgeStop(_ ack: StopAck) {
         guard supportsStopBarrier, stopBarrier.acknowledge(ack) else { return }
+        if spokenCorrection?.stopID == ack.stop_id {
+            spokenCorrection?.acknowledged = true
+        }
         let next = queuedAfterStop
         queuedAfterStop = nil
         queuedAfterStopID = nil
@@ -932,6 +976,8 @@ public final class ClientSession {
             executor.bind(to: app.pid)
             followDisplay(of: app.pid)
             _ = sendTranscript(text, context: context, ax: nil)
+        case .correction(let id):
+            resolveSpokenCorrection(id)
         case nil:
             break
         }

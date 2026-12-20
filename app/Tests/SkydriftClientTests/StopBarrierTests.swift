@@ -46,6 +46,27 @@ import Testing
         #expect(logged.isEmpty && processed.isEmpty && session.queue.isEmpty)
     }
 
+    @MainActor @Test func pendingSteerPreventsApprovalAndOldOverlaysButPreservesHistory() throws {
+        let overlay = OverlayController()
+        let session = ClientSession(config: SessionConfig(), overlay: overlay)
+        var heard: [String] = []
+        var safety: [String] = []
+        var history: [String] = []
+        session.events.say = { heard.append($0) }
+        session.events.safety = { event, _ in safety.append(event.cmd_id) }
+        session.events.task = { task in history.append(task.task_id) }
+        #expect(session.canApproveConfirmation(true))
+
+        session.stopBarrier.begin(id: "steer")
+        #expect(!session.stopped && !session.canApproveConfirmation(true))
+        session.handle(Envelope(type: EventType.say, ts: 0, data: ["text": "old reply"]))
+        session.handle(Envelope(type: EventType.safetyFinished, ts: 0, data: ["cmd_id": "old", "outcome": "block"]))
+        session.handle(Envelope(type: EventType.taskUpdated, ts: 0,
+                                data: try JSONValue.from(TaskUpdated(taskID: "old", state: "done", title: "Old task"))))
+        #expect(heard.isEmpty && safety.isEmpty && overlay.model.state == .idle)
+        #expect(history == ["old"])
+    }
+
     @Test func aSecondStopSupersedesTheFirstAck() {
         var fence = StopBarrier()
         fence.begin(id: "old")

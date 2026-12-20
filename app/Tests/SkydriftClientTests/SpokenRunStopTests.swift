@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import SkydriftClient
 @testable import SkydriftCore
@@ -50,6 +51,66 @@ import Testing
         #expect(session.stopped && !session.working && session.queue.isEmpty)
         #expect(labels.isEmpty && commands.isEmpty)
         #expect(!logged.contains { $0.contains("approved without asking") })
+    }
+
+    @Test(arguments: [("no, open Notes instead", "Notes"), ("NO open TextEdit instead.", "TextEdit"),
+                      ("no, open Finder instead!", "Finder"), ("no, open Calculator instead", "Calculator"),
+                      ("no, open Calendar instead?", "Calendar")])
+    func acceptsOnlyTheExactAllowlistedReplacement(_ phrase: String, _ name: String) {
+        #expect(SpokenRunStop.isLeadingNo(phrase))
+        #expect(SpokenRunStop.correctionApp(phrase) == name)
+    }
+
+    @Test(arguments: ["no", "no, stop", "no, open Notes", "no, open Safari instead",
+                      "no, open Notes instead and type hello", "no, switch to Notes instead",
+                      "no, open https://example.com instead", "write: no, open Notes instead"])
+    func doesNotConvertOtherStopsIntoNewActions(_ phrase: String) {
+        #expect(SpokenRunStop.correctionApp(phrase) == nil)
+    }
+
+    private func protection() -> ProtectedSpokenCorrection {
+        let display = DisplayGeometry(id: 3, x: 0, y: 0, widthPt: 100, heightPt: 100, scale: 1)
+        return ProtectedSpokenCorrection(id: UUID(), utteranceID: 7, app: BoundApp(pid: 101, name: "Finder"),
+                                         mapping: Mapping(shotW: 100, shotH: 100, display: display),
+                                         frame: 10, stopID: "current-stop")
+    }
+
+    @Test func correctionRequiresTheSameDeliberateUtteranceAndUnambiguousNontextFocus() {
+        var correction = protection()
+        let button = FocusedElement(isTextField: false, role: "AXButton", title: "")
+        let safe = VoiceContext(app: correction.app, focused: button, deliberate: true, utteranceID: 7)
+        #expect(correction.accepts(safe))
+        for invalid in [
+            VoiceContext(app: correction.app, focused: button, deliberate: false, utteranceID: 7),
+            VoiceContext(app: correction.app, focused: button, deliberate: true, utteranceID: 8),
+            VoiceContext(app: BoundApp(pid: 102, name: "Finder"), focused: button, deliberate: true, utteranceID: 7),
+            VoiceContext(app: correction.app, focused: .none, deliberate: true, utteranceID: 7),
+            VoiceContext(app: correction.app, focused: .init(isTextField: true, role: "AXTextField", title: ""), deliberate: true, utteranceID: 7),
+            VoiceContext(app: correction.app, focused: .init(isTextField: false, role: "AXSecureTextField", title: ""), deliberate: true, utteranceID: 7),
+        ] { #expect(!correction.accepts(invalid)) }
+        correction.receivedFinal = true
+        #expect(!correction.accepts(safe))
+    }
+
+    @MainActor @Test func aMismatchedAckAndADisconnectedFinalNeverResumeInput() throws {
+        let session = ClientSession(config: SessionConfig())
+        session.userStop()
+        let correction = protection()
+        session.supportsStopBarrier = true
+        session.spokenCorrection = correction
+        session.stopBarrier.begin(id: correction.stopID)
+
+        let mismatch = StopAck(stopID: "old-stop", generation: 100)
+        session.handle(Envelope(type: EventType.stopAck, ts: 0, data: try JSONValue.from(mismatch)))
+        #expect(session.spokenCorrection?.acknowledged == false && session.stopped)
+        let ack = StopAck(stopID: correction.stopID, generation: 2)
+        session.handle(Envelope(type: EventType.stopAck, ts: 0, data: try JSONValue.from(ack)))
+        #expect(session.spokenCorrection?.acknowledged == true && session.stopped)
+
+        let focus = FocusedElement(isTextField: false, role: "AXButton", title: "")
+        let context = VoiceContext(app: correction.app, focused: focus, deliberate: true, utteranceID: 7)
+        #expect(session.finishSpokenCorrection("no, open Notes instead", context: context))
+        #expect(session.spokenCorrection == nil && session.stopped)
     }
 
     @Test(arguments: ["open Stopwatch", "write no", "type yes, no, or maybe", "write this: no thanks", "type stop in the box", "search for \"no time to stop\"", "not now", "nothing", "hey OpenSkyDrive, open Notes", "No problem, see you at five", "Stop by the store later", "type hello. No worries"])

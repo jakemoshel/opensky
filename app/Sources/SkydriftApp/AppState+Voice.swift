@@ -64,7 +64,7 @@ extension AppState {
         // A local abort is allowed to stop an ongoing run on partial speech.
         // Ordinary partials remain display-only here.
         voice.onPartial = { [weak self] text in
-            guard let self, self.session?.consumeSpokenStop(text) != true else { return }
+            guard let self, self.session?.consumeSpokenPartialStop(text) != true else { return }
             self.overlay.model.partialTranscript(text)
         }
         voice.onSpeechPreview = { [weak self] text, app, stable, gateOnly, focus in
@@ -93,6 +93,7 @@ extension AppState {
     /// Esc while speaking: cancel the current utterance without turning off the mic.
     func discardSpeech() {
         guard voice.state == .hearing else { return }
+        session?.discardPendingSpokenCorrection()
         voice.discardCurrentUtterance()
         overlay.model.clearHearing()
         syncPill()
@@ -163,6 +164,7 @@ extension AppState {
     private func transcribed(_ text: String, _ context: VoiceContext, _ ax: AXResult?) {
         let refused = answering && ConfirmPrompt.isRefusal(text)
         answering = false
+        if session?.finishSpokenCorrection(text, context: context) == true { return }
         if session?.consumeSpokenStop(text) == true { return }
         guard !refused else {
             AppLog.shared.write("a spoken no answered the question")
