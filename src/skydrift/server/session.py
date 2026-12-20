@@ -1169,11 +1169,13 @@ class Session:
         if step is None or step.done() or self.live is not None or is_stop_phrase(data["text"]):
             self._enqueue_utterance(data, explicit=False)
             return
-        judging = asyncio.create_task(self._enqueue_if_addressed(data))
+        judging = asyncio.create_task(self._enqueue_if_addressed(data, self.generation))
         self._judging.add(judging)
         judging.add_done_callback(self._judging.discard)
 
-    async def _enqueue_if_addressed(self, data):
+    async def _enqueue_if_addressed(self, data, generation):
+        if generation != self.generation:
+            return
         decision = await route_utterance(
             self._as_meant(data["text"]),
             app_name=str(data.get("app_name") or ""),
@@ -1185,6 +1187,10 @@ class Session:
             has_paused_task=bool(self.paused_task),
             task_running=self._task_running(),
         )
+        # A local or remote resolver can finish after cancellation. Its verdict
+        # cannot replace a newer request or revive work after Stop.
+        if generation != self.generation:
+            return
         self.log("judged_meanwhile", text=data["text"], addressed=decision.addressed, reason=decision.reason)
         if decision.addressed:
             self._enqueue_utterance({**data, "addressed": True}, explicit=False)

@@ -130,3 +130,52 @@ def test_late_provider_chunk_after_stop_does_not_reinstall_speech_preview(monkey
             await s.close()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("interruption", ["none", "stop", "new request"])
+def test_late_bystander_verdict_cannot_replace_a_newer_generation(monkeypatch, interruption):
+    from types import SimpleNamespace
+
+    async def run():
+        s = session.Session(Config(provider="ollama:test", decider="local"))
+        started, cancelled, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        accepted = []
+        s._active_utterance_step = asyncio.create_task(asyncio.Event().wait())
+
+        async def decide(*args, **kwargs):
+            started.set()
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                await release.wait()  # the already-issued resolver call returns late
+            return SimpleNamespace(addressed=True, reason="test addressed")
+
+        def enqueue(data, *, explicit):
+            s.generation += 1
+            accepted.append(data["text"])
+
+        monkeypatch.setattr(session, "route_utterance", decide)
+        monkeypatch.setattr(s, "_enqueue_utterance", enqueue)
+        try:
+            await event(s, "input.text.final", text="Open Notes", app_pid=7)
+            verdict = next(iter(s._judging))
+            await asyncio.wait_for(started.wait(), 1)
+            if interruption == "stop":
+                await event(s, "computer.input.nack", scope="escape")
+            elif interruption == "new request":
+                await event(s, "input.text.final", text="Open Calendar", app_pid=7, deliberate=True)
+            if interruption != "none":
+                await asyncio.wait_for(cancelled.wait(), 1)
+            release.set()
+            await asyncio.wait_for(verdict, 1)
+            assert accepted == {
+                "none": ["Open Notes"],
+                "stop": [],
+                "new request": ["Open Calendar"],
+            }[interruption]
+        finally:
+            release.set()
+            await s.close()
+
+    asyncio.run(run())
