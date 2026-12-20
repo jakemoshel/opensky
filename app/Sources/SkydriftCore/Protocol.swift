@@ -532,11 +532,13 @@ public struct WireCommand: Codable, Equatable, Sendable {
     public var mode: String?
     /// Newest frame seq the model had seen when it wrote this line.
     public var frame_seq: UInt32?
+    /// Optional native fence for the small protected voice-correction route.
+    public var required_foreground_pid: Int32?
     /// "window": scroll at the center of the target window; the X Y of the
     /// line count only when no window is found.
     public var anchor: String?
     public init(cmdID: String, line: String = "", frameSeq: UInt32? = nil, mode: String? = nil, anchor: String? = nil,
-                verb: String? = nil, args: [String: JSONValue]? = nil) {
+                verb: String? = nil, args: [String: JSONValue]? = nil, requiredForegroundPID: Int32? = nil) {
         self.cmd_id = cmdID
         self.line = line
         self.verb = verb
@@ -544,6 +546,7 @@ public struct WireCommand: Codable, Equatable, Sendable {
         self.frame_seq = frameSeq
         self.mode = mode
         self.anchor = anchor
+        self.required_foreground_pid = requiredForegroundPID
     }
 
     public init(from decoder: Decoder) throws {
@@ -556,6 +559,7 @@ public struct WireCommand: Codable, Equatable, Sendable {
         mode = try c.decodeIfPresent(String.self, forKey: .mode)
         frame_seq = try c.decodeIfPresent(UInt32.self, forKey: .frame_seq)
         anchor = try c.decodeIfPresent(String.self, forKey: .anchor)
+        required_foreground_pid = try c.decodeIfPresent(Int32.self, forKey: .required_foreground_pid)
     }
 }
 

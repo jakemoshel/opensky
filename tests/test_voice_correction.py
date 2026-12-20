@@ -66,7 +66,7 @@ def test_negotiated_canonical_correction_is_literal_and_uses_fenced_wire_once(mo
             assert payload["action_generation"] == 2
             cmd, = payload["cmds"]
             assert cmd["line"] == ('open_app "Notes"' if verb == "open_app" else "scroll 400 300 0 -360")
-            assert s.bound_pid == 23
+            assert cmd["required_foreground_pid"] == s.bound_pid == 23
             assert any(kind == "computer.safety.started" for kind, _ in sent)
         finally:
             await s.close()

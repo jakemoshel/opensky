@@ -352,8 +352,9 @@ extension Executor {
     /// Where a scroll without a place of its own goes: the window in front of
     /// the app the request is about, with the mapping of that window's display.
     /// Nil when there is no such window.
-    func scrollTarget(maxEdge: Int) -> (x: Int, y: Int, mapping: Mapping)? {
-        guard let pid = targetPID(at: nil), let window = frontWindow(pid),
+    func scrollTarget(maxEdge: Int, requiredPID: pid_t? = nil) -> (x: Int, y: Int, mapping: Mapping)? {
+        if let requiredPID, foregroundPID() != requiredPID { return nil }
+        guard let pid = requiredPID ?? targetPID(at: nil), let window = frontWindow(pid),
               let display = DisplayPicker.owner(of: window, displays: displays()),
               let p = DisplayPicker.scrollPoint(window: window, on: display, isTarget: { windowOwner($0) == pid }) else { return nil }
         let mapping = Displays.mapping(for: display, maxEdge: maxEdge)

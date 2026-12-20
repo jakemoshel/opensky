@@ -1392,6 +1392,7 @@ class Session:
                               raw=f"scroll {x} {y} 0 {dy}", app=correction.app, anchor="window")
         outcomes = await self._run_direct_commands(
             [command], generation, request=correction.text, still_current=still_current, protect_confirmation=True,
+            foreground_pid=correction.pid,
         )
         if generation == self.generation and outcomes and outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})"):
             await self._command_failed(command, APP_NOT_INSTALLED)
@@ -1451,6 +1452,7 @@ class Session:
     async def _run_direct_commands(
         self, commands: list[Command], gen: int, *, handled: frozenset[str] = frozenset(),
         request: str = "", still_current: Callable[[], bool] | None = None, protect_confirmation: bool = False,
+        foreground_pid: int | None = None,
     ) -> list[str]:
         """Run Tier 0 / Tier 1 / dictation commands through SafetyGate + WireSink.
         Errors in `handled` are left to the caller; the user is told about the others."""
@@ -1461,7 +1463,7 @@ class Session:
         decider = self.decider()
         gate = WireGate(self, decider, source_generation=gen)
         gate.request = request
-        sink = WireSink(self, source_generation=gen)
+        sink = WireSink(self, source_generation=gen, foreground_pid=foreground_pid)
         frame = self.ring.newest()
         outcomes: list[str] = []
         try:

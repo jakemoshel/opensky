@@ -403,12 +403,13 @@ def scripted(spec: str | None) -> bool:
 
 
 class WireSink(Executor):
-    def __init__(self, session, scripted=False, *, source_generation=None):
+    def __init__(self, session, scripted=False, *, source_generation=None, foreground_pid=None):
         super().__init__(DryRunBackend(), session.clock)
         self.s = session
         self.source_generation = session.generation if source_generation is None else source_generation
         # Set when a scripted planner drives this sink: its lines never leave dry-run.
         self.scripted = scripted
+        self.foreground_pid = foreground_pid
         self.observed = {}  # what the client reported for the last command; values are strings
         self.page_text = ""  # what read_page found, until the next turn has seen it
 
@@ -580,6 +581,8 @@ class WireSink(Executor):
             item["args"] = {"text": excalidraw_clipboard(cmd.args)}
         if cmd.anchor:
             item["anchor"] = cmd.anchor
+        if self.foreground_pid is not None:
+            item["required_foreground_pid"] = self.foreground_pid
         if getattr(s, "bound_pid", None) is not None:
             item["pid"] = s.bound_pid
         if frame is not None and (point := target(cmd, frame)):

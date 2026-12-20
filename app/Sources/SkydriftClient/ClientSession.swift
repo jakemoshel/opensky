@@ -819,6 +819,7 @@ public final class ClientSession {
             return
         }
         let ticket = generation
+        let requiredPID = cmd.required_foreground_pid
         var mapping = cmd.frame_seq.flatMap { frames[$0] } ?? latest
         let parsed: ParsedLine?
         if let verb = cmd.verb, let structured = Command.parse(verb: verb, args: cmd.args ?? [:]) {
@@ -838,9 +839,13 @@ public final class ClientSession {
             // Aimed now, at the window itself: the frame the line was written
             // for may show another display, and a playing video makes every
             // frame look stale. Without a window the line's own point stands.
-            if let at = executor.scrollTarget(maxEdge: config.capture.maxEdge) {
+            if let at = executor.scrollTarget(maxEdge: config.capture.maxEdge, requiredPID: requiredPID),
+               requiredPID == nil || at.mapping.display.id == captureDisplay {
                 command = .scroll(x: at.x, y: at.y, dx: dx, dy: dy)
                 mapping = at.mapping
+            } else if requiredPID != nil {
+                finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+                return
             }
         } else if let pt = command.point {
             // A callout is drawn on the display it was meant for; anything
@@ -873,7 +878,7 @@ public final class ClientSession {
         // A halt() from here on bumps the epoch, and the command does nothing.
         let epoch = backend.epoch
         work.async { [weak self, command, mapping] in
-            let out = backend.execute(command, mapping: mapping, epoch: epoch)
+            let out = backend.execute(command, mapping: mapping, epoch: epoch, requiredForegroundPID: requiredPID)
             DispatchQueue.main.async {
                 guard let self, self.generation == ticket else { return }
                 self.overlay?.model.finished(command, out)

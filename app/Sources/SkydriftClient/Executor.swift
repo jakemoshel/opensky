@@ -93,6 +93,7 @@ public final class Executor {
     var isRunning: (URL) -> Bool = AppCatalog.isRunning
     var displays: () -> [DisplayGeometry] = Displays.all
     var frontWindow: (pid_t) -> CGRect? = Displays.frontWindow(of:)
+    var foregroundPID: () -> pid_t? = { Apps.frontmost?.processIdentifier }
     /// The app whose window is on top at a point, Skydrift left out.
     lazy var windowOwner: (CGPoint) -> pid_t? = { [ownPID] in Apps.pidAt($0, excluding: [ownPID]) }
     /// Override for tests that do not query a real app's windows.
@@ -223,9 +224,14 @@ public final class Executor {
 
     // MARK: - Execute
 
-    public func execute(_ cmd: Command, mapping: Mapping?, epoch: Int? = nil) -> ExecOutcome {
+    public func execute(_ cmd: Command, mapping: Mapping?, epoch: Int? = nil,
+                        requiredForegroundPID: pid_t? = nil) -> ExecOutcome {
         activeEpoch = epoch ?? self.epoch
         if cancelled { return ExecOutcome(ok: false, error: "\(PostError.cancelled)", via: "none") }
+        if let requiredForegroundPID,
+           (mode != .drive || requiredForegroundPID <= 0 || foregroundPID() != requiredForegroundPID) {
+            return ExecOutcome(ok: false, error: "\(PostError.foregroundChanged)", via: "none")
+        }
         if case .openURL(let url, _) = cmd, SafeURL.validate(url) == nil {
             return ExecOutcome(ok: false, error: "bad_url", via: "none")
         }
@@ -269,7 +275,8 @@ public final class Executor {
             if planned.contains(where: { $0.kind == .keyDown || $0.kind == .unicode }) { onBeforeDriveKeyInput() }
             let t = clock.now()
             do {
-                try postAll(EventPlanner.paced(planned, speed: mouseSpeed, from: pointerLocation()), to: .system)
+                try postAll(EventPlanner.paced(planned, speed: mouseSpeed, from: pointerLocation()), to: .system,
+                            requiredForegroundPID: requiredForegroundPID)
             } catch {
                 return ExecOutcome(ok: false, error: "\(error)", via: "hid-events", planned: planned, cursor: cursor)
             }
@@ -288,9 +295,19 @@ public final class Executor {
     }
 
     /// Runs on the exec queue and takes `stateLock`, which main takes too: never call `DispatchQueue.main.sync` under that lock.
-    func postAll(_ evs: [OSEvent], to target: PostTarget) throws {
+    func postAll(_ evs: [OSEvent], to target: PostTarget, requiredForegroundPID: pid_t? = nil) throws {
         do {
             for e in evs {
+                // Observe outside the executor lock, including after any
+                // pacing delay, before posting subsequent protected input.
+                if let requiredForegroundPID {
+                    guard foregroundPID() == requiredForegroundPID else { throw PostError.foregroundChanged }
+                    if e.kind == .scroll {
+                        guard let x = e.x, let y = e.y,
+                              windowOwner(CGPoint(x: x, y: y)) == requiredForegroundPID
+                        else { throw PostError.foregroundChanged }
+                    }
+                }
                 if e.kind == .sleep {
                     if cancelled { throw PostError.cancelled }
                     try poster.post(e, to: target)
