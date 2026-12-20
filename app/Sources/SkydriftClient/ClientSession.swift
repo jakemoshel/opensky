@@ -88,7 +88,7 @@ public final class ClientSession {
     /// The brain answers well within this; a later "Paused" has another cause.
     static let judgingTime = 4.0
     /// A task or a command runs, or waits for an answer.
-    public var working: Bool { busy || !Self.isIdle(label) }
+    public var working: Bool { !stopped && (busy || !Self.isIdle(label)) }
     /// A deliberate interruption can pause the brain before a partial says "stop".
     var voiceInterruptedRun = false
     var voicePreviewDispatched = false
@@ -451,6 +451,8 @@ public final class ClientSession {
     }
 
     func answerAX(_ q: AXQuery) {
+        guard !stopped else { return }
+        let ticket = generation
         // A session with a target app answers about that target only (the
         // process the capture is bound to); the query's own `app` is ignored.
         let target = config.targetApp ?? q.app
@@ -463,13 +465,16 @@ public final class ClientSession {
                 let result = AXResult(queryID: q.query_id, app: app?.localizedName, elements: [],
                                       focused: want == "focus" ? app.flatMap { AXSearch.focusedField(pid: $0.processIdentifier) } : nil,
                                       text: want.hasPrefix("text") ? app.flatMap { AXSearch.pageText(pid: $0.processIdentifier, beside: want == "text_beside") } : nil)
-                DispatchQueue.main.async { self?.send(EventType.axResult, result) }
+                DispatchQueue.main.async {
+                    guard let self, !self.stopped, self.generation == ticket else { return }
+                    self.send(EventType.axResult, result)
+                }
                 return
             }
             let snap = AXSearch.snapshot(of: app, mapping: mapping)
             let wins = AXSearch.windowRects(of: app, mapping: mapping)
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, !self.stopped, self.generation == ticket else { return }
                 self.send(EventType.axResult, AXResult(queryID: q.query_id, app: snap.app, elements: snap.elements, windows: wins,
                                                           frame: mapping.map { [$0.shotW, $0.shotH] }, truncated: snap.truncated,
                                                           display: mapping?.display.id))
@@ -557,6 +562,7 @@ public final class ClientSession {
                 events.connected(c)
             }
         case EventType.labelUpdated:
+            guard !stopped else { return }
             if let l = try? env.payload(LabelUpdated.self) {
                 if l.label == "Paused" || l.label == "Listening" {
                     let next = l.label == "Paused" ? nextApp : nil
@@ -572,44 +578,62 @@ public final class ClientSession {
             }
         case EventType.commands:
             if let c = try? env.payload(CommandsEvent.self) {
+                if stopped {
+                    send(EventType.commandResults, CommandResults(results: c.cmds.map {
+                        CommandResult(cmdID: $0.cmd_id, ok: false, at: clock.now(), error: "stopped")
+                    }))
+                    return
+                }
                 queue += c.cmds.map { var w = $0; if w.frame_seq == nil { w.frame_seq = c.frame_seq }; return w }
                 pump()
             }
         case EventType.safetyStarted, EventType.safetyFinished:
+            guard !stopped else { return }
             if let s = try? env.payload(SafetyEvent.self) {
                 events.safety(s, env.type == EventType.safetyFinished)
                 if s.outcome == "block" { overlay?.model.showError(s.reason.map { String($0.prefix(40)) } ?? "Blocked for safety") }
             }
         case EventType.confirmRequest:
-            if let r = try? env.payload(ConfirmRequest.self) { confirm(r) }
+            if let r = try? env.payload(ConfirmRequest.self) {
+                if stopped {
+                    send(EventType.confirmReply, ConfirmReply(confirmID: r.confirm_id, approved: false))
+                } else {
+                    confirm(r)
+                }
+            }
         case EventType.inkDraw:
+            guard !stopped else { return }
             if let i = try? env.payload(InkDraw.self) { ink(Self.taught(i, kind: env.data["kind"]?.string)) }
         case EventType.say:
+            guard !stopped else { return }
             if let s = try? env.payload(SayEvent.self) {
                 overlay?.model.say(s.text)
                 events.say(s.text)
             }
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
-                if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
+                if !stopped, t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
                 events.task(t)
             }
         case EventType.axQuery:
             if let q = try? env.payload(AXQuery.self) { answerAX(q) }
         case EventType.liveState:
             if let l = try? env.payload(LiveState.self) {
+                if stopped && l.on { return }
                 live = l.on ? l : nil
                 if !l.on { voice.flush() }
-                overlay?.model.set(state: l.on ? .listening : .idle)
+                if !stopped { overlay?.model.set(state: l.on ? .listening : .idle) }
                 if let e = l.error { overlay?.model.showError(e) }
                 events.liveState(l)
             }
         case EventType.liveTranscript:
+            guard !stopped else { return }
             if let t = try? env.payload(LiveTranscript.self) {
                 if t.role == "user" { overlay?.model.transcript(t.text) } else { overlay?.model.say(t.text) }
                 events.liveTranscript(t)
             }
         case EventType.liveActivity:
+            guard !stopped else { return }
             if let a = try? env.payload(LiveActivity.self) {
                 if a.interrupted == true { voice.flush() }
                 if a.who == "user", a.active, !busy { overlay?.model.set(state: .listening) }
@@ -815,6 +839,7 @@ public final class ClientSession {
     /// off and every callout is gone.
     public func userStop() {
         stopped = true
+        label = nil
         voiceInterruptedRun = false
         voicePreviewDispatched = false
         halt(nack: .escape)

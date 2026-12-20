@@ -27,6 +27,31 @@ import Testing
         #expect(session.stopped && !session.voiceInterruptedRun)
     }
 
+    @MainActor @Test func lateEventsCannotReopenWorkOrApproveWhileStopped() throws {
+        var config = SessionConfig()
+        config.autoConfirm = true
+        let session = ClientSession(config: config)
+        var labels: [String] = []
+        var logged: [String] = []
+        var commands: [String] = []
+        session.events.label = { labels.append($0.label) }
+        session.events.log = { logged.append($0) }
+        session.events.commandDone = { cmd, _ in commands.append(cmd.cmd_id) }
+        session.userStop()
+
+        let label = LabelUpdated(label: "Working", detail: "Old action")
+        session.handle(Envelope(type: EventType.labelUpdated, ts: 0, data: try JSONValue.from(label)))
+        let command = WireCommand(cmdID: "old", line: "press a", frameSeq: nil, mode: "dry-run")
+        let batch = CommandsEvent(cmds: [command])
+        session.handle(Envelope(type: EventType.commands, ts: 0, data: try JSONValue.from(batch)))
+        let confirmation = ConfirmRequest(confirmID: "old-confirm", cmdID: "old", summary: "Old approval", countdown: 2)
+        session.handle(Envelope(type: EventType.confirmRequest, ts: 0, data: try JSONValue.from(confirmation)))
+
+        #expect(session.stopped && !session.working && session.queue.isEmpty)
+        #expect(labels.isEmpty && commands.isEmpty)
+        #expect(!logged.contains { $0.contains("approved without asking") })
+    }
+
     @Test(arguments: ["open Stopwatch", "write no", "type yes, no, or maybe", "write this: no thanks", "type stop in the box", "search for \"no time to stop\"", "not now", "nothing", "hey OpenSkyDrive, open Notes", "No problem, see you at five", "Stop by the store later", "type hello. No worries"])
     func doesNotTreatOrdinaryWordsAsAStop(_ text: String) {
         #expect(!SpokenRunStop.matches(text))
