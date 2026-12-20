@@ -347,8 +347,19 @@ public final class ClientSession {
                 followDisplay(of: nil)
             } else if let id = out.observed["display"].flatMap(UInt32.init) {
                 capturer?.follow(id)
+                if Self.prefersFreshCapture(command, out) { capturer?.requestFreshFrame(on: id) }
             }
         default: break
+        }
+    }
+
+    static func prefersFreshCapture(_ command: Command, _ outcome: ExecOutcome) -> Bool {
+        guard outcome.ok, outcome.via == "workspace", outcome.observed["window_visible"] == "true" else {
+            return false
+        }
+        switch command {
+        case .openApp, .openURL: return true
+        default: return false
         }
     }
 
