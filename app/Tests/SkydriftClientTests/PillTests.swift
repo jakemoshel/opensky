@@ -73,6 +73,41 @@ import Testing
         #expect(model.pill == .idle)
     }
 
+    @Test func confirmedLaunchReplacesOpeningAndTheNextActionReplacesItsResult() {
+        let open = Command.openApp(name: "Safari")
+        model.began(open)
+        #expect(model.pill == .acting("Opening Safari"))
+        model.finished(open, ExecOutcome(ok: true, via: "workspace", observed: ["app": "Safari", "window_visible": "true"]))
+        #expect(model.pill == .acting("Opened Safari"))
+        model.setLabel("Working")
+        model.began(.press(keys: ["cmd", "l"]))
+        #expect(model.pill == .acting("Pressing ⌘L"))
+    }
+
+    @Test func launchWithoutAWindowIsDistinctFromAConfirmedLaunchOrFailure() {
+        let open = Command.openApp(name: "Safari")
+        model.began(open)
+        model.finished(open, ExecOutcome(ok: true, via: "workspace", observed: ["app": "Safari", "window_visible": "false"]))
+        #expect(model.pill == .acting("Waiting for Safari"))
+
+        model.began(open)
+        model.finished(open, ExecOutcome(ok: false, error: "open_failed", via: "none"))
+        #expect(model.pill == .stopped("Couldn’t open Safari"))
+        model.began(.press(keys: ["return"]))
+        #expect(model.pill == .acting("Pressing Return"))
+    }
+
+    @Test func openingAURLConfirmsTheWindowNotThePageAndDryRunConfirmsNeither() {
+        let open = Command.openURL(url: "https://example.com", app: "Safari")
+        model.began(open)
+        model.finished(open, ExecOutcome(ok: true, via: "workspace", observed: ["app": "Safari", "window_visible": "true"]))
+        #expect(model.pill == .acting("Safari window ready"))
+
+        model.began(open, simulated: true)
+        model.finished(open, ExecOutcome(ok: true, via: "dry-run"))
+        #expect(model.pill == .acting("Dry run: opening simulated"))
+    }
+
     @Test func wordsStreamInWithoutMovingThePillOrTalkingOverTheUser() {
         model.micOn = true
         var sizes: [CGSize] = []

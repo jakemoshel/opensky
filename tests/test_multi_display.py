@@ -15,7 +15,7 @@ from skydrift.config import Config
 from skydrift.decide.fake import FakeDecider
 from skydrift.fastpath import FastPath
 from skydrift.providers.fake import FakeProvider
-from skydrift.server.dispatch import WireGate, display_id, stale
+from skydrift.server.dispatch import LAUNCH_CONTEXT_PENDING, WireGate, WireSink, display_id, stale, wait_for_launch_view
 from skydrift.server.session import HEADER, Session
 from skydrift.types import Frame
 from test_review_fixes import BUTTON, REAL, jpeg, next_command, next_event, planner
@@ -234,9 +234,9 @@ def test_an_app_without_a_visible_window_is_not_opened_again(monkeypatch, visibl
             await answer(ws, await next_command(ws), None if visible is None else {"window_visible": visible})
             await answer(ws, await next_command(ws))
             await next_command(ws)
-            text = ('"Dia" is open but shows no window on any screen. It may be on another Space. '
-                    "Do not run open_app for it again: try press cmd+n, or tell the user with say.")
+            text = 'The opening command succeeded for "Dia", but no window was confirmed yet.'
             assert (text in seen[1]) is told
+            assert "cmd+n" not in seen[1]
             assert text not in seen[2]  # `wait` does not repeat what open_app reported
 
     run(go())
@@ -251,7 +251,121 @@ def test_a_failed_open_app_says_nothing_about_windows(monkeypatch):
             await ws_send(ws, "input.text.append", text="look at my browser")
             await answer(ws, await next_command(ws), {"window_visible": "false"}, error="app_not_installed")
             await next_command(ws)
-            assert "app_not_installed" in seen[1] and "shows no window" not in seen[1]
+            assert "app_not_installed" in seen[1] and "no window was confirmed" not in seen[1]
+
+    run(go())
+
+
+@pytest.mark.parametrize("launch", ['open_app "Dia"', 'open_url "https://example.com" "Dia"'])
+def test_unconfirmed_launch_requires_both_the_new_app_and_a_fresh_view(monkeypatch, launch):
+    async def go():
+        s = session(D1)
+        s.cmd_id = "test"
+        s.local = False
+        s.state["frontmost_app"] = "Notes"
+        sink_before = WireSink(s)
+        before = s.ring.newest()
+        posted = []
+
+        async def request(_id, kind, _timeout, *, cmds):
+            assert kind == "computer.commands"
+            posted.extend(item["line"] for item in cmds)
+            if len(posted) == 1:
+                return {"ok": True, "observed": {"app": "Dia", "window_visible": "false"}}
+            return {"ok": True}
+
+        monkeypatch.setattr(s, "request", request)
+        assert (await sink_before.execute(parse_line(launch), before)).error is None
+        assert s.opened_app == "Dia"  # preserve the useful launch identity, not proof of focus
+        sink_after = WireSink(s)  # also cover handoff to a newly created planner
+        follow = parse_line('type "search query"')
+
+        changed = put(s, D1, color="blue")
+        assert (await sink_after.execute(follow, changed)).error == LAUNCH_CONTEXT_PENDING
+        s.state["frontmost_app"] = "Dia"
+        assert (await sink_after.execute(follow, before)).error == LAUNCH_CONTEXT_PENDING
+        unchanged = put(s, D1, color="white")
+        assert (await sink_after.execute(follow, unchanged)).error == LAUNCH_CONTEXT_PENDING
+        assert posted == [launch]
+
+        ready = put(s, D1, color="blue")
+        assert (await sink_after.execute(follow, ready)).error is None
+        assert posted == [launch, 'type "search query"']
+        assert s.launch_context is None
+
+    run(go())
+
+
+def test_late_launch_does_not_click_another_display_when_ax_can_verify_windows(monkeypatch):
+    async def go():
+        s = session(D1)
+        s.capabilities = {"ax.query"}
+        s.cmd_id = "test"
+        s.local = False
+        s.launch_context = (s.generation, "Dia", s.ring.newest())
+        s.state["frontmost_app"] = "Dia"
+        fresh = put(s, D1, color="blue")
+        muted = []
+
+        async def request(*_, **__):
+            muted.append(True)
+            return {"ok": True}
+
+        monkeypatch.setattr(s, "request", request)
+        sink = WireSink(s)
+        click = parse_line("click 20 20")
+        assert (await sink.execute(click, fresh)).error == LAUNCH_CONTEXT_PENDING
+        s.last_ax_app = "Dia"
+        s.last_ax_t = s.clock.now()
+        s.ax_windows = [[0, 0, 40, 40]]
+        s.last_ax_display = D2
+        assert (await sink.execute(click, fresh)).error == LAUNCH_CONTEXT_PENDING
+        assert not muted
+
+        s.last_ax_display = D1
+        assert (await sink.execute(click, fresh)).error is None
+        assert muted == [True]
+
+    run(go())
+
+
+def test_launch_view_wait_exits_on_the_new_context_without_a_fixed_delay(monkeypatch):
+    async def go():
+        s = session(D1)
+        before = s.ring.newest()
+        s.state["frontmost_app"] = "Notes"
+        s.launch_context = (s.generation, "Dia", before)
+        slept = []
+
+        async def new_view(delay):
+            slept.append(delay)
+            assert delay <= 0.05
+            s.state["frontmost_app"] = "Dia"
+            put(s, D1, color="blue")
+
+        monkeypatch.setattr("skydrift.server.dispatch.asyncio.sleep", new_view)
+        await wait_for_launch_view(s)
+        assert slept == [0.05]
+        await wait_for_launch_view(s)
+        assert slept == [0.05]  # already ready: do not sleep at all
+
+    run(go())
+
+
+def test_unconfirmed_launch_does_not_block_a_genuinely_new_request(monkeypatch):
+    async def go():
+        s = session(D1)
+        s.cmd_id = "test"
+        s.local = False
+        frame = s.ring.newest()
+        s.launch_context = (s.generation, "Dia", frame)
+        s.generation += 1
+
+        async def request(*_, **__):
+            return {"ok": True}
+
+        monkeypatch.setattr(s, "request", request)
+        assert (await WireSink(s).execute(parse_line("press cmd+n"), frame)).error is None
 
     run(go())
 
