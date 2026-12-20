@@ -24,8 +24,8 @@ final class AppState: ObservableObject {
             if asksFirst != oldValue { reconnect() }
         }
     }
-    @Published var liveVideo: Bool { didSet { defaults.set(liveVideo, forKey: "liveVideo") } }
-    @Published var brainID: String { didSet { defaults.set(brainID, forKey: "brain") } }
+    @Published var liveVideo: Bool
+    @Published var brainID: String
     /// The model picked for each brain; a missing one means the default.
     @Published var models: [String: String] { didSet { defaults.set(models, forKey: "models") } }
     @Published var brainURL: String { didSet { defaults.set(brainURL, forKey: "brainURL") } }
@@ -38,14 +38,6 @@ final class AppState: ObservableObject {
             guard activation != oldValue else { return }
             turnOff()
             voice.mode = activation
-        }
-    }
-    @Published var voiceModelVersion: VoiceModelVersion {
-        didSet {
-            defaults.set(voiceModelVersion.rawValue, forKey: "voiceModelVersion")
-            guard voiceModelVersion != oldValue else { return }
-            voice.version = voiceModelVersion
-            prepareVoice()
         }
     }
     @Published var mouseSpeed: MouseSpeed {
@@ -92,6 +84,12 @@ final class AppState: ObservableObject {
     @Published var signInError: String?
     /// Models Ollama has on this Mac; nil when Ollama does not answer.
     @Published var ollamaModels: [OllamaModel]?
+    @Published private(set) var downloadingOllamaModel = false
+    @Published private(set) var ollamaDownloadError: String?
+
+    var offlineModelReady: Bool {
+        ollamaModels?.contains { $0.name == model(for: BrainCatalog.local) && $0.readsImages } == true
+    }
     /// What the local decision server answered; nil while asking.
     @Published var deciderHealth: DecisionHealth?
     @Published var request: Request?
@@ -101,6 +99,8 @@ final class AppState: ObservableObject {
     @Published var settingsPane = SettingsView.Pane.general
     /// Keychain accounts that hold a key; the keys themselves stay there.
     @Published var savedKeys: Set<String> = []
+    var changeShortcut: ((Shortcut) -> Void)?
+
     /// The shortcut belongs to another app.
     @Published var shortcutTaken = false
 
@@ -136,11 +136,12 @@ final class AppState: ObservableObject {
 
     /// Sample data for screenshots: nothing is saved, downloaded or asked.
     var isSample: Bool { history == nil }
+    var voiceOnDisk: Bool { !isSample && ParakeetVoiceEngine.onDisk(voice.version) }
 
     init(defaults: UserDefaults = .standard, history: HistoryStore? = .standard) {
         self.defaults = defaults
         self.history = history
-        permissions = PermissionsModel(defaults: defaults)
+        permissions = PermissionsModel(defaults: defaults, sample: history == nil)
         deciderInstaller = history == nil ? DeciderInstaller(python: { nil }, weights: URL(fileURLWithPath: "/nowhere")) : DeciderInstaller()
         func stored<T: RawRepresentable>(_ key: String, _ fallback: T) -> T where T.RawValue == String {
             defaults.string(forKey: key).flatMap(T.init(rawValue:)) ?? fallback
@@ -149,17 +150,18 @@ final class AppState: ObservableObject {
         targetApp = target
         mode = target != nil && defaults.string(forKey: "mode") == InputMode.background.rawValue ? .background : .drive
         asksFirst = defaults.object(forKey: "asksFirst") as? Bool ?? true
-        liveVideo = defaults.bool(forKey: "liveVideo")
-        brainID = BrainCatalog.choice(id: defaults.string(forKey: "brain")).id
+        liveVideo = false
+        brainID = BrainCatalog.local.id
         models = defaults.dictionary(forKey: "models") as? [String: String] ?? [:]
         brainURL = defaults.string(forKey: "brainURL") ?? Skydrift.defaultBrainURL
         autoStartBrain = defaults.object(forKey: "autoStartBrain") as? Bool ?? true
-        decider = stored("decider", .standard)
-        deciderServer = defaults.string(forKey: "deciderServer") ?? DecisionModel.defaultServer
+        let savedDecider: DecisionModel = stored("decider", .standard)
+        let savedDeciderServer = defaults.string(forKey: "deciderServer") ?? DecisionModel.defaultServer
+        let localDecider = BrainLaunch.localEndpoint(savedDeciderServer) != nil
+        decider = savedDecider == .builtIn ? .builtIn : .standard
+        deciderServer = localDecider ? savedDeciderServer : DecisionModel.defaultServer
         activation = stored("activation", .handsFree)
-        let version = stored("voiceModelVersion", VoiceModelVersion.unified)
-        voiceModelVersion = version
-        voice = ParakeetVoiceEngine(version: version)
+        voice = ParakeetVoiceEngine(version: ParakeetVoiceEngine.onDisk(.phononNano) ? .phononNano : .unified)
         mouseSpeed = stored("mouseSpeed", .fast)
         instructions = defaults.string(forKey: "instructions") ?? ""
         customWords = defaults.string(forKey: "customWords") ?? ""
@@ -284,6 +286,35 @@ final class AppState: ObservableObject {
                let better = BrainCatalog.ollamaReplacement(for: model(for: ollama), installed: found) {
                 models["ollama"] = better
                 if brainID == "ollama" { restartBrain() }
+            }
+        }
+    }
+
+    func downloadOllamaModel() {
+        guard !isSample, ollamaModels != nil, !offlineModelReady, !downloadingOllamaModel else { return }
+        downloadingOllamaModel = true
+        ollamaDownloadError = nil
+        let model = BrainCatalog.local.defaultModel
+        Task {
+            defer { downloadingOllamaModel = false }
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/pull")!)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONEncoder().encode(["model": model])
+            do {
+                let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+                for try await line in bytes.lines {
+                    guard let result = try? JSONDecoder().decode([String: JSONValue].self, from: Data(line.utf8)) else { continue }
+                    if result["error"]?.string != nil { throw URLError(.cannotDecodeContentData) }
+                    if result["status"]?.string == "success" {
+                        detectOllama()
+                        return
+                    }
+                }
+                throw URLError(.networkConnectionLost)
+            } catch {
+                ollamaDownloadError = "Download interrupted. Check your connection and try again."
             }
         }
     }

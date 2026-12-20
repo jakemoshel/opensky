@@ -276,10 +276,13 @@ import Testing
 
     // MARK: open_app
 
-    @Test func openAppOnlyEverLaunchesAListedBundle() {
+    @Test func openAppRejectsInvalidNamesAndSupportsRegisteredBundles() {
         let ex = drive()
         var launched: [String] = []
         ex.installedApps = { [.init(name: "Notes", url: URL(fileURLWithPath: "/Applications/Notes.app"))] }
+        ex.registeredApp = { name in
+            name == "Outside" ? .init(name: name, url: URL(fileURLWithPath: "/Other/Outside.app")) : nil
+        }
         ex.launchApp = { launched.append($0.path); return .success(4242) }
         ex.frontWindow = { _ in CGRect(x: 0, y: 0, width: 500, height: 400) }
         #expect(ex.execute(.openApp(name: "Note"), mapping: nil).error == "app_not_installed")
@@ -290,9 +293,11 @@ import Testing
         #expect(ex.execute(.openApp(name: "NOTES"), mapping: nil).ok)
         #expect(launched == ["/Applications/Notes.app"])
         #expect(ex.targetPID(at: nil) == 4242)  // what follows goes to the opened app
+        #expect(ex.execute(.openApp(name: "Outside"), mapping: nil).ok)
+        #expect(launched.last == "/Other/Outside.app")
         let dry = Executor(mode: .dryRun)
         dry.launchApp = { _ in launched.append("dry"); return .success(1) }
-        #expect(dry.execute(.openApp(name: "Notes"), mapping: nil).ok && launched.count == 1)
+        #expect(dry.execute(.openApp(name: "Notes"), mapping: nil).ok && launched.count == 2)
     }
 
     @Test func catalogListsBundlesOneLevelDown() throws {

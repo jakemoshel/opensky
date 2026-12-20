@@ -15,7 +15,7 @@ def image_part(frame: Frame):
 
 
 def inputs(messages, images):
-    items = [{"role": m.role, "content": m.content} for m in messages]
+    items = [{"role": "developer" if m.role == "system" else m.role, "content": m.content} for m in messages]
     if images:
         if not items or items[-1]["role"] != "user":
             items.append({"role": "user", "content": ""})
@@ -78,6 +78,7 @@ class OpenAIResponses:
                     usage = event["response"].get("usage") or {}
                     self.timing.input_tokens = usage.get("input_tokens")
                     self.timing.output_tokens = usage.get("output_tokens")
+                    self.timing.cached_input_tokens = (usage.get("input_tokens_details") or {}).get("cached_tokens")
                     return
                 elif kind in (
                     "error",

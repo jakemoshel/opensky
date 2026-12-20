@@ -98,6 +98,7 @@ public final class PillController {
     private var changes: AnyCancellable?
     private var refreshQueued = false
     private var shown: PillState?
+    private var hidesWhenIdle = false
     /// The last thing VoiceOver said, so listening is not announced again after words that came to nothing.
     private var announced: String?
     /// The pill itself, AppKit coordinates.
@@ -124,11 +125,11 @@ public final class PillController {
         }
     }
 
-    func show() {
+    func show(hidesWhenIdle: Bool) {
+        self.hidesWhenIdle = hidesWhenIdle
         screen = savedScreen()
         shown = nil
         refresh()
-        panel.orderFrontRegardless()
         guard changes == nil else { return }
         // Runs before this pass of the run loop draws, so the window has its
         // new size in the same frame as its content.
@@ -152,19 +153,29 @@ public final class PillController {
     /// Displays came, went or changed size.
     func screensChanged() {
         screen = savedScreen()
-        place(animated: false)
+        if panel.isVisible { place(animated: false) }
     }
 
     private func refresh() {
         let pill = model.pill
+        if hidesWhenIdle, pill == .idle, model.bubble == nil {
+            if panel.isVisible { panel.orderOut(nil) }
+            if model.pillRect != nil { model.pillRect = nil }
+            settle?.invalidate()
+            settle = nil
+            shown = nil
+            announced = nil
+            return
+        }
         guard pill != shown else { return }
         let resized = pill.size != shown?.size, first = shown == nil
         shown = pill
         updateToolTip()
         if resized { place(animated: !first && !Sky.Motion.reduced) }
+        if !panel.isVisible { panel.orderFrontRegardless() }
         guard let words = pill.announcement, words != announced else { return }
         announced = words
-        if !first { Announcer.announce(words, high: pill.icon == .confirming) }
+        if !first || hidesWhenIdle { Announcer.announce(words, high: pill.icon == .confirming) }
     }
 
     private func updateToolTip() { panel.contentView?.toolTip = model.pill == .idle ? hint : nil }

@@ -1,4 +1,4 @@
-from skydrift.commands import Command, LineParser, Rejected, parse_all, parse_line
+from skydrift.commands import Command, LineParser, Rejected, grid_to_frame, parse_all, parse_line
 
 
 def cmd(line, **kw):
@@ -33,6 +33,13 @@ def test_basic_verbs():
     assert cmd('task add "buy milk"').args == {"op": "add", "text": "buy milk"}
     assert cmd("task activate 3").args == {"op": "activate", "id": 3}
     assert cmd("task done 3").args == {"op": "done", "id": 3}
+
+
+def test_circle_scales_both_position_and_size():
+    circle = cmd("circle 100 200 50 25", width=1001, height=1001)
+    assert grid_to_frame(circle, 2000, 1000).raw == "circle 200 200 100 25"
+    assert isinstance(parse_line("circle 100 200 0 25"), Rejected)
+    assert isinstance(parse_line("circle 100 200 50 25 extra"), Rejected)
 
 
 def test_lenient_forms():

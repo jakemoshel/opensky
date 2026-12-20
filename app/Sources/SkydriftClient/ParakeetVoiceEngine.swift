@@ -35,14 +35,21 @@ public enum VoiceAudio {
 public enum VoiceModelVersion: String, CaseIterable, Sendable {
     case unified  // English, with punctuation
     case v3  // 25 European languages
+    case phononNano
 
-    /// Where FluidAudio keeps the files, inside the models folder.
-    var folderName: String { self == .unified ? "parakeet-unified-en-0.6b" : "parakeet-tdt-0.6b-v3" }
+    var modelEntry: String {
+        switch self {
+        case .unified: "parakeet-unified-en-0.6b"
+        case .v3: "parakeet-tdt-0.6b-v3"
+        case .phononNano: "phonon-nano.json"
+        }
+    }
 }
 
 public struct VoiceModels: Sendable {
     public var detector: any SpeechDetecting
     public var transcriber: any SpeechTranscribing
+    var earlybird: LocalSpeechWorker?
     public init(detector: any SpeechDetecting, transcriber: any SpeechTranscribing) {
         self.detector = detector
         self.transcriber = transcriber
@@ -57,22 +64,19 @@ public struct VoiceContext: Equatable, Sendable {
     public var app: BoundApp?
     public var focused: FocusedElement
     public var heard: HeardTiming?
-    public init(app: BoundApp?, focused: FocusedElement, heard: HeardTiming? = nil) {
+    public var deliberate: Bool
+    public init(app: BoundApp?, focused: FocusedElement, heard: HeardTiming? = nil, deliberate: Bool = false) {
         self.app = app
         self.focused = focused
         self.heard = heard
+        self.deliberate = deliberate
     }
 }
 
 /// Adjusts the end-of-speech silence window using the latest partial
-/// transcript: longer after a dangling connector, shorter after a complete
-/// short instant command.
+/// transcript: longer after a dangling connector.
 public enum AdaptivePause {
     public static let danglingPause = 0.85
-    /// Strictly above one 256 ms Silero chunk so even instant commands require
-    /// at least two silent chunks and never clip longer utterances like
-    /// "scroll down to the bottom of the page" on a single breath.
-    public static let instantPause = 0.32
 
     public static let danglingWords: Set<String> = [
         "for", "to", "and", "or", "but", "with", "about", "in", "on", "of",
@@ -96,7 +100,7 @@ public enum AdaptivePause {
         guard let last = words.last else { return base }
         let normalized = words.joined(separator: " ")
         if instantCommands.contains(normalized) {
-            return min(base, instantPause)
+            return base
         }
         if danglingWords.contains(last) {
             return max(base, danglingPause)
@@ -157,6 +161,9 @@ public final class ParakeetVoiceEngine: ObservableObject {
     /// The words so far, while the user still speaks. For display only: they
     /// change until `onTranscript` brings the final ones. Nil costs nothing.
     public var onPartial: ((String) -> Void)?
+    /// Sends an Earlybird preview only during a deliberate utterance.
+    public var onSpeechPreview: ((String, BoundApp?, String, Bool, FocusedElement) -> Void)?
+    public var onSpeechPreviewCancelled: (() -> Void)?
     /// Loudness 0...1, for the waveform.
     public var onLevel: ((Double) -> Void)?
     public var onError: ((String) -> Void)?
@@ -174,11 +181,14 @@ public final class ParakeetVoiceEngine: ObservableObject {
     /// utterance that still gets them: each one transcribes it from the start.
     static let partialStep = 3 * VoiceAudio.chunk
     static let maxPartialSamples = 15 * VoiceAudio.sampleRate
+    static let earlybirdStep = VoiceAudio.sampleRate * 80 / 1000
+    static let earlybirdConfidence = 0.9
 
     private enum Input: Sendable { case samples([Float]), released, commit, resetDetector }
 
     private struct Utterance {
         let id: Int
+        let deliberate: Bool
         var app: BoundApp?
         var focused: Task<FocusedElement, Never>
         var ax: Task<AXResult?, Never>
@@ -187,6 +197,9 @@ public final class ParakeetVoiceEngine: ObservableObject {
         var partialSamples = 0
         /// Most recent partial transcript for this utterance, for adaptive endpointing.
         var latestPartial: String?
+        var confidentPreview: String?
+        var sentPrediction: String?
+        var sentStablePrefix: String?
         /// The silence that ended it, seconds; nil when a key did.
         var pause: Double?
         var ended: ContinuousClock.Instant?
@@ -208,6 +221,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
     private var utteranceCount = 0
     /// The partial transcription in flight; there is never a second one.
     private var partial: Task<Void, Never>?
+    private var partialUtterance: Int?
     /// Transcriptions run one after another, so transcripts keep their order.
     private var lastTranscription: Task<Void, Never>?
     private var transcribing = 0
@@ -235,7 +249,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
 
     /// True when a download of this version was at least begun.
     nonisolated public static func onDisk(_ version: VoiceModelVersion, in folder: URL = defaultModelsFolder) -> Bool {
-        FileManager.default.fileExists(atPath: folder.appendingPathComponent(version.folderName).path)
+        FileManager.default.fileExists(atPath: folder.appendingPathComponent(version.modelEntry).path)
     }
 
     /// Download and load in the background; returns at once. Calling it again
@@ -305,10 +319,12 @@ public final class ParakeetVoiceEngine: ObservableObject {
     public func discardCurrentUtterance() {
         guard let u = utterance else { return }
         utterance = nil
+        if u.sentPrediction != nil { onSpeechPreviewCancelled?() }
         u.ax.cancel()
         u.focused.cancel()
         partial?.cancel()
         partial = nil
+        partialUtterance = nil
         pending = []
         preRoll = []
         input?.yield(.resetDetector)
@@ -397,6 +413,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
         pending = []
         preRoll = []
         utterance?.ax.cancel()
+        if utterance?.sentPrediction != nil { onSpeechPreviewCancelled?() }
         utterance = nil
         onLevel?(0)
         refreshState()
@@ -461,26 +478,69 @@ public final class ParakeetVoiceEngine: ObservableObject {
         let prefetchAX = prefetchAX
         utteranceCount += 1
         // Detection lags the first sound, so the chunk before it is kept too.
-        utterance = Utterance(id: utteranceCount, app: app, focused: focused, ax: Task { await prefetchAX?(app) }, samples: preRoll)
+        utterance = Utterance(id: utteranceCount, deliberate: mode == .holdToTalk, app: app, focused: focused, ax: Task { await prefetchAX?(app) }, samples: preRoll)
         refreshState()
     }
 
     /// Show what was said so far, unless the model is busy or the utterance is
     /// too long to keep up with. Failures are silent: the final one reports them.
     private func transcribePartial() {
-        guard onPartial != nil, partial == nil, transcribing == 0, let transcriber = models?.transcriber,
-              let u = utterance, u.samples.count - u.partialSamples >= Self.partialStep,
-              u.samples.count <= Self.maxPartialSamples else { return }
+        guard onPartial != nil, partial == nil, transcribing == 0, let models,
+              let u = utterance, u.samples.count <= Self.maxPartialSamples else { return }
+        let usesNano = version == .phononNano
+        let step = usesNano ? VoiceAudio.chunk : models.earlybird == nil ? Self.partialStep : Self.earlybirdStep
+        guard u.samples.count - u.partialSamples >= step else { return }
         utterance?.partialSamples = u.samples.count
         let (mine, epoch) = (session, cancelEpoch)
+        partialUtterance = u.id
         partial = Task { [weak self] in
-            let text = try? await transcriber.transcribe(u.samples).trimmingCharacters(in: .whitespacesAndNewlines)
+            let text: String?
+            var confidence: Double?
+            if let earlybird = models.earlybird,
+               let preview = try? await earlybird.update(u.samples, utterance: u.id, final: false) {
+                text = preview.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                confidence = preview.confidence
+            } else {
+                text = try? await models.transcriber.transcribe(u.samples).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             guard let self else { return }
-            self.partial = nil
+            defer {
+                if self.partialUtterance == u.id {
+                    self.partial = nil
+                    self.partialUtterance = nil
+                }
+            }
             // The user finished, went on to another sentence or turned it off meanwhile.
             guard let text, !text.isEmpty, self.utterance?.id == u.id, self.session == mine, self.cancelEpoch == epoch else { return }
-            self.utterance?.latestPartial = text
+            let previousWords = self.utterance?.confidentPreview?.split(whereSeparator: \.isWhitespace) ?? []
+            if usesNano || confidence != nil {
+                // Nano returns text without confidence. Require two matching readings.
+                let candidate = usesNano || (confidence ?? 0) >= Self.earlybirdConfidence ? text : nil
+                let stable = self.utterance?.confidentPreview == candidate
+                self.utterance?.latestPartial = stable ? candidate : nil
+                self.utterance?.confidentPreview = candidate
+            } else {
+                self.utterance?.latestPartial = text
+                self.utterance?.confidentPreview = nil
+            }
             self.onPartial?(text)
+            let sentPrediction = self.utterance?.sentPrediction
+            // Start on the first usable result. Revise after two matching
+            // readings, so changing words don't restart inference on every chunk.
+            let eligible = (usesNano || (confidence ?? 0) >= Self.earlybirdConfidence)
+                && (sentPrediction == nil || self.utterance?.latestPartial == text)
+            let words = text.split(whereSeparator: \.isWhitespace)
+            let stablePrefix = zip(previousWords, words).prefix { $0.0 == $0.1 }.map { $0.1 }.joined(separator: " ")
+            let canPlan = eligible && sentPrediction != text
+            let canGate = self.utterance?.confidentPreview == text && !stablePrefix.isEmpty
+                && self.utterance?.sentStablePrefix != stablePrefix
+            if u.deliberate, canPlan || canGate, words.count >= 2,
+               case let focus = await u.focused.value, focus.role != "AXSecureTextField", !Task.isCancelled,
+               self.utterance?.id == u.id, self.cancelEpoch == epoch {
+                if canPlan { self.utterance?.sentPrediction = text }
+                if canGate { self.utterance?.sentStablePrefix = stablePrefix }
+                self.onSpeechPreview?(words.joined(separator: " "), u.app, stablePrefix, !canPlan, focus)
+            }
         }
     }
 
@@ -494,7 +554,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
         utterance = nil
         u.ended = .now
         defer { refreshState() }
-        guard u.samples.count >= Self.minSamples, let transcriber = models?.transcriber else {
+        guard u.samples.count >= Self.minSamples, let models else {
             onNote?("dropped a sound of \(Self.milliseconds(u.samples)) ms: too short")
             return u.ax.cancel()
         }
@@ -503,25 +563,31 @@ public final class ParakeetVoiceEngine: ObservableObject {
         lastTranscription = Task { [weak self, u] in
             await previous?.value
             await partial?.value  // no new one starts while `transcribing`
-            await self?.transcribe(u, with: transcriber, epoch: epoch)
+            await self?.transcribe(u, with: models, epoch: epoch)
             self?.transcribing -= 1
             self?.refreshState()
         }
     }
 
-    private func transcribe(_ u: Utterance, with transcriber: any SpeechTranscribing, epoch: Int) async {
+    private func transcribe(_ u: Utterance, with models: VoiceModels, epoch: Int) async {
         guard epoch == cancelEpoch else { return note(u, "cancelled before it was transcribed") }
         let text: String
         let asked = ContinuousClock.now
         do {
-            text = try await transcriber.transcribe(u.samples).trimmingCharacters(in: .whitespacesAndNewlines)
+            if u.samples.count <= Self.maxPartialSamples, let earlybird = models.earlybird,
+               let final = try? await earlybird.update(u.samples, utterance: u.id, final: true),
+               (final.confidence ?? 0) >= Self.earlybirdConfidence, !final.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                text = final.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                text = try await models.transcriber.transcribe(u.samples).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
         } catch {
             if epoch == cancelEpoch { onError?("Transcription failed: \(error.localizedDescription)") }
             return
         }
         let stt = ContinuousClock.now - asked
         guard !text.isEmpty else { return note(u, "no words recognized") }
-        var context = VoiceContext(app: u.app, focused: await u.focused.value)
+        var context = VoiceContext(app: u.app, focused: await u.focused.value, deliberate: u.deliberate)
         let ax = await u.ax.value
         guard epoch == cancelEpoch else { return note(u, "cancelled after it was transcribed") }
         context.heard = HeardTiming(speechMS: Self.milliseconds(u.samples), pauseMS: u.pause.map { Int(($0 * 1000).rounded()) },

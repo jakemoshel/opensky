@@ -246,23 +246,30 @@ struct BrainSetup: View {
     }
 
     @ViewBuilder private var ollama: some View {
-        if let models = state.ollamaModels, !models.isEmpty {
-            SettingRow(title: "Model", note: "Choose one that reads images.") {
-                SkyMenu("Model", selection: Binding(get: { state.model(for: brain) }, set: { state.pick(model: $0, for: brain) }),
+        let models = state.ollamaModels?.filter(\.readsImages) ?? []
+        if !models.isEmpty {
+            SettingRow(title: "Vision model", note: state.offlineModelReady ? "Ready for offline use" : nil) {
+                SkyMenu("Vision model", selection: Binding(get: { state.model(for: brain) }, set: { state.pick(model: $0, for: brain) }),
                         options: models.map { ($0.name, $0.name) })
             }
-            if !models.contains(where: \.readsImages) {
-                Text("Skydrift needs a model that reads images. Run: ollama pull \(brain.defaultModel)")
-                    .font(Sky.small).foregroundStyle(Sky.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            }
-        } else {
-            HStack(spacing: Sky.Space.s) {
-                Text(state.ollamaModels == nil ? "Ollama is not running. Open it, then check again."
-                     : "Ollama has no models yet. Run: ollama pull \(brain.defaultModel)")
-                    .font(Sky.small).foregroundStyle(Sky.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
+        } else if state.ollamaModels == nil {
+            SettingRow(title: "Start Ollama", note: "Install Ollama and open it once to run your model on this Mac.") {
+                if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.electron.ollama") {
+                    Button("Open Ollama") { NSWorkspace.shared.open(app) }
+                } else {
+                    Link("Get Ollama", destination: URL(string: "https://ollama.com/download/mac")!)
+                }
                 Button("Check again") { state.detectOllama() }
             }
+        } else {
+            SettingRow(title: "Download vision model", note: "One-time download. Afterward, the model works offline.") {
+                if state.downloadingOllamaModel {
+                    ProgressView().controlSize(.small).accessibilityLabel("Downloading vision model")
+                } else {
+                    Button(state.ollamaDownloadError == nil ? "Download" : "Retry") { state.downloadOllamaModel() }
+                }
+            }
+            if let error = state.ollamaDownloadError { Warning(error) }
         }
     }
 }

@@ -48,6 +48,7 @@ class StreamTiming:
     first_token_at: float | None = None  # first non-empty text delta
     done_at: float | None = None
     input_tokens: int | None = None
+    cached_input_tokens: int | None = None
     output_tokens: int | None = None
     speed: str | None = None  # what the server says it ran at: "fast" or "standard"
 

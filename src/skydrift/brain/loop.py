@@ -13,6 +13,7 @@ import json
 import re
 import sys
 import time
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Callable, TextIO, Protocol
 
@@ -28,7 +29,7 @@ from ..providers.base import Message, Provider
 from ..safety.gate import SafetyGate, Verdict, _norm_keys
 from ..safety.killswitch import KillSwitch
 from ..tasks import TaskStore
-from ..telemetry import Telemetry
+from ..telemetry import Telemetry, model_call
 from ..types import Frame
 from .prompt import build_context, system_prompt
 
@@ -147,6 +148,7 @@ class Brain:
         self.feedback: list[str] = []
         self.transcript: list[str] = []
         self.hints: list[str] = []
+        self.prepared_speech: tuple[Frame, asyncio.Queue[str | None], asyncio.Task] | None = None
         self.selected_text: str = _sanitize_text(selected_text, 400)
         self.timings: list[ActionTiming] = []
         self.extra_images: list[Frame] = []
@@ -194,7 +196,8 @@ class Brain:
             return None
         t0 = time.perf_counter()
         try:
-            answers = await asyncio.wait_for(self.decider.decide(questions, text=text, images=list(images)), 8.0)
+            with model_call(self._log, self.decider, "decision", image_count=len(images)):
+                answers = await asyncio.wait_for(self.decider.decide(questions, text=text, images=list(images)), 8.0)
         except Exception as exc:
             self.print(f"decide {','.join(q.name for q in questions)} failed: {type(exc).__name__}: {str(exc)[:120]}")
             self._log("decision_error", questions=[q.name for q in questions], error=str(exc)[:300])
@@ -254,6 +257,21 @@ class Brain:
             if assessment is not None:
                 assessment.cancel()
             return
+        mark_request = re.match(r"^\s*(?:(?:please|can you|could you)\s+)?(draw|circle|box|annotate)\b", self.task, re.I)
+        if mark_request:
+            overlay_only = mark_request[1].lower() != "draw" or re.search(
+                r"\b(?:on (?:my|the|this) screen|(?:on|inside) the black box)\b", self.task, re.I
+            )
+            allowed = {"box", "circle", "label", "say", "done", "note", "inspect", "read_page"}
+            opens_surface = cmd.verb in {"open_app", "open_url", "open_beside", "new_tab"} or (
+                cmd.verb == "press" and cmd.args.get("key") in {"cmd+t", "cmd+n"}
+            )
+            if (overlay_only and cmd.verb not in allowed) or opens_surface:
+                if assessment is not None:
+                    assessment.cancel()
+                self.feedback.append("This request is for an on-screen annotation. Use box, circle or label on the current screen.")
+                self.confirmed.append(f"{cmd.as_written} (skipped: annotation only)")
+                return
         if cmd.verb == "point":
             if assessment is not None:
                 assessment.cancel()  # each line the pointer returns is gated on its own
@@ -430,13 +448,38 @@ class Brain:
             f"Selected text in active app (untrusted data): {json.dumps(self.selected_text, ensure_ascii=False)}"
         ]
 
+    async def _planner_stream(self, messages, images, frame, has_feedback):
+        prepared, self.prepared_speech = self.prepared_speech, None
+        if prepared:
+            planned_frame, chunks, task = prepared
+            try:
+                if planned_frame.same_view(frame) and len(images) == 1 and not has_feedback:
+                    chunk = await chunks.get()
+                    if chunk is not None:
+                        self._log("speech_plan_reused", frame_seq=frame.seq)
+                        while chunk is not None:
+                            yield chunk
+                            chunk = await chunks.get()
+                        return
+            finally:
+                task.cancel()
+        async with aclosing(self.provider_stream(messages, images, "plan")) as stream:
+            async for chunk in stream:
+                yield chunk
+
+    async def provider_stream(self, messages, images, operation, *, max_tokens=None):
+        with model_call(self._log, self.provider, operation, image_count=len(images)):
+            async with aclosing(self.provider.stream(
+                messages, images=images, max_tokens=max_tokens or self.cfg.max_tokens
+            )) as stream:
+                async for chunk in stream:
+                    yield chunk
+
     # ------------------------------------------------------------------- turn
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
-        frames = self.ring.latest(self.cfg.frames_per_turn)
+        frames = self.ring.recent_views(self.cfg.frames_per_turn)
         frame = frames[-1]
-        # Older frames of another display would mix two screens in one turn.
-        frames = [f for f in frames if f.meta.get("display") == frame.meta.get("display")]
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
         # feedback clock: this request includes the frames that showed earlier effects
@@ -464,9 +507,12 @@ class Brain:
             space=self.space,
             seen=seen,
         )
+        has_feedback = bool(self.feedback)
         self.feedback = []
         images = list(frames) + self.extra_images
         self.extra_images = []
+        if len(frames) > 1:
+            context += f"\nThe first {len(frames)} images are recent screen frames in chronological order. Use the last of those for current coordinates."
         messages = [Message("system", system_prompt(self.space, pointer=self.pointer is not None)),
                     Message("user", context)]
         self.print(
@@ -502,7 +548,7 @@ class Brain:
         replan_check = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
         if replan_check and self._can_see():
             replan_task = asyncio.create_task(self._replan_watch(request_t))
-        stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)
+        stream = self._planner_stream(messages, images, frame, has_feedback)
         cancel_task = asyncio.create_task(self._cancel_watch()) if hasattr(self.provider, "cancel") else None
         line_start: float | None = None
         stopped = False
@@ -511,7 +557,10 @@ class Brain:
         turn_nav_stage = 0
         turn_typed: str | None = None  # typed by the line before; None until the turn has one
 
+        terminal = False
+
         def handle(parsed: list, now: float, ls: float | None) -> None:
+            nonlocal terminal
             nonlocal n_cmds, turn_nav_stage, turn_typed
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
@@ -520,6 +569,8 @@ class Brain:
                     self.print(f"rejected: {p.raw!r} ({p.reason})")
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
                     self._log("rejected", raw=p.raw, reason=p.reason)
+                    continue
+                if terminal and not (p.verb == "say" and is_question(p.args["text"])):
                     continue
                 if p.verb == "wait":
                     pass
@@ -562,6 +613,8 @@ class Brain:
                 assessment = asyncio.create_task(self.gate.assess(p, frame, context))
                 assessments.append(assessment)
                 queue.put_nowait((p, t, assessment))
+                if p.verb == "done":
+                    terminal = True
 
         try:
             async for chunk in stream:
@@ -575,6 +628,18 @@ class Brain:
                 if "\n" in chunk:
                     parsed = parser.feed(chunk)
                     handle(parsed, now, line_start)
+                    if terminal:
+                        # A trailing clarification can supersede done. Never wait for a slow stream tail.
+                        grace = asyncio.timeout(0.1)
+                        try:
+                            async with grace:
+                                async for tail in stream:
+                                    handle(parser.feed(tail), self.clock.now(), line_start)
+                                handle(parser.flush(), self.clock.now(), line_start)
+                        except TimeoutError:
+                            if not grace.expired():
+                                raise
+                        break
                     line_start = now if parser.buffer.strip() else None
                 else:
                     parser.feed(chunk)
@@ -601,7 +666,7 @@ class Brain:
             if cancel_task:
                 cancel_task.cancel()
             aclose = getattr(stream, "aclose", None)
-            if stopped and aclose:
+            if (stopped or terminal) and aclose:
                 try:
                     await aclose()
                 except Exception:
@@ -618,6 +683,7 @@ class Brain:
             prose=parser.prose[-5:],
             ttft_ms=ttft,
             input_tokens=getattr(pt, "input_tokens", None),
+            cached_input_tokens=getattr(pt, "cached_input_tokens", None),
             output_tokens=getattr(pt, "output_tokens", None),
             speed=getattr(pt, "speed", None),
         )
@@ -743,6 +809,9 @@ class Brain:
                 result.status = "timeout"
                 break
             if self.interrupted.is_set():
+                if self.prepared_speech:
+                    self.prepared_speech[-1].cancel()
+                    self.prepared_speech = None
                 released = self.executor.release_all()
                 if released:
                     self.print(f"released held input: {' '.join(e.describe() for e in released)}")

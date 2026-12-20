@@ -18,10 +18,10 @@ import Testing
 
     @Test func tokensMatchTheDesignSystemInBothAppearances() {
         let tokens: [(Color, UInt32, UInt32)] = [
-            (Sky.panel, 0xEDF7FE, 0x0F1A24), (Sky.raised, 0xFFFFFF, 0x172532), (Sky.ink, 0x15232F, 0xE9F1F7), (Sky.ink2, 0x435B6E, 0x9FB2C2),
-            (Sky.live, 0x17598A, 0x8CCBF2), (Sky.delete, 0xA32A24, 0xF58A7E), (Sky.running, 0x2A855C, 0x3FCF8E), (Sky.onFill, 0xFFFFFF, 0x0B1620),
-            (Sky.wave, 0x6DB3E3, 0x6DB3E3), (Sky.crest, 0x17598A, 0xD6ECFB),
-            (Sky.captionPanel, 0x10171E, 0x10171E), (Sky.captionInk, 0xE9F1F7, 0xE9F1F7),
+            (Sky.panel, 0xF5F5F5, 0x0C0C0E), (Sky.raised, 0xFFFFFF, 0x121214), (Sky.ink, 0x0A0A0A, 0xF5F5F5), (Sky.ink2, 0x52525B, 0xA1A1AA),
+            (Sky.live, 0x171717, 0xF4F4F5), (Sky.delete, 0xB91C1C, 0xF87171), (Sky.running, 0x15803D, 0x4ADE80), (Sky.onFill, 0xFFFFFF, 0x0A0A0A),
+            (Sky.wave, 0x52525B, 0xA1A1AA), (Sky.crest, 0x0A0A0A, 0xFAFAFA),
+            (Sky.captionPanel, 0x111113, 0x111113), (Sky.captionInk, 0xF5F5F5, 0xF5F5F5),
         ]
         for (color, light, dark) in tokens {
             #expect(rgba(color, dark: false).hex == light && rgba(color, dark: false).alpha == 1)
@@ -34,8 +34,8 @@ import Testing
             #expect(abs(rgba(Sky.hairline(increasedContrast: false), dark: dark).alpha - normal) < 0.005)
             #expect(abs(rgba(Sky.hairline(increasedContrast: true), dark: dark).alpha - 0.45) < 0.005)
         }
-        #expect(rgba(Sky.hairline(increasedContrast: false), dark: false).hex == 0x15232F)
-        #expect(rgba(Sky.hairline(increasedContrast: false), dark: true).hex == 0xE9F1F7)
+        #expect(rgba(Sky.hairline(increasedContrast: false), dark: false).hex == 0x17191C)
+        #expect(rgba(Sky.hairline(increasedContrast: false), dark: true).hex == 0xF8FAFC)
         for dark in [false, true] {
             let normal = rgba(Sky.captionBorder(increasedContrast: false), dark: dark)
             let strong = rgba(Sky.captionBorder(increasedContrast: true), dark: dark)
@@ -85,10 +85,10 @@ import Testing
     }
 
     @Test func overlayPresets() {
-        #expect(OverlayColor.allCases.map(\.hex) == [0x8CCBF2, 0x3FCF8E, 0xF0B83A, 0xFF7C93, 0xFFFFFF])
+        #expect(OverlayColor.allCases.map(\.hex) == [0x38BDF8, 0x3FCF8E, 0xF0B83A, 0xFF7C93, 0xFFFFFF])
         #expect(OverlayColor.allCases.map(\.stroke) == [2, 2, 2, 2, 3])
         // Every stroke has an edge: 60% dark, or solid black for high contrast.
-        #expect(abs(rgba(OverlayColor.cyan.edge, dark: false).alpha - 0.6) < 0.005 && rgba(OverlayColor.cyan.edge, dark: false).hex == 0x10171E)
+        #expect(abs(rgba(OverlayColor.cyan.edge, dark: false).alpha - 0.6) < 0.005 && rgba(OverlayColor.cyan.edge, dark: false).hex == 0x15171D)
         #expect(rgba(OverlayColor.highContrast.edge, dark: false) == (0, 1))
         // Callouts sit on other apps: they do not follow the appearance.
         for c in OverlayColor.allCases { #expect(rgba(c.color, dark: true) == rgba(c.color, dark: false)) }

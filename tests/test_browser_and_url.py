@@ -157,6 +157,8 @@ def test_open_url_rejects_bad_browser_and_extra_args():
     ("go to youtube and search for C++ pointers & refs", "https://www.youtube.com/results?search_query=C%2B%2B+pointers+%26+refs", None),
     ("search google for macOS accessibility api", "https://www.google.com/search?q=macOS+accessibility+api", None),
     ("search the web for best ramen in Tokyo", "https://www.google.com/search?q=best+ramen+in+Tokyo", None),
+    ("open the website github", "https://github.com", None),
+    ("go to github dot com slash OpenAI slash codex", "https://github.com/OpenAI/codex", None),
     ("search github for vllm paged attention", "https://github.com/search?q=vllm+paged+attention", None),
     ("search youtube for Theo videos in Chrome", "https://www.youtube.com/results?search_query=Theo+videos", "Google Chrome"),
 ])
@@ -214,6 +216,8 @@ def test_prose_with_dots_never_parsed_as_url():
     ("switch to vscode", "Visual Studio Code"),
     ("open the Notes app", "Notes"),
     ("open Safari application", "Safari"),
+    ("open up my Notes app", "Notes"),
+    ("switch over to Text Edit", "Text Edit"),
 ])
 def test_tier0_open_app_browser_suffix_and_aliases(utterance, expected_app):
     fp = FastPath()
@@ -405,6 +409,13 @@ def test_commands_with_leadins_in_focused_text_field_never_dictate(text, expecte
     d = run(route_utterance(text, focused_is_text=True, focused_role="AXTextField", app_name="Google Chrome"))
     assert d.addressed is True
     assert d.mode == expected_mode, (text, d)
+
+
+@pytest.mark.parametrize("text", ["Say I can do Friday but ask what time", "Can you say I can do Friday?"])
+def test_spoken_draft_goes_to_the_planner_even_in_a_focused_chat(text):
+    d = run(route_utterance(text, focused_is_text=True, focused_role="AXTextArea", app_name="Claude"))
+    assert d.addressed is True
+    assert d.mode == "vision_cua", d
 
 
 @pytest.mark.parametrize("prose", [

@@ -10,6 +10,7 @@ public final class UserInputTap {
     public var onDecision: ((InputArbiter.Decision, ObservedInput) -> Void)?
     /// Whether commands are in flight (user input interrupts only then).
     public var agentBusy: () -> Bool = { false }
+    var planning: () -> Bool = { false }
     public private(set) var arbiter = InputArbiter()
     public private(set) var error: String?
     let clock: SessionClock
@@ -53,7 +54,8 @@ public final class UserInputTap {
     /// Feed one event through the arbiter (also used by tests).
     @discardableResult
     public func handle(_ input: ObservedInput) -> InputArbiter.Decision {
-        let d = arbiter.observe(input, agentBusy: agentBusy())
+        let stopOnClick = input.kind == .mouseDown && planning()
+        let d = arbiter.observe(input, agentBusy: agentBusy() || stopOnClick)
         if d != .ignore { onDecision?(d, input) }
         return d
     }

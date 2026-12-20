@@ -7,6 +7,9 @@ private: only their owner can read them.
 """
 from __future__ import annotations
 
+import asyncio
+from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 import os
 import time
@@ -15,6 +18,47 @@ from pathlib import Path
 from typing import Any
 
 from .clock import SessionClock
+
+
+# Child tasks inherit the request even when the next utterance has already begun.
+request_number: ContextVar[int | None] = ContextVar("request_number", default=None)
+
+
+@contextmanager
+def model_call(log, model, operation: str, *, base_url: str = "", image_count: int | None = None):
+    """Record only call metadata in the local session log."""
+    from .providers._http import is_loopback
+
+    name = model if isinstance(model, str) else model.name
+    endpoint = base_url or getattr(model, "base_url", "")
+    local = name in {"local", "speech-transcriber"} or name.split(":")[0] == "fake" or is_loopback(endpoint)
+    call = uuid.uuid4().hex[:12]
+    fields = {"call_id": call, "model": name, "operation": operation, "location": "local" if local else "cloud"}
+    if image_count is not None:
+        fields["images"] = image_count
+    start = time.perf_counter()
+    log("model_call_started", **fields)
+    outcome = "ok"
+    try:
+        yield
+    except (asyncio.CancelledError, GeneratorExit):
+        outcome = "cancelled"
+        raise
+    except Exception:
+        outcome = "error"
+        raise
+    finally:
+        reported = getattr(model, "reported_model", None)
+        if local and isinstance(reported, str) and reported in ("kinglet-2b", "opendecider-nano"):
+            fields["model"] = reported
+        timing = getattr(model, "timing", None)
+        usage = {}
+        for key in ("input_tokens", "cached_input_tokens", "output_tokens"):
+            if (value := getattr(timing, key, None)) is not None:
+                usage[key] = value
+        if token := getattr(timing, "first_token_at", None):
+            usage["ttft_ms"] = round((token - timing.request_start) * 1000, 1)
+        log("model_call", **fields, **usage, outcome=outcome, ms=round((time.perf_counter() - start) * 1000, 1))
 
 
 class Telemetry:
@@ -38,6 +82,8 @@ class Telemetry:
     def event(self, type_: str, **fields: Any) -> None:
         if not self._fh or self.muted:
             return
+        if type_ in {"model_call", "model_call_started", "local_action"} and request_number.get() is not None:
+            fields["request_number"] = request_number.get()
         rec = {"t": round(self.clock.now(), 4), "type": type_, **fields}
         try:
             self._fh.write(self._without_hidden(json.dumps(rec, default=str)) + "\n")

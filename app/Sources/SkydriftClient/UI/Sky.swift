@@ -18,71 +18,88 @@ extension NSColor {
     }
 }
 
-/// Skydrift's design tokens. Every color, font, radius, spring and timing
-/// in the app and its overlays comes from here.
+/// OpenSkyDrive's shared native interface and overlay tokens, styled after Overlay (overlay.works).
 ///
-/// Neutrals carry the interface and a light sky blue, anchored on #D6ECFB and
-/// #6DB3E3, is the only accent. State is told by the Line's shape and by words.
-/// Red appears in one place: the button that approves a deletion. Green does
-/// too: the dot of a local server that answers.
+/// Crisp neutral monochrome surfaces (`#F5F5F5`/`#FFFFFF` in light, `#0C0C0E`/`#121214` in dark),
+/// 1 px zinc hairlines (`#E4E4E7`/`#27272A`), high-contrast ink buttons, and semantic green/amber/red
+/// only for live status, warnings, and destructive actions.
 public enum Sky {
-    public static let panel = Color(light: 0xEDF7FE, dark: 0x0F1A24)
-    public static let ink = Color(light: 0x15232F, dark: 0xE9F1F7)
-    public static let ink2 = Color(light: 0x435B6E, dark: 0x9FB2C2)
-    public static let live = Color(light: 0x17598A, dark: 0x8CCBF2)
-    public static let delete = Color(light: 0xA32A24, dark: 0xF58A7E)
-    /// A dot next to words that say the same, never text.
-    public static let running = Color(light: 0x2A855C, dark: 0x3FCF8E)
+    /// Outer page / workspace rail surface (`--a-page`: `#F5F5F5` / `#0C0C0E`).
+    public static let panel = Color(light: 0xF5F5F5, dark: 0x0C0C0E)
+    /// Elevated panel / card surface (`--a-panel`: `#FFFFFF` / `#121214`).
+    public static let raised = Color(light: 0xFFFFFF, dark: 0x121214)
+    /// Primary text (`--foreground`: `#0A0A0A` / `#F5F5F5`).
+    public static let ink = Color(light: 0x0A0A0A, dark: 0xF5F5F5)
+    /// Secondary label text (`#52525B` / `#A1A1AA`, high-contrast readable on panel and card).
+    public static let ink2 = Color(light: 0x52525B, dark: 0xA1A1AA)
+    /// Muted / faint metadata (`--a-faint`: `#71717A` / `#71717A`).
+    public static let faint = Color(light: 0x71717A, dark: 0x71717A)
+    /// Primary interactive monochrome accent (`--sl-btn`: `#171717` / `#F4F4F5`).
+    public static let live = Color(light: 0x171717, dark: 0xF4F4F5)
+    /// Semantic danger (`#B91C1C` / `#F87171`).
+    public static let delete = Color(light: 0xB91C1C, dark: 0xF87171)
+    /// Semantic live / completed green (`--a-ok`: `#15803D` / `#4ADE80`).
+    public static let running = Color(light: 0x15803D, dark: 0x4ADE80)
+    /// Semantic warning amber (`#D97706` / `#FBBF24`).
+    public static let warning = Color(light: 0xD97706, dark: 0xFBBF24)
     /// Text on a `live` or `delete` fill.
-    public static let onFill = Color(light: 0xFFFFFF, dark: 0x0B1620)
-    /// Cards and fields that sit on `panel`.
-    public static let raised = Color(light: 0xFFFFFF, dark: 0x172532)
+    public static let onFill = Color(light: 0xFFFFFF, dark: 0x0A0A0A)
 
-    /// The Line's own tones, never used for text: its body, and its peak.
-    public static let wave = Color(light: 0x6DB3E3, dark: 0x6DB3E3)
-    public static let crest = Color(light: 0x17598A, dark: 0xD6ECFB)
+    /// The Line's monochrome tones: quiet zinc body, crisp ink peak.
+    public static let wave = Color(light: 0x52525B, dark: 0xA1A1AA)
+    public static let crest = Color(light: 0x0A0A0A, dark: 0xFAFAFA)
 
-    /// Borders and dividers: `ink` at 12%, or 45% with Increase Contrast.
+    /// Borders and dividers: `ink` at 12% (matching `#E4E4E7` / `#27272A`), or 45% with Increase Contrast.
     public static func hairline(increasedContrast: Bool) -> Color {
-        Color(light: 0x15232F, dark: 0xE9F1F7, lightAlpha: increasedContrast ? 0.45 : 0.12,
+        Color(light: 0x17191C, dark: 0xF8FAFC, lightAlpha: increasedContrast ? 0.45 : 0.12,
               darkAlpha: increasedContrast ? 0.45 : 0.12)
     }
 
-    /// The resting fill of round buttons and segmented tracks.
-    public static let quiet = Color(light: 0x17598A, dark: 0xD6ECFB, lightAlpha: 0.08, darkAlpha: 0.08)
-    /// The fill of a selected segment, a sidebar row or a lit button, under `ink` or `live`.
-    public static let selected = Color(light: 0x6DB3E3, dark: 0x6DB3E3, lightAlpha: 0.26, darkAlpha: 0.26)
+    /// Resting fill of subtle tracks, chips, and hover states (`--a-seg` / `--surface-subtle`).
+    public static let quiet = Color(light: 0x17171C, dark: 0xF4F4F5, lightAlpha: 0.055, darkAlpha: 0.085)
+    /// Active segment pill on `quiet` (`--a-seg-on`: `#FFFFFF` / `#2A2A2F`).
+    public static let segActive = Color(light: 0xFFFFFF, dark: 0x2A2A2F)
+    /// Selected row / active rail item (`--a-active`: `#17171C` 7% / `#F4F4F5` 10%).
+    public static let selected = Color(light: 0x17171C, dark: 0xF4F4F5, lightAlpha: 0.075, darkAlpha: 0.10)
+    /// Composer box surface (`--a-comp`: `#F5F5F5` / `#18181B`).
+    public static let composer = Color(light: 0xF5F5F5, dark: 0x18181B)
 
     /// Callouts and answer cards sit on other apps, so their colors ignore the appearance.
-    public static let captionPanel = Color(nsColor: NSColor(hex: 0x10171E))
-    public static let captionInk = Color(nsColor: NSColor(hex: 0xE9F1F7))
-    /// Notes beside marked words: light, like a paper slip, on light and dark pages alike.
-    public static let notePanel = Color(nsColor: NSColor(hex: 0xEAF5FD))
-    public static let noteInk = Color(nsColor: NSColor(hex: 0x15232F))
+    public static let captionPanel = Color(nsColor: NSColor(hex: 0x111113))
+    public static let captionInk = Color(nsColor: NSColor(hex: 0xF5F5F5))
+    /// Notes beside marked words: clean Overlay paper slip.
+    public static let notePanel = Color(nsColor: NSColor(hex: 0xFAFAFA))
+    public static let noteInk = Color(nsColor: NSColor(hex: 0x0A0A0A))
     /// Subtle edge on dark overlay cards (`AnswerCard`, `CaptionView`), stronger with Increase Contrast.
     public static func captionBorder(increasedContrast: Bool = false) -> Color {
         Color(nsColor: NSColor(hex: 0xFFFFFF, alpha: increasedContrast ? 0.45 : 0.14))
     }
 
-    public static let body = Font.system(size: 13), strong = Font.system(size: 13, weight: .semibold)
+    public static let body = Font.system(size: 13)
+    public static let strong = Font.system(size: 13, weight: .medium)
     /// The command bar.
-    public static let hero = Font.system(size: 15)
-    public static let small = Font.system(size: 11), title = Font.system(size: 20, weight: .semibold)
+    public static let hero = Font.system(size: 14)
+    public static let small = Font.system(size: 11.5)
+    public static let title = Font.system(size: 20, weight: .semibold)
+    /// Editorial serif accent matching Overlay's Libre Baskerville / Lusitana headers.
+    public static let editorial = Font.system(size: 22, weight: .regular, design: .serif)
     /// Measured values only: `212 ms`, `64%`, `381 / 465 MB`.
     public static let data = Font.system(size: 11, weight: .medium, design: .monospaced).monospacedDigit()
 
     /// `body` and `strong` for measuring text before it is drawn.
     static let bodyMetrics = NSFont.systemFont(ofSize: 13)
-    public static let heroMetrics = NSFont.systemFont(ofSize: 15)
+    public static let heroMetrics = NSFont.systemFont(ofSize: 14)
     static let strongMetrics = NSFont.systemFont(ofSize: 13, weight: .semibold)
 
     /// How opaque `panel` is over the material.
-    public static let panelTint = 0.88
+    public static let panelTint = 0.94
     /// The Line's stroke.
     public static let lineWidth: CGFloat = 1.5
 
     public enum Radius {
-        public static let panel: CGFloat = 12, control: CGFloat = 7
+        public static let panel: CGFloat = 16
+        public static let panelCard: CGFloat = 12
+        public static let control: CGFloat = 8
     }
 
     public enum Space {
@@ -129,7 +146,7 @@ public enum OverlayColor: String, CaseIterable, Identifiable, Sendable {
 
     public var hex: UInt32 {
         switch self {
-        case .cyan: return 0x8CCBF2
+        case .cyan: return 0x38BDF8
         case .emerald: return 0x3FCF8E
         case .amber: return 0xF0B83A
         case .rose: return 0xFF7C93
@@ -141,7 +158,7 @@ public enum OverlayColor: String, CaseIterable, Identifiable, Sendable {
     /// Stroke of a box, points.
     public var stroke: CGFloat { self == .highContrast ? 3 : 2 }
     /// The 1 pt outline around every stroke, so it reads on any app.
-    var edge: Color { self == .highContrast ? .black : Sky.captionPanel.opacity(0.6) }
+    var edge: Color { self == .highContrast ? .black : Color(nsColor: NSColor(hex: 0x15171D)).opacity(0.6) }
 }
 
 /// The material behind floating panels. SwiftUI's own version dims while the
@@ -173,7 +190,7 @@ struct PanelMaterial: NSViewRepresentable {
     }
 }
 
-/// Material, then `panel` at 88%, then a 1 px hairline. Solid with Reduce Transparency.
+/// Overlay floating surface: crisp panel fill over subtle material, with a 1 px hairline.
 struct SkySurface: ViewModifier {
     let radius: CGFloat
     let corners: RoundedCornerStyle
@@ -188,7 +205,7 @@ struct SkySurface: ViewModifier {
                 if !solid { PanelMaterial(radius: radius) }
                 shape.fill(Sky.panel.opacity(solid ? 1 : Sky.panelTint))
             }
-            .overlay { shape.strokeBorder(Sky.hairline(increasedContrast: contrast == .increased), lineWidth: 1 / scale) }
+            .overlay { shape.strokeBorder(Sky.hairline(increasedContrast: contrast == .increased), lineWidth: max(1, 1 / scale)) }
     }
 }
 
@@ -212,45 +229,63 @@ public struct Hairline: View {
     }
 }
 
-/// The one button: filled for the main action, else with a hairline border.
+/// Overlay button: solid high-contrast ink pill/button for primary actions, crisp bordered card button for secondary.
 public struct SkyButton: ButtonStyle {
     var fill: Color?
-    public init(fill: Color? = nil) { self.fill = fill }
-    public func makeBody(configuration: Configuration) -> some View { SkyButtonBody(configuration: configuration, fill: fill) }
+    var pill: Bool = false
+    public init(fill: Color? = nil, pill: Bool = false) {
+        self.fill = fill
+        self.pill = pill
+    }
+    public func makeBody(configuration: Configuration) -> some View {
+        SkyButtonBody(configuration: configuration, fill: fill, pill: pill)
+    }
 }
 
 private struct SkyButtonBody: View {
     let configuration: ButtonStyleConfiguration
     let fill: Color?
+    let pill: Bool
     @State private var hovers = false
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
-        let shape = Capsule(style: .circular)
+        let radius: CGFloat = pill ? 999 : Sky.Radius.control
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         configuration.label
             .font(fill == nil ? Sky.body : Sky.strong)
             .lineLimit(1)
             .foregroundStyle(fill == nil ? Sky.ink : Sky.onFill)
-            .padding(.horizontal, Sky.Space.m)
-            .frame(height: 24)
+            .padding(.horizontal, pill ? Sky.Space.l : Sky.Space.m)
+            .frame(height: pill ? 32 : 28)
             .fixedSize()
-            .background { if let fill { shape.fill(fill) } else if hovers && enabled { shape.fill(Sky.quiet) } }
-            .overlay { if fill == nil { shape.strokeBorder(Sky.hairline(increasedContrast: contrast == .increased)) } }
+            .background {
+                if let fill {
+                    shape.fill(fill)
+                } else {
+                    shape.fill(hovers && enabled ? Sky.quiet : Sky.raised)
+                }
+            }
+            .overlay {
+                if fill == nil {
+                    shape.strokeBorder(Sky.hairline(increasedContrast: contrast == .increased), lineWidth: 1)
+                }
+            }
             .contentShape(shape)
             .opacity(!enabled ? 0.5 : configuration.isPressed ? Sky.Motion.pressedOpacity : 1)
             .onHover { hovers = $0 }
     }
 }
 
-/// Two or three choices in a row. The system's own segmented control takes
-/// the accent color of the Mac, which clashes with the powder blue.
+/// Overlay segmented switch (`.a-seg`): muted track with an elevated white/slate active pill.
 public struct SkySegments<Value: Hashable>: View {
     let label: String
     let options: [(value: Value, name: String)]
     let compact: Bool
     @Binding var selection: Value
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
 
     public init(_ label: String, selection: Binding<Value>, options: [(Value, String)], compact: Bool = false) {
         self.label = label
@@ -260,24 +295,30 @@ public struct SkySegments<Value: Hashable>: View {
     }
 
     public var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 2) {
             ForEach(options, id: \.value) { option in
                 let on = option.value == selection
                 Button { selection = option.value } label: {
                     Text(option.name)
-                        .font(compact ? Sky.small : Sky.body)
+                        .font(compact ? Sky.small.weight(on ? .medium : .regular) : Sky.body.weight(on ? .medium : .regular))
                         .foregroundStyle(on ? Sky.ink : Sky.ink2)
                         .lineLimit(1).fixedSize()
-                        .padding(.horizontal, compact ? 9 : Sky.Space.m)
-                        .frame(height: compact ? 20 : 22)
-                        .background { if on { Capsule(style: .circular).fill(Sky.selected) } }
-                        .contentShape(Capsule())
+                        .padding(.horizontal, compact ? 10 : Sky.Space.m)
+                        .frame(height: compact ? 22 : 26)
+                        .background {
+                            if on {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Sky.segActive)
+                                    .shadow(color: .black.opacity(scheme == .dark ? 0.25 : 0.06), radius: 1.5, y: 1)
+                            }
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(Pressable())
             }
         }
         .padding(2)
-        .background { Capsule(style: .circular).fill(Sky.quiet) }
+        .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.quiet) }
         .animation(reduceMotion ? nil : Sky.Motion.control, value: selection)
         .accessibilityRepresentation {
             Picker(label, selection: $selection) {
@@ -287,7 +328,7 @@ public struct SkySegments<Value: Hashable>: View {
     }
 }
 
-/// One choice of many, behind the same button as everything else.
+/// One choice of many, behind the same Overlay card button as everything else.
 public struct SkyMenu<Value: Hashable>: View {
     let label: String
     let options: [(value: Value, name: String)]
@@ -332,20 +373,21 @@ private struct SkyField: ViewModifier {
             .textFieldStyle(.plain)
             .font(Sky.body)
             .focused($focused)
-            .padding(.horizontal, Sky.Space.s)
-            .frame(height: 26)
-            .background { shape.fill(Sky.quiet) }
+            .padding(.horizontal, Sky.Space.s + 2)
+            .frame(height: 30)
+            .background { shape.fill(Sky.raised) }
             .overlay {
-                shape.strokeBorder(focused ? Sky.live : Sky.hairline(increasedContrast: contrast == .increased), lineWidth: focused ? Sky.lineWidth : 1)
+                shape.strokeBorder(focused ? Sky.ink : Sky.hairline(increasedContrast: contrast == .increased),
+                                   lineWidth: focused ? 1.5 : 1)
             }
     }
 }
 
 extension View {
-    /// A one-line text field: a quiet fill, and an accent border with the keyboard.
+    /// A one-line text field: Overlay input fill and crisp border.
     public func skyField() -> some View { modifier(SkyField()) }
 
-    /// A card on `panel`.
+    /// A card on `panel` (`.a-panel`).
     public func skyCard() -> some View { modifier(SkyCard()) }
 }
 
@@ -353,9 +395,10 @@ private struct SkyCard: ViewModifier {
     @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Sky.Radius.panel, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Sky.Radius.panelCard, style: .continuous)
         content
             .background { shape.fill(Sky.raised) }
-            .overlay { shape.strokeBorder(Sky.hairline(increasedContrast: contrast == .increased)) }
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(Sky.hairline(increasedContrast: contrast == .increased), lineWidth: 1) }
     }
 }

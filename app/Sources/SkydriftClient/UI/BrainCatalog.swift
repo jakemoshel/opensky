@@ -44,21 +44,24 @@ public enum BrainCatalog {
     /// API key. Max, Ultra and Team plans include monthly credits for it.
     public static let claude = choice("anthropic", name: "Claude")
 
-    /// Everything else: keys, free tiers and models on this Mac.
+    public static let local = choice("ollama", name: "On this Mac")
+
+    /// Everything else: keys, free tiers and demo.
     public static let others: [BrainChoice] = [
         BrainChoice(id: "deepseek", name: "DeepSeek Flash", keyAccount: "DEEPSEEK_API_KEY", defaultModel: "deepseek-flash",
                     hint: "Get a key at platform.deepseek.com"),
         choice("gemini", name: "Gemini"),
         choice("openrouter", name: "OpenRouter"),
-        choice("openai", name: "OpenAI"),
+        choice("vercel-ai-gateway", name: "Vercel AI Gateway"),
+        choice("openai", name: "OpenAI API"),
         claude,
-        choice("ollama", name: "Ollama, on this Mac"),
+        local,
         choice("fake", name: "Demo"),
     ]
 
-    public static let all = [chatGPT] + others
+    public static let all = [local, chatGPT] + others.filter { $0 != local }
 
-    public static func choice(id: String?) -> BrainChoice { all.first { $0.id == id } ?? chatGPT }
+    public static func choice(id: String?) -> BrainChoice { all.first { $0.id == id } ?? local }
 
     /// Names, defaults and hints that `BrainLaunch` already has.
     private static func choice(_ vendor: String, name: String) -> BrainChoice {
@@ -76,7 +79,9 @@ public enum BrainCatalog {
     public static func ollamaModels(_ tags: Data) -> [OllamaModel] {
         let reply = try? JSONDecoder().decode(JSONValue.self, from: tags)
         return reply?["models"]?.array?.compactMap { model in
-            model["name"]?.string.map { OllamaModel(name: $0, capabilities: model["capabilities"]?.array?.compactMap(\.string)) }
+            guard let name = model["name"]?.string, !name.hasSuffix(":cloud"), !name.hasSuffix("-cloud"),
+                  model["remote_host"]?.string == nil else { return nil }
+            return OllamaModel(name: name, capabilities: model["capabilities"]?.array?.compactMap(\.string))
         } ?? []
     }
 
@@ -92,7 +97,7 @@ public enum BrainCatalog {
 
     /// The model to switch to when `current` is not installed; nil keeps it.
     public static func ollamaReplacement(for current: String, installed: [OllamaModel]) -> String? {
-        installed.contains { $0.name == current } ? nil : installed.first(where: \.readsImages)?.name
+        installed.contains { $0.name == current && $0.readsImages } ? nil : installed.first(where: \.readsImages)?.name
     }
 }
 

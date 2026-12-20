@@ -50,6 +50,15 @@ class Frame:
     label: str = ""  # e.g. "screen 1 of 2 (cursor here)"
     meta: dict[str, Any] = field(default_factory=dict)
 
+    def same_view(self, other: Frame) -> bool:
+        if self is other:
+            return True
+        return (
+            self.width == other.width and self.height == other.height
+            and self.display == other.display and self.jpeg == other.jpeg
+            and all(self.meta.get(key) == other.meta.get(key) for key in ("display", "region", "scale", "windows"))
+        )
+
     @property
     def mime(self) -> str:
         return "image/jpeg"

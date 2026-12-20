@@ -8,6 +8,17 @@ downloads two speech models the first time you turn on voice. This file lists ea
 - Used for: the Python brain (`src/skydrift/`), the macOS client (`app/`), tests and build scripts.
 - License: MIT. The copyright notice and full text are in [licenses/MIT.txt](licenses/MIT.txt).
 
+## Earlybird and OpenDive
+
+- Earlybird runs as an optional local model from the [Earlybird repository](https://github.com/sahilmahendrakar/earlybird).
+- The registered-app lookup follows [OpenDive](https://github.com/sahilmahendrakar/opendive).
+- Copyright 2026 Sahil Mahendrakar. See [the MIT license](licenses/Earlybird-OpenDive-MIT.txt).
+
+## Screen annotation renderer
+
+- JSON Render Core and React renderer (Vercel, Apache License 2.0), React, React DOM and Scheduler (Meta, MIT), and Zod (Colin McDonnell, MIT) are bundled in the local WebKit renderer.
+- Full notices are in [licenses/AnnotationRenderer.txt](licenses/AnnotationRenderer.txt).
+
 ## FluidAudio
 
 - Source: https://github.com/FluidInference/FluidAudio (version 0.18.7)

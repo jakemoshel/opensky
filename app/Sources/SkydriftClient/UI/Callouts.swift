@@ -133,24 +133,22 @@ extension View {
     }
 }
 
-/// A `box` around its target: a light tint with a thin rounded frame.
+/// An unfilled outline for an explicit `box` annotation.
 struct BoxView: View {
     let rect: CGRect  // screen-local, already outset
     let color: OverlayColor
-    static let radius: CGFloat = 8, fill = 0.12
+    static let radius: CGFloat = 8
     @State private var shown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: min(Self.radius, rect.height / 3), style: .continuous)
-        shape.fill(color.color.opacity(Self.fill))
-            .overlay { shape.strokeBorder(color.color, lineWidth: color.stroke) }
-            .shadow(color: .black.opacity(0.28), radius: 5, y: 1)
+        shape.strokeBorder(color.edge, lineWidth: color.stroke + 2)
+            .overlay { shape.inset(by: 1).strokeBorder(color.color, lineWidth: color.stroke) }
             .frame(width: rect.width, height: rect.height)
-            .scaleEffect(shown || reduceMotion ? 1 : 1.04)
-            .opacity(shown ? 1 : 0)
+            .opacity(shown || reduceMotion ? 1 : 0)
             .position(x: rect.midX, y: rect.midY)
-            .onAppear { withAnimation(.easeOut(duration: 0.18)) { shown = true } }
+            .onAppear { withAnimation(.easeOut(duration: 0.15)) { shown = true } }
     }
 }
 
@@ -203,22 +201,26 @@ struct CalloutsView: View {
         i.shape == "box" ? local(i.rect).insetBy(dx: -CalloutLayout.outset, dy: -CalloutLayout.outset) : local(i.rect)
     }
 
-    var body: some View {
+    var captions: [(ink: BuddyModel.Ink, place: CalloutLayout.Caption)] {
         let captioned = ink.filter { $0.isCallout && !($0.text ?? "").isEmpty }
         let places = CalloutLayout.captions(captioned.map { (CalloutLayout.size(of: $0.text ?? ""), target($0)) }, visible: local(visible))
+        return Array(zip(captioned, places))
+    }
+
+    var body: some View {
         ZStack(alignment: .topLeading) {
             ForEach(ink) { i in
                 Group {
                     switch i.shape {
                     case "box": BoxView(rect: target(i), color: color)
-                    case "label": EmptyView()
+                    case "label", "circleAnnotation": EmptyView()
                     case "text": Text(i.text ?? "").font(Sky.strong).foregroundStyle(color.color).position(x: local(i.rect).midX, y: local(i.rect).midY)
                     default: glance(i)
                     }
                 }
                 .transition(.opacity)
             }
-            ForEach(Array(zip(captioned, places)), id: \.0.id) { i, place in
+            ForEach(captions.filter { $0.ink.shape != "label" }, id: \.ink.id) { i, place in
                 CaptionView(text: i.text ?? "", place: place, color: color).transition(.opacity)
             }
         }
@@ -249,28 +251,9 @@ public struct CalloutSample: View {
     }
 }
 
-/// An answer to read, instead of speech. Always dark with white text so it
-/// reads cleanly over light webpages and dark apps alike.
-struct AnswerCard: View {
+/// Placement of the written reply beside the pill.
+enum AnswerCard {
     static let width: CGFloat = 360
-    static let maxLines = 14
-    let text: String
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Sky.Radius.panel, style: .continuous)
-        Text(text).font(Sky.body).foregroundStyle(Sky.captionInk)
-            .lineSpacing(3)
-            .lineLimit(Self.maxLines)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Sky.Space.l)
-            .padding(.vertical, Sky.Space.m)
-            .frame(width: Self.width)
-            .background { shape.fill(Sky.captionPanel) }
-            .overlay { shape.strokeBorder(Sky.captionBorder(increasedContrast: contrast == .increased), lineWidth: 1) }
-            .shadow(color: .black.opacity(0.32), radius: 14, x: 0, y: 5)
-    }
 
     /// Where the card hangs: under the pill, or over it in the lower half of
     /// the screen. Returns the space it may fill, in the coordinates of `visible`.

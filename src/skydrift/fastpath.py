@@ -70,7 +70,7 @@ REPEAT_LESS_RE = re.compile(
 )
 
 OPEN_APP_RE = re.compile(
-    r"^(?:open|launch|switch\s+to|focus\s+app)\s+(.+?)$",
+    r"^(?:open(?:\s+up)?|launch|switch\s+(?:over\s+)?to|focus\s+app)\s+(.+?)$",
     re.I,
 )
 APP_SUFFIX_RE = re.compile(r"\s+(?:app|browser|application)$", re.I)
@@ -79,6 +79,7 @@ CLICK_TARGET_RE = re.compile(
     r"^(?:click|press|tap|focus)(?:\s+on)?\s+(?:the\s+)?(.+)$",
     re.I,
 )
+CIRCLE_TARGET_RE = re.compile(r"^circle\s+(?:the\s+)?([^,;.!?]+)$", re.I)
 ROLE_SUFFIX_RE = re.compile(
     r"\s+(?:button|link|tab|field|box|checkbox|item|menu)$",
     re.I,
@@ -140,7 +141,7 @@ OPEN_URL_VERB_RE = re.compile(
 SITE_LEADIN_RE = re.compile(r"^\s*(?:(?:just|uh+|um+|yeah|yes)\b\s*,?\s*)+", re.I)
 SITE_VERB_RE = re.compile(r"^(?:(?:open|pull|bring)\s+up|take\s+me\s+to)\s+", re.I)
 SITE_TAIL_RE = re.compile(r"(?:\s+(?:for\s+me|in\s+(?:a\s+)?new\s+tab|in\s+(?:my|the)\s+browser))+$", re.I)
-SITE_NOUN_RE = re.compile(r"^(?:the|my)\s+|\s+(?:website|site|homepage)$", re.I)
+SITE_NOUN_RE = re.compile(r"^(?:(?:the|my)\s+)?(?:website|site)\s+|^(?:the|my)\s+|\s+(?:website|site|homepage)$", re.I)
 # Without "me" and "app", which are words: "open settings dot app".
 SPOKEN_DOT_RE = re.compile(rf"\s+dot\s+({'|'.join(sorted(VALID_TLDS - {'me', 'app'}))})\b", re.I)
 _MID_BROWSER = r"(?:\s+(?:in|on|using)\s+(?P<mid_browser>[^,.;]+?))?"
@@ -241,6 +242,11 @@ NEW_WINDOW_MS = 500  # a browser needs this long before a page opens in its new 
 EXPLICIT_SCHEME_RE = re.compile(r"^([a-z][a-z0-9+.-]*):", re.I)
 
 STATIC_SHORTCUTS: list[tuple[re.Pattern[str], list[str]]] = [
+    (re.compile(r"^select all(?: text)?$", re.I), ["cmd", "a"]),
+    (re.compile(r"^redo(?: that| it)?$", re.I), ["cmd", "shift", "z"]),
+    (re.compile(r"^(?:focus|select) (?:the )?address bar$", re.I), ["cmd", "l"]),
+    (re.compile(r"^(?:go to |switch to )?(?:the )?next tab$", re.I), ["ctrl", "tab"]),
+    (re.compile(r"^(?:go to |switch to )?(?:the )?previous tab$", re.I), ["ctrl", "shift", "tab"]),
     (re.compile(r"^(?:open\s+(?:a\s+)?)?new\s+tab$", re.I), ["cmd", "t"]),
     (re.compile(r"^close\s+(?:this\s+|the\s+)?tab$", re.I), ["cmd", "w"]),
     (
@@ -467,6 +473,17 @@ class FastPath:
         target = m.group(1).strip().strip("\"'“”")
         return target or None
 
+    def extract_circle_target(self, text: str) -> str | None:
+        if self.has_negation(text):
+            return None
+        match = CIRCLE_TARGET_RE.fullmatch(strip_utterance(text))
+        if not match:
+            return None
+        target = match[1].strip().strip("\"'“”")
+        if not target or re.search(r"\b(?:and|then|while|after|before|this|that|it|there|here)\b", target, re.I):
+            return None
+        return target
+
     def is_shortcut_like(self, text: str, *, has_paused_task: bool = False, app: str = "") -> bool:
         """True if `text` matches any non-AX Tier 0 pattern (without mutating state)."""
         if not text or self.has_negation(text):
@@ -605,6 +622,8 @@ class FastPath:
             return None
         target = SITE_NOUN_RE.sub("", m.group("target").strip().strip("\"'“”"))
         target = re.sub(r"^you\s+tube\b", "youtube", SPOKEN_DOT_RE.sub(r".\1", target), flags=re.I)
+        if re.match(r"^[\w.-]+\.[a-z]{2,}\s+slash\s+", target, re.I):
+            target = re.sub(r"\s+slash\s+", "/", target, flags=re.I)
         if not target:
             return None
         low_target = " ".join(target.lower().split())
@@ -658,8 +677,8 @@ class FastPath:
         if low_cand in APP_ALIASES:
             return APP_ALIASES[low_cand]
 
-        if had_suffix and re.match(r"^the\s+", candidate, re.I):
-            candidate = re.sub(r"^the\s+", "", candidate, count=1, flags=re.I).strip()
+        if had_suffix and re.match(r"^(?:the|my)\s+", candidate, re.I):
+            candidate = re.sub(r"^(?:the|my)\s+", "", candidate, count=1, flags=re.I).strip()
             if not candidate:
                 return None
             low_cand = self._norm_alias(candidate)

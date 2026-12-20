@@ -10,6 +10,7 @@
 | Google Gemini | `gemini:<model>` | `GEMINI_API_KEY` |
 | Gemini Live: continuous voice and screen | `gemini-live:gemini-4-live` | `GEMINI_API_KEY` |
 | OpenRouter | `openrouter:<model>` | `OPENROUTER_API_KEY` |
+| Vercel AI Gateway | `vercel-ai-gateway:moonshotai/kimi-k3.1-pro` | `AI_GATEWAY_API_KEY` |
 | OpenAI API | `openai:<model>` | `OPENAI_API_KEY` |
 | Anthropic API | `anthropic:<model>` | `ANTHROPIC_API_KEY` |
 | Nothing, 100% local | `ollama:qwen3-vl:2b` | [Ollama](https://ollama.com/) and `ollama pull qwen3-vl:2b` |
@@ -45,3 +46,13 @@ On its own, the MCP server only plans: it stays in dry run and sends no input. W
 Anthropic and Google don't allow another app to run on a personal Claude or Antigravity login, and Google has suspended accounts for it. With the commands above, the vendor's own program uses your login, and Skydrift is only a tool it calls.
 
 To use Claude or Gemini inside the app, add an API key in **Settings > Model**.
+
+## Gateway prompt caching
+
+The Gateway adapter requests automatic prompt caching and reports cache-read input tokens when the chosen provider supplies that field. Static command instructions are the reusable prefix. The current task and screenshots follow it. Each planner turn is a separate API request. A Token Pass key may route to a provider without cache hits, and the app does not treat an omitted usage field as a cache miss.
+
+## Planner startup and prompt context
+
+The macOS app starts each launch on the local planner. Saved cloud accounts, keys and model selections are available when you explicitly switch planners for the session. Install a local vision model in onboarding or Settings to use screen-aware requests on this Mac. Local setup errors stay local.
+
+Every planner request starts with the stable command rules, then adds the current task, the newest screenshot and bounded recent history. The current request and fresh feedback, including requested page text, keep their full content. Ollama can reuse its loaded runner's prompt prefix. OpenAI receives the stable rules in a leading developer message, Claude marks the system rules with an ephemeral cache breakpoint, and Vercel keeps its gateway caching option. Cache reads depend on provider limits and the supplied prefix. Inspect reported cache-read tokens in the task timing log when the provider returns them.

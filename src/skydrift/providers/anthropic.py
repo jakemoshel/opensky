@@ -81,6 +81,7 @@ class AnthropicProvider:
             elif kind == "message_start":
                 usage = ev.get("message", {}).get("usage", {})
                 self.timing.speed = usage.get("speed")
+                self.timing.cached_input_tokens = usage.get("cache_read_input_tokens")
                 self.timing.input_tokens = sum(
                     usage.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
             elif kind == "message_delta":

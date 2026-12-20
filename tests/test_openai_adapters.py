@@ -150,6 +150,23 @@ class AdapterTests(IsolatedAsyncioTestCase):
             with self.assertRaises(RuntimeError):
                 await anext(stream)
 
+    async def test_responses_reuses_developer_prefix_and_reports_cache_usage(self):
+        def handle(request):
+            body = json.loads(request.content)
+            self.assertEqual(body["input"][0], {"role": "developer", "content": "Stable planner rules"})
+            self.assertFalse(body["store"])
+            event = {
+                "type": "response.completed",
+                "response": {"usage": {"input_tokens": 2000, "input_tokens_details": {"cached_tokens": 1024}}},
+            }
+            return httpx.Response(200, text="data: " + json.dumps(event) + "\n\n")
+
+        with mock_http(handle):
+            provider = OpenAIResponses(api_key="test")
+            messages = [Message("system", "Stable planner rules"), Message("user", "Fresh task")]
+            self.assertEqual([part async for part in provider.stream(messages)], [])
+            self.assertEqual(provider.timing.cached_input_tokens, 1024)
+
     async def test_realtime(self):
         async def audio():
             yield b"abcd"

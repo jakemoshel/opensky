@@ -95,7 +95,6 @@ extension AppState {
         cfg.mouseSpeed = mouseSpeed
         // In Drive the real pointer shows where the agent acts.
         cfg.flyBeforeActing = cfg.mode != .drive
-        cfg.speakLive = true
         return cfg
     }
 

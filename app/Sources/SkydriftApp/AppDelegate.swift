@@ -11,11 +11,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var statusItem: NSStatusItem?
     private var windows: [AppWindow: NSWindow] = [:]
     private var hotkey: Hotkey?
+    private var commandMonitors: [Any] = []
+    private var commandDown: TimeInterval?
+
+    private func watchStopGesture() {
+        let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let handle: (NSEvent) -> Void = { [weak self] event in
+            guard let self else { return }
+            guard event.type == .flagsChanged, [54, 55].contains(event.keyCode) else {
+                commandDown = nil
+                return
+            }
+            let flags = event.modifierFlags.intersection(Shortcut.shortcutFlags)
+            if flags == .command {
+                commandDown = state.canStop || popover.panel.isVisible ? event.timestamp : nil
+                return
+            }
+            defer { commandDown = nil }
+            guard flags.isEmpty, let down = commandDown, event.timestamp - down < 0.45 else { return }
+            if state.canStop { state.turnOff() }
+            if popover.panel.isVisible { popover.close() }
+        }
+        commandMonitors = [
+            NSEvent.addGlobalMonitorForEvents(matching: mask, handler: handle),
+            NSEvent.addLocalMonitorForEvents(matching: mask) { event in
+                handle(event)
+                return event
+            }
+        ].compactMap { $0 }
+    }
     private var changes: Set<AnyCancellable> = []
     private var icon: PillState.Icon?
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        NSApp.appearance = NSAppearance(named: .aqua)  // light sky blue, also on a dark Mac
         NSApp.mainMenu = mainMenu()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.target = self
@@ -26,11 +54,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let overlay = state.overlay
         overlay.pill.onToggle = { [weak self] in self?.state.toggle() }
         overlay.pill.menu = { [weak self] in self?.contextMenu() }
-        overlay.show()
+        overlay.show(hidesPillWhenIdle: true)
         overlay.add(popover.panel)
         overlay.model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.updateIcon() }.store(in: &changes)
         state.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.state.syncPill() }.store(in: &changes)
-        state.$shortcut.sink { [weak self] in self?.register($0) }.store(in: &changes)
+        state.changeShortcut = { [weak self] in self?.register($0) }
+        register(state.shortcut)
+        watchStopGesture()
+        if state.voiceOnDisk { state.prepareVoice() }
         updateIcon()
 
         if state.onboarded { state.connect() } else { show(.onboarding) }
@@ -53,15 +84,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         icon = pill.icon
         statusItem?.button?.image = StatusIcon.image(pill.icon)
         let words: [PillState.Icon: String] = [.off: "off", .on: "on", .confirming: "waiting for your answer", .stopped: "stopped"]
-        statusItem?.button?.setAccessibilityLabel("Skydrift, \(words[pill.icon] ?? "")")
+        statusItem?.button?.setAccessibilityLabel("OpenSkyDrive, \(words[pill.icon] ?? "")")
     }
 
     private func register(_ shortcut: Shortcut) {
-        hotkey = nil  // free the old one first
-        hotkey = Hotkey(shortcut, down: { [weak self] in self?.state.shortcutDown() }, up: { [weak self] in self?.state.shortcutUp() })
-        let taken = hotkey == nil
-        if state.shortcutTaken != taken { state.shortcutTaken = taken }
-        state.overlay.pill.hint = taken ? "Turn on" : "Turn on, \(shortcut.text)"
+        if hotkey != nil, shortcut.keyCode == state.shortcut.keyCode, shortcut.modifiers == state.shortcut.modifiers {
+            state.shortcutTaken = false
+            return
+        }
+        guard let replacement = Hotkey(shortcut, down: { [weak self] in self?.state.shortcutDown() },
+                                       up: { [weak self] in self?.state.shortcutUp() }) else {
+            state.shortcutTaken = true
+            return
+        }
+        hotkey = replacement
+        if shortcut != state.shortcut { state.shortcut = shortcut }
+        state.shortcutTaken = false
+        state.overlay.pill.hint = "Turn on, \(shortcut.text)"
     }
 
     @objc private func statusItemClicked() {
@@ -82,15 +121,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// The same items in every state; also on a right click on the pill.
     private func contextMenu() -> NSMenu {
         let menu = NSMenu()
-        let toggle = menu.addItem(withTitle: state.isOn ? "Turn Off" : "Turn On", action: #selector(toggleOn), keyEquivalent: state.shortcut.menuKey)
+        let toggle = menu.addItem(withTitle: state.canStop ? "Stop" : "Start listening", action: #selector(toggleOn), keyEquivalent: state.shortcut.menuKey)
         toggle.keyEquivalentModifierMask = state.shortcut.flags
         menu.addItem(.separator())
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        menu.addItem(withTitle: "Model Logs…", action: #selector(openModelLogs), keyEquivalent: "")
         let permissions = menu.addItem(withTitle: "Permissions…", action: #selector(openPermissions), keyEquivalent: "")
         state.permissions.refresh()
         if state.permissions.missing { permissions.badge = NSMenuItemBadge(string: "!") }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Skydrift", action: #selector(quit), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit OpenSkyDrive", action: #selector(quit), keyEquivalent: "q")
         menu.items.forEach { $0.target = self }
         return menu
     }
@@ -104,10 +144,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             item.submenu = menu
             bar.addItem(item)
         }
-        add("Skydrift") { m in
+        add("OpenSkyDrive") { m in
             m.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+            m.addItem(withTitle: "Model Logs…", action: #selector(openModelLogs), keyEquivalent: "").target = self
             m.addItem(.separator())
-            m.addItem(withTitle: "Quit Skydrift", action: #selector(quit), keyEquivalent: "q").target = self
+            m.addItem(withTitle: "Quit OpenSkyDrive", action: #selector(quit), keyEquivalent: "q").target = self
         }
         add("Edit") { m in
             m.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
@@ -129,6 +170,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc private func toggleOn() { state.toggle() }
     @objc private func openSettings() { show(.settings) }
+    @objc private func openModelLogs() {
+        state.settingsPane = .logs
+        show(.settings)
+    }
     @objc private func openPermissions() {
         state.onboardingStep = 0
         show(.onboarding)
@@ -166,7 +211,7 @@ enum AppWindow: String {
         let view: AnyView
         let title: String
         switch self {
-        case .onboarding: (view, title) = (AnyView(OnboardingView(state: state, finish: close)), "Welcome to Skydrift")
+        case .onboarding: (view, title) = (AnyView(OnboardingView(state: state, finish: close)), "Welcome to OpenSkyDrive")
         case .settings: (view, title) = (AnyView(SettingsView(state: state, openHistory: { open(.history) })), "Settings")
         case .history: (view, title) = (AnyView(HistoryView(state: state)), "History")
         }

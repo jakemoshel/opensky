@@ -83,8 +83,8 @@ public final class BuddyModel: ObservableObject {
             self.text = text
         }
 
-        /// `box` and `label` teach; other shapes only flash where the agent looks.
-        var isCallout: Bool { shape == "box" || shape == "label" }
+        /// Teaching callouts follow the target app. Glance marks only flash briefly.
+        var isCallout: Bool { shape == "box" || shape == "label" || shape == "circleAnnotation" }
     }
 
     /// Words of a page the agent marked.
@@ -193,7 +193,7 @@ public final class BuddyModel: ObservableObject {
         if s != .working { acting = nil }
         if s != .waiting { confirm = nil }
         if s != .working && s != .waiting && flight == nil { showsCursor = false }
-        stateReset = s == .error || s == .done ? Self.now + 4 : nil
+        stateReset = s == .done ? Self.now + 0.35 : (s == .error ? Self.now + 4 : nil)
         onWake?()
     }
 

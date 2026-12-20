@@ -1,0 +1,22 @@
+{
+  "name": "skydrift-annotation-renderer",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "./node_modules/esbuild/bin/esbuild renderer.tsx --bundle --minify --target=safari17 --legal-comments=eof --outfile=../Sources/SkydriftClient/Resources/Annotations/renderer.js",
+    "check": "node ./node_modules/typescript/bin/tsc --noEmit --strict --jsx react-jsx --module esnext --moduleResolution bundler --target es2022 --skipLibCheck renderer.tsx"
+  },
+  "dependencies": {
+    "@json-render/core": "0.24.0",
+    "@json-render/react": "0.24.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "0.28.2",
+    "typescript": "~5.9.3"
+  }
+}

@@ -137,11 +137,15 @@ import Testing
     // MARK: Brains
 
     @Test func brainsHaveWorkingSpecs() {
-        #expect(BrainCatalog.choice(id: nil) == BrainCatalog.chatGPT && BrainCatalog.choice(id: "gone") == BrainCatalog.chatGPT)
+        #expect(BrainCatalog.choice(id: nil).spec(model: "") == "ollama:qwen3-vl:2b")
+        #expect(BrainCatalog.choice(id: "gone") == BrainCatalog.local)
         #expect(BrainCatalog.chatGPT.spec(model: "") == "codex:gpt-6.1-terra")
         #expect(BrainCatalog.choice(id: "deepseek").spec(model: " ") == "deepseek:deepseek-flash")
         #expect(BrainCatalog.choice(id: "ollama").spec(model: "gemma:4b") == "ollama:gemma:4b")
-        #expect(Set(BrainCatalog.all.map(\.id)).count == 8)
+        #expect(Set(BrainCatalog.all.map(\.id)).count == BrainCatalog.all.count)
+        let gateway = BrainCatalog.choice(id: "vercel-ai-gateway")
+        #expect(gateway.spec(model: "") == "vercel-ai-gateway:moonshotai/kimi-k3.1-pro")
+        #expect(BrainCatalog.keyAccounts.contains("AI_GATEWAY_API_KEY"))
         #expect(BrainCatalog.keyAccounts.contains("TYPESAFE_API_KEY") && BrainCatalog.keyAccounts.contains("SUBQ_API_KEY") && BrainCatalog.keyAccounts.contains("DEEPSEEK_API_KEY"))
         #expect(BrainCatalog.effectiveMode(.drive, brain: BrainCatalog.choice(id: "fake")) == .dryRun)
         #expect(BrainCatalog.effectiveMode(.drive, brain: BrainCatalog.chatGPT) == .drive)
@@ -163,6 +167,8 @@ import Testing
         #expect(BrainCatalog.ollamaModels(Data(tags.utf8)).map(\.readsImages) == [false, false, true, true, true, false])
         let missing = BrainCatalog.choice(id: "ollama").defaultModel
         func installed(_ names: String...) -> [OllamaModel] { names.map { OllamaModel(name: $0) } }
+        let cloud = #"{"models":[{"name":"qwen3-vl:cloud"},{"name":"vision:8b","remote_host":"https://ollama.com"},{"name":"qwen3-vl:2b"}]}"#
+        #expect(BrainCatalog.ollamaModels(Data(cloud.utf8)).map(\.name) == [missing])
         #expect(missing == "qwen3-vl:2b")
         #expect(BrainCatalog.ollamaReplacement(for: missing, installed: installed("llama3.2", "llava:7b")) == "llava:7b")
         #expect(BrainCatalog.ollamaReplacement(for: missing, installed: installed("llama3.2", "qwen2.5:7b")) == nil)
@@ -221,10 +227,27 @@ import Testing
         body(AppState(defaults: defaults, history: nil))
     }
 
-    @Test func aFreshInstallUsesTerraAndOffersTheDownloads() {
+    @Test func aFreshInstallUsesLocalVisionAndStartsAtPermissions() {
         withState { s in
-            #expect(s.providerSpec == "codex:gpt-6.1-terra")
-            #expect(s.modelsToDownload)
+            #expect(s.providerSpec == "ollama:qwen3-vl:2b")
+            #expect(!s.onboarded)
+            #expect(s.onboardingStep == 0)
+        }
+    }
+
+    @Test func relaunchStartsLocalWithCloudModelsAlreadyConfigured() {
+        withState { previous in
+            let defaults = previous.defaults
+            defaults.set("vercel-ai-gateway", forKey: "brain")
+            defaults.set(["openai": "configured-cloud-model"], forKey: "models")
+            defaults.set(true, forKey: "liveVideo")
+            defaults.set("openAI", forKey: "decider")
+
+            let relaunched = AppState(defaults: defaults, history: nil)
+            #expect(relaunched.providerSpec == "ollama:qwen3-vl:2b")
+            #expect(relaunched.model(for: BrainCatalog.choice(id: "openai")) == "configured-cloud-model")
+            #expect(!relaunched.liveVideo)
+            #expect(relaunched.decider == .standard)
         }
     }
 

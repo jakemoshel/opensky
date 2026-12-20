@@ -11,10 +11,10 @@ DECIDER_REVISION := 1e1f0a7322e446c5ae9bbe840df11680f18a752a
 
 help:
 	@echo "make sign-cert   create persistent local 'Skydrift Dev' code-signing cert in Login Keychain"
-	@echo "make app         Python brain + Skydrift.app in one go (scripts/install.sh)"
+	@echo "make app         Python brain + OpenSkyDrive.app in one go (scripts/install.sh)"
 	@echo "make app-debug   same, with a faster debug build of the app"
-	@echo "make dmg         build app/build/Skydrift.dmg, an installer that carries its own Python"
-	@echo "make open        open app/build/Skydrift.app"
+	@echo "make dmg         build app/build/OpenSkyDrive.dmg, an installer that carries its own Python"
+	@echo "make open        open app/build/OpenSkyDrive.app"
 	@echo "make doctor      check permissions, keys and models, with fixes in plain words"
 	@echo "make demo        safe dry run in the terminal with the scripted demo model (no key)"
 	@echo "make brain       run the brain on ws://127.0.0.1:8765 (the app starts one by itself)"
@@ -40,7 +40,7 @@ dmg:
 	app/scripts/dmg.sh
 
 open:
-	open app/build/Skydrift.app
+	open app/build/OpenSkyDrive.app
 
 $(PY):
 	scripts/install.sh --brain

@@ -35,7 +35,7 @@ from .diagram import parse_diagram
 VERBS = {
     "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
     "wait", "inspect", "say", "done", "task", "note", "point",
-    "box", "label", "copy_region", "tile", "open_app", "open_url", "open_beside", "read_page", "diagram", "highlight",
+    "box", "circle", "label", "copy_region", "tile", "open_app", "open_url", "open_beside", "read_page", "diagram", "highlight",
 }
 VERB_ALIASES = {
     "doubleclick": "double", "double_click": "double", "dblclick": "double",
@@ -46,7 +46,7 @@ VERB_ALIASES = {
 # Commands that change the outside world (used by safety and timing).
 MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open_url", "open_beside", "diagram"}
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
-COORDINATE_VERBS = POINTER | {"box", "label", "copy_region"}
+COORDINATE_VERBS = POINTER | {"box", "circle", "label", "copy_region"}
 STRING_VERBS = {"type", "say", "done", "note", "point"}
 TILE_POSITIONS = {"left", "right", "max", "main"}
 FORBIDDEN_APP_SUBSTRINGS = ("/", "\\", "://", "..", ";", "|", "$", "`")
@@ -368,6 +368,16 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
             return bad("inspect needs positive W H")
         return Command("inspect", {"x": v[0], "y": v[1], "w": v[2], "h": v[3]}, raw, index)
 
+    if verb == "circle":
+        v = _nums(tokens, 4) if len(tokens) == 4 else None
+        if v is None:
+            return None if m.group(1)[0].isupper() and not (tokens and re.match(_NUM, tokens[0])) else bad("circle needs X Y W H")
+        if v[2] <= 0 or v[3] <= 0:
+            return bad("circle needs positive W H")
+        if not in_bounds(v[0], v[1]):
+            return bad("circle point outside screenshot")
+        return Command(verb, dict(zip(("x", "y", "w", "h"), v)), raw, index)
+
     if verb == "box":
         m_box = re.match(
             rf"^\s*({_NUM})[\s,]+({_NUM})[\s,]+({_NUM})[\s,]+({_NUM})(?:[\s,]+(.*))?$",
@@ -567,6 +577,8 @@ def format_command(cmd: Command) -> str:
         return f"scroll {a['x']} {a['y']} {a['dx']} {a['dy']}"
     if cmd.verb == "inspect":
         return f"inspect {a['x']} {a['y']} {a['w']} {a['h']}"
+    if cmd.verb == "circle":
+        return f"circle {a['x']} {a['y']} {a['w']} {a['h']}"
     if cmd.verb == "box":
         tail = f" {json.dumps(a['text'])}" if a.get("text") else ""
         return f"box {a['x']} {a['y']} {a['w']} {a['h']}{tail}"
@@ -591,7 +603,7 @@ def grid_to_frame(cmd: Command, width: int, height: int, grid: tuple[int, int] =
     for kx, ky in (("x", "y"), ("x1", "y1"), ("x2", "y2")):
         if kx in a:
             a[kx], a[ky] = grid_to_px(a[kx], width, grid[0]), grid_to_px(a[ky], height, grid[1])
-    if cmd.verb in {"inspect", "box", "copy_region"}:
+    if cmd.verb in {"inspect", "box", "circle", "copy_region"}:
         a["w"], a["h"] = grid_len_to_px(a["w"], width, grid[0]), grid_len_to_px(a["h"], height, grid[1])
     out = Command(
         cmd.verb,

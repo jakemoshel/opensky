@@ -39,6 +39,7 @@ let package = Package(
                 "SkydriftCore",
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ],
+            resources: [.copy("Resources/Annotations")],
             swiftSettings: v5,
             linkerSettings: [
                 .linkedFramework("ScreenCaptureKit"),

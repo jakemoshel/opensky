@@ -188,3 +188,26 @@ All three receive your screenshots. If you don't want screenshots to leave your 
 - A server on this Mac (`127.0.0.1`, `localhost`, or `::1`) needs no key.
 - When your server requires a key, set `SYSTEMONE_API_KEY`. Skydrift sends it as a bearer token.
 - When `SYSTEMONE_API_KEY` is not set and the URL is a remote `https://` address, Skydrift sends `TYPESAFE_API_KEY` if you have one. It never sends that key to a local server or over plain `http://`. Set `SYSTEMONE_API_KEY` if the remote server is not TypeSafe's.
+
+## Kinglet 2B on Apple Silicon
+
+Use the existing OpenDive checkout and Python environment to serve the cached LiquidAI D1-2B checkpoint. The server keeps the vision tower loaded on Metal, uses cached weights offline, and listens only on this Mac. The optional `--adapter PATH` loads a local OpenDive Kinglet adapter on the same vision-capable base.
+
+```bash
+PYTHONPATH=../opendive ../opendive/.venv/bin/python scripts/serve-kinglet.py
+```
+
+In **Settings > Model**, select the local decision server and set its address to `http://127.0.0.1:8001?images=1`. For a terminal brain, set `SKYDRIFT_DECIDER='systemone:http://127.0.0.1:8001?images=1'`. Kinglet handles bounded decisions, including questions about screenshots. Keep a planner selected for tasks that need generated command sequences.
+
+### Use Nano and Kinglet together
+
+Leave the normal local decision server at port 8000. To add Kinglet for vision while keeping Nano for text and risk checks, add this top-level field to `~/.config/skydrift/config.toml` and restart the brain:
+
+```toml
+vision_decider = "systemone:http://127.0.0.1:8001?images=1"
+timing_gate_url = "http://127.0.0.1:8001"
+```
+
+With both servers running, a simple request such as “circle the Search button” uses the current Accessibility snapshot first. Nano can resolve an ambiguous name. Kinglet can use the screenshot to choose among the remaining controls. If the local route declines the request, the configured planner takes over. Skydrift drops a result if the displayed frame changed while the local model was deciding. Named circles use the local path on final speech without first starting a cloud preview.
+
+For a fresh checkout, run `scripts/setup-local-ai.sh` before `scripts/run-local-ai.sh`. The OpenDive timing checkpoint is a separate download from Kinglet's action weights. The timing endpoint decides only readiness. If it is unavailable, OpenSkyDrive waits for the final transcript. Phonon Nano, OpenDive model weights, and the Liquid AI backbone keep their upstream terms.

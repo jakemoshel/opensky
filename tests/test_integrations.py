@@ -202,7 +202,9 @@ def test_the_app_and_the_brain_agree_on_every_provider():
     catalog = (app / "SkydriftClient" / "UI" / "BrainCatalog.swift").read_text()
     offered = re.findall(r'vendor: "([^"]+)", keyAccount: (?:"(\w+)"|nil),\s*defaultModel: "([^"]+)"', launch)
     offered += re.findall(r'BrainChoice\(id: "([^"]+)", name: "[^"]+", keyAccount: (?:"(\w+)"|nil), defaultModel: "([^"]+)"', catalog)
-    assert {v for v, *_ in offered} == {"openrouter", "openai", "anthropic", "gemini", "ollama", "fake", "codex", "deepseek"}
+    assert {v for v, *_ in offered} == {
+        "openrouter", "openai", "anthropic", "gemini", "ollama", "fake", "codex", "deepseek", "vercel-ai-gateway",
+    }
     cfg = Config()
     for vendor, key, model in offered:
         assert vendor in VENDORS

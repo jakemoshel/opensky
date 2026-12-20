@@ -54,27 +54,30 @@ enum NoteLayout {
     }
 }
 
-/// A marker stroke over words: see-through, so the page stays readable in light
-/// and dark, with a firm lower edge. It is drawn from left to right, line by line.
+/// A short, irregular underline that leaves the marked words readable.
 struct MarkView: View {
-    let lines: [CGRect]  // screen-local
+    let lines: [CGRect]
     let color: OverlayColor
-    @State private var drawn = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    static let lineTime = 0.16, fill = 0.30, edge: CGFloat = 2
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { i, r in
-                RoundedRectangle(cornerRadius: 3, style: .continuous).fill(color.color.opacity(Self.fill))
-                    .overlay(alignment: .bottom) { Capsule().fill(color.color).frame(height: Self.edge) }
-                    .frame(width: r.width + 6, height: r.height)
-                    .scaleEffect(x: drawn || reduceMotion ? 1 : 0, anchor: .leading)
-                    .animation(.easeOut(duration: Self.lineTime).delay(Double(min(i, 8)) * Self.lineTime * 0.75), value: drawn)
-                    .position(x: r.midX, y: r.midY)
+        Canvas { context, _ in
+            for line in lines {
+                let y = line.maxY + 1
+                let left = line.minX - 2
+                let right = line.maxX + 2
+                let path = Path { p in
+                    p.move(to: CGPoint(x: left, y: y))
+                    p.addQuadCurve(to: CGPoint(x: line.midX, y: y - 0.6),
+                                   control: CGPoint(x: (left + line.midX) / 2, y: y + 1.6))
+                    p.addQuadCurve(to: CGPoint(x: right, y: y + 0.2),
+                                   control: CGPoint(x: (right + line.midX) / 2, y: y - 1.5))
+                }
+                context.stroke(path, with: .color(color.edge),
+                               style: StrokeStyle(lineWidth: color.stroke + 2, lineCap: .round))
+                context.stroke(path, with: .color(color.color),
+                               style: StrokeStyle(lineWidth: color.stroke, lineCap: .round))
             }
         }
-        .onAppear { drawn = true }
     }
 }
 

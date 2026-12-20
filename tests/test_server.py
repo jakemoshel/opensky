@@ -443,3 +443,22 @@ def test_with_approvals_off_a_click_does_not_wait_for_a_risk_score():
             s.tasks.close()
 
     asyncio.run(run())
+
+
+def test_consecutive_shortcuts_have_separate_local_traces(tmp_path):
+    from skydrift.telemetry import Telemetry
+
+    async def run():
+        async with client() as (ws, s):
+            s.telemetry = Telemetry(tmp_path, s.clock)
+            for words in ("next tab", "previous tab"):
+                await send(ws, "input.text.append", text=words, app_name="Safari")
+                command = (await until(ws, "computer.commands"))["cmds"][0]
+                await ack(ws, command)
+                await until(ws, "computer.label.updated", label="Listening")
+            rows = [json.loads(line) for line in s.telemetry.path.read_text().splitlines()]
+            actions = [row for row in rows if row["type"] == "local_action"]
+            assert [row["request_number"] for row in actions] == [1, 2]
+            assert all(row["location"] == "local" and row["outcome"] == "ok" for row in actions)
+
+    asyncio.run(run())

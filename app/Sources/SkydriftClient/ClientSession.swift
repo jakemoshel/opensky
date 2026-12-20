@@ -67,6 +67,8 @@ public final class ClientSession {
     public let connection: BrainConnection
     public let overlay: OverlayController?
     public private(set) var sessionID: String?
+    var supportsSpeechPreviews = false
+    var supportsSpeechGate = false
     public private(set) var busy = false
     public private(set) var stopped = false
     var capturer: ScreenCapturer?
@@ -160,6 +162,7 @@ public final class ClientSession {
             guard let self, interrupts else { return false }
             return self.busy || !self.executor.held.isEmpty
         }
+        t.planning = { [weak self] in interrupts && self?.working == true }
         t.onDecision = { [weak self] d, input in
             guard d == .killAll || self?.isTakeover(input) == true else { return }
             DispatchQueue.main.async { self?.userInput(d) }
@@ -540,6 +543,8 @@ public final class ClientSession {
         case EventType.sessionCreated:
             if let c = try? env.payload(SessionCreated.self) {
                 sessionID = c.session
+                supportsSpeechPreviews = c.speech_previews == true
+                supportsSpeechGate = c.speech_gate == true
                 events.connected(c)
             }
         case EventType.labelUpdated:
@@ -643,6 +648,11 @@ public final class ClientSession {
     /// `box` and `label` as ink; nil for other commands.
     static func callout(_ c: Command) -> InkDraw? {
         switch c {
+        case .circle(let x, let y, let w, let h):
+            return InkDraw(shape: "circleAnnotation", params: [
+                "x": .number(Double(x)), "y": .number(Double(y)),
+                "w": .number(Double(w)), "h": .number(Double(h)),
+            ], ttlMs: calloutMs)
         case .box(let x, let y, let w, let h, let text):
             var params: [String: JSONValue] = ["x": .number(Double(x)), "y": .number(Double(y)), "w": .number(Double(w)), "h": .number(Double(h))]
             if let text { params["text"] = .string(text) }
@@ -659,7 +669,7 @@ public final class ClientSession {
     /// they come from.
     static func taught(_ i: InkDraw, kind: String?) -> InkDraw {
         let shape = kind == "box" || kind == "label" ? kind! : i.shape
-        guard shape == "box" || shape == "label" else { return i }
+        guard shape == "box" || shape == "label" || shape == "circleAnnotation" else { return i }
         return InkDraw(shape: shape, params: i.params, ttlMs: calloutMs, text: i.text, frameSeq: i.frame_seq)
     }
 
@@ -786,6 +796,7 @@ public final class ClientSession {
         switch d {
         case .ignore: return
         case .interrupt:
+            label = nil
             halt(nack: .userInput)
             overlay?.model.takeOver()
         case .killAll: userStop()
@@ -796,6 +807,7 @@ public final class ClientSession {
     /// off and every callout is gone.
     public func userStop() {
         stopped = true
+        label = nil
         halt(nack: .escape)
         stopVoice?()
         overlay?.model.stopAll()
@@ -824,7 +836,7 @@ public final class ClientSession {
         executor.cancel()
         let released = executor.releaseAll()
         guard let scope else { return }
-        if !ids.isEmpty || scope == .escape || !released.isEmpty {
+        if !ids.isEmpty || scope == .escape || scope == .userInput || !released.isEmpty {
             send(EventType.inputNack, InputNack(scope: scope, cmdIDs: ids, released: released))
             events.log("nack \(scope.rawValue) cmds=\(ids) released=\(released)")
         }

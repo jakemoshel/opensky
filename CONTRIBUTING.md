@@ -19,6 +19,10 @@ uv pip install --python .venv/bin/python -e ".[dev]"
 5. **Pin exact versions** for any new dependency and explain why it is needed.
 6. **No secrets in code, tests, fixtures or git history.**
 
+## Changes to setup and defaults
+
+Follow the first-run flow from the installer through macOS permissions, onboarding, and the first request. Share model setup controls between onboarding and Settings. Verify fresh setup, recovery when a dependency or download fails, and a returning user with a saved provider. For local inference, run a manual smoke test with the models already on disk and external network unavailable. Keep automated tests offline.
+
 ## Adding a provider
 
 1. Add `src/skydrift/providers/<vendor>.py` with `create(model, config) -> Provider`.

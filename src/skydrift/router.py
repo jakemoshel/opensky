@@ -26,7 +26,7 @@ IMPERATIVE_RE = re.compile(
     r"resume|continue|whenever\s+i\s+say|more|a\s+little\s+more|a\s+bit\s+more|"
     r"less|a\s+little\s+less|a\s+bit\s+less|too\s+much|again|keep\s+going|"
     r"read|summarize|explain|check|look\s+at|play|pause|delete|remove|send|submit|save|select|"
-    r"(?:(?:write|leave|add|post)\s+(?:a\s+)?)?comment|reply|highlight|merge|approve|box|label|"
+    r"(?:(?:write|leave|add|post)\s+(?:a\s+)?)?comment|reply|highlight|merge|approve|box|circle|label|"
     r"add|change|insert|attach|create|replace|rename|draw|sketch|make\s+(?:it|this|that|them|the|my)|"
     r"(?:give|tell)\s+me|i\s+(?:want|need)\s+you\s+to)\b",
     re.I,
@@ -97,6 +97,7 @@ _DOMAIN_TLD = r"(?:com|org|net|io|ai|dev|app|co|edu|gov|gg|tv|xyz|me)"
 # ("can you", "could you", "please", "first", "now", "okay", ...).
 FOCUSED_STRONG_COMMAND_RE = re.compile(
     r"^\s*(?:"
+    r"say\s+\S|"
     rf"(?:summari[sz]e|explain|describe|translate|read)\s+(?:this|the|my)\s+(?:current\s+|whole\s+)?{_SCREEN_THING}\b|"
     rf"(?:close|minimi[sz]e|hide)\s+(?:this|the|my)\s+(?:current\s+)?{_SCREEN_THING}\b|"
     r"take\s+a\s+screenshot\b|"

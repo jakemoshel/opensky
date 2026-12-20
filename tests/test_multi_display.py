@@ -285,7 +285,7 @@ def test_a_turn_with_several_frames_shows_one_display_only(monkeypatch):
     async def go():
         async with ws_client(Config(provider="fake", decider="fake", frames_per_turn=4), capabilities=["live"]) as (ws, s):
             for seq, display in enumerate((D1, D2, D1, D2), 1):
-                await show(ws, s, seq, display)
+                await show(ws, s, seq, display, color="black" if seq == 2 else "white")
             await ws_send(ws, "input.text.append", text="look at my browser")
             await next_command(ws)
             assert shown == [[(2, D2), (4, D2)]]

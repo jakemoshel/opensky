@@ -52,6 +52,27 @@ class FrameRing:
         with self._lock:
             return list(self._frames)[-n:] if n > 0 else []
 
+    def recent_views(self, count: int, max_age: float = 1.5) -> list[Frame]:
+        """Distinct same-geometry views, oldest first and the current frame last."""
+        frames = self.latest(self._frames.maxlen or 1)
+        if not frames or count <= 0:
+            return []
+        newest = frames[-1]
+        views = [newest]
+        for frame in reversed(frames[:-1]):
+            if len(views) >= count or newest.t - frame.t > max_age:
+                break
+            if frame.meta.get("display") != newest.meta.get("display"):
+                continue
+            if (
+                (frame.width, frame.height, frame.display) != (newest.width, newest.height, newest.display)
+                or any(frame.meta.get(k) != newest.meta.get(k) for k in ("region", "scale"))
+            ):
+                break
+            if frame.jpeg != views[-1].jpeg:
+                views.append(frame)
+        return list(reversed(views))
+
     def newest(self) -> Frame | None:
         with self._lock:
             return self._frames[-1] if self._frames else None

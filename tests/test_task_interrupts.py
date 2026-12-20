@@ -276,3 +276,16 @@ def test_only_a_model_on_this_mac_is_kept_awake(monkeypatch, decider):
             await asyncio.sleep(0.08)
     run(go())
     assert judge.asked == []
+
+
+def test_context_limits_optional_history_and_keeps_fresh_turn_inputs():
+    detail = "fresh page feedback " + "page text " * 300
+    context = build_context(
+        task="current request", frame=frame(), turn=2, max_turns=6, held="none",
+        confirmed=["old command " * 200, "press return"], feedback=[detail],
+        notes=["oversized note " * 200, "current note"],
+        transcript=["old speech " * 200, "current clarification"],
+    )
+    assert "Task: current request" in context and detail in context
+    assert "current note" in context and "current clarification" in context and "press return" in context
+    assert "oversized note" not in context and "old speech" not in context and "old command" not in context

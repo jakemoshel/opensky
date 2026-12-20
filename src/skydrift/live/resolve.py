@@ -14,7 +14,8 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from io import BytesIO
 from typing import Any, Awaitable, Callable
 
 from ..commands import POINTER, Command, parse_line
@@ -262,7 +263,7 @@ def can_choose(decider) -> bool:
     return not (name == "fake" and isinstance(script, dict) and "target" not in script)
 
 
-async def choose_element(decider, target: str, elements: list, *, timeout_s: float) -> dict | None:
+async def choose_element(decider, target: str, elements: list, *, timeout_s: float, frame: Frame | None = None) -> dict | None:
     """The element `target` means, picked by the decider from a sanitized list.
     None when it is unsure, fails or finds none: the caller then looks at pixels."""
     usable = ax_choices(target, elements)
@@ -270,18 +271,57 @@ async def choose_element(decider, target: str, elements: list, *, timeout_s: flo
         return None
     # Numbered in reading order, so every option is distinct.
     options = [f"{i}. {spoken_name(c)}".strip() for i, c in enumerate(usable, 1)] + [NONE_OF_THESE]
+    question = dq.click_target(options)
     request = f"User request: click {_sanitize_text(target, 200)}"
     try:
-        answers = await asyncio.wait_for(decider.decide([dq.click_target(options)], text=request), timeout_s)
+        kwargs = {}
+        if frame is not None:
+            if len(usable) > 12:
+                # Dense markers would obscure the controls the model must see.
+                return None
+            options = [f"marker {i}" for i in range(1, len(usable) + 1)] + [NONE_OF_THESE]
+            question = dq.Question(
+                "target", "choice",
+                "Which numbered rectangle contains the described control? Choose its marker number. "
+                "Pick None of these if the described control is absent.",
+                options=options,
+            )
+            request = f"Locate {_sanitize_text(target, 200)}."
+            kwargs["images"] = [mark_ax_candidates(frame, usable)]
+        answers = await asyncio.wait_for(decider.decide([question], text=request, **kwargs), timeout_s)
     except Exception:
         return None
     a = answers[0] if answers else None
     if a is None or a.choice not in options[:-1]:
         return None
     p = (a.probabilities or {}).get(a.choice, a.confidence)
+    if frame is not None and (p is None or p < 0.7):
+        return None
     if p is not None and p < MIN_CHOICE_P:
         return None
     return usable[options.index(a.choice)]
+
+
+def mark_ax_candidates(frame: Frame, candidates: list[dict]) -> Frame:
+    """Make a local-only screenshot copy with numbered candidate outlines."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    with Image.open(BytesIO(frame.jpeg)) as image:
+        marked = image.convert("RGB")
+    draw = ImageDraw.Draw(marked)
+    font = ImageFont.load_default(size=18)
+    for i, candidate in enumerate(candidates, 1):
+        x, y, w, h = (candidate[key] for key in ("x", "y", "w", "h"))
+        draw.rectangle((x, y, x + w - 1, y + h - 1), outline="#22d3ee", width=2)
+        text = str(i)
+        width = int(draw.textlength(text, font=font)) + 8
+        badge_x = max(0, min(x + 2, marked.width - width))
+        badge_y = max(0, min(y + 2, marked.height - 24))
+        draw.rectangle((badge_x, badge_y, badge_x + width, badge_y + 24), fill="black")
+        draw.text((badge_x + 4, badge_y + 1), text, fill="white", font=font)
+    jpeg = BytesIO()
+    marked.save(jpeg, format="JPEG", quality=85)
+    return replace(frame, jpeg=jpeg.getvalue())
 
 
 class ProviderGrounder:

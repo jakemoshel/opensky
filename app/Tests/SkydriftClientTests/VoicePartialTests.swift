@@ -54,6 +54,58 @@ import Testing
         #expect(log.order == ["partial", "partial", "final"])
     }
 
+    @Test func nanoStartsPlanningOnTheFirstPartialBeforeKeyRelease() async {
+        let e = fakes.engine()
+        e.version = .phononNano
+        e.mode = .holdToTalk
+        e.onPartial = { _ in }
+        var previews: [String] = []
+        var finals: [String] = []
+        e.onSpeechPreview = { text, _, _, gateOnly, _ in
+            if !gateOnly { previews.append(text) }
+        }
+        e.onTranscript = { text, _, _ in finals.append(text) }
+        e.keyDown()
+        await fakes.wait("holding to talk") { e.state == .hearing }
+        fakes.say([loud + loud])
+        await fakes.wait("first preview") { previews.count == 1 }
+        #expect(finals.isEmpty && e.state == .hearing)
+        e.keyUp()
+        await fakes.wait("final") { finals.count == 1 }
+        #expect(previews == finals)
+    }
+
+    @Test func nanoSendsTheStableClauseWhileTheRemainderChanges() async {
+        struct ClauseTranscriber: SpeechTranscribing {
+            func transcribe(_ samples: [Float]) async -> String {
+                samples.count <= 2 * VoiceAudio.chunk ? "Open Notes and then" : "Open Notes and then find my note"
+            }
+        }
+        let e = fakes.engine(loader: { _, _, _ in
+            VoiceModels(detector: VoiceEngineTests.FakeDetector(), transcriber: ClauseTranscriber())
+        })
+        e.version = .phononNano
+        e.mode = .holdToTalk
+        e.onPartial = { _ in }
+        var sent: [(String, String, Bool)] = []
+        var final: String?
+        e.onSpeechPreview = { text, _, stable, gateOnly, _ in sent.append((text, stable, gateOnly)) }
+        e.onTranscript = { text, _, _ in final = text }
+        e.keyDown()
+        await fakes.wait("holding to talk") { e.state == .hearing }
+        fakes.say([loud + loud])
+        await fakes.wait("first preview") { sent.count == 1 }
+        #expect(sent[0].1.isEmpty)
+        fakes.say([loud])
+        await fakes.wait("stable prefix") { sent.count == 2 }
+        #expect(sent[1].1 == "Open Notes and then")
+        #expect(sent[1].2)
+        #expect(final == nil && e.state == .hearing)
+        e.keyUp()
+        await fakes.wait("final") { final != nil }
+        #expect(final == "Open Notes and then find my note")
+    }
+
     @Test func withoutAListenerNothingExtraIsTranscribed() async {
         let e = await engine(partials: false)
         fakes.say(Array(repeating: loud, count: 12) + [quiet, quiet])
@@ -237,7 +289,7 @@ import Testing
         e.turnOff()
     }
 
-    @Test func adaptivePauseExtendsDanglingAndSpeedsUpInstantCommands() {
+    @Test func adaptivePauseExtendsDanglingAndKeepsBaseForShortCommands() {
         let base = ParakeetVoiceEngine.defaultEndOfSpeechPause
         #expect(AdaptivePause.seconds(for: nil, base: base) == base)
         #expect(AdaptivePause.seconds(for: "", base: base) == base)
@@ -246,15 +298,10 @@ import Testing
         for dangling in ["Can you open youtube.com and search for...", "search for", "open", "click", "go to,", "with", "open the uh", "type"] {
             #expect(AdaptivePause.seconds(for: dangling, base: base) == 0.85, "\(dangling)")
         }
-        // Complete short instant commands use 0.32 s (> 1 chunk so Silero never ends on a single breath;
-        // also exempts "zoom in" from the dangling "in" extension and speeds up slower custom bases).
         for instant in ["scroll down", "Scroll down.", "a little more", "new tab", "left half", "zoom in", "stop!", "cancel"] {
-            #expect(AdaptivePause.seconds(for: instant, base: base) == AdaptivePause.instantPause, "\(instant)")
-            #expect(AdaptivePause.instantPause > Double(VoiceAudio.chunk) / Double(VoiceAudio.sampleRate))
-            #expect(SileroDetector.segmentation(pause: AdaptivePause.seconds(for: instant, base: base)).minSilenceDuration > 0)
+            #expect(AdaptivePause.seconds(for: instant, base: base) == base)
         }
-        // Speeds up slower custom bases to instantPause (0.32 s)
-        #expect(AdaptivePause.seconds(for: "scroll down", base: 0.65) == AdaptivePause.instantPause)
+        #expect(AdaptivePause.seconds(for: "scroll down", base: 0.65) == 0.65)
         // Respects custom base bounds
         #expect(AdaptivePause.seconds(for: "search for", base: 1.1) == 1.1)
         #expect(AdaptivePause.seconds(for: "scroll down", base: 0.15) == 0.15)
@@ -296,7 +343,7 @@ import Testing
         }
 
         // 1) "scroll down" partial followed by a single 256 ms breath does NOT cut off
-        //    "scroll down to the bottom of the page" (instantPause = 0.32 s > 0.256 s).
+        //    "scroll down to the bottom of the page".
         let detCont = RecordingDetector()
         let eCont = fakes.engine(loader: { _, _, _ in
             VoiceModels(detector: detCont, transcriber: SequentialTranscriber([
@@ -311,16 +358,16 @@ import Testing
         await fakes.wait("cont listening") { eCont.state == .listening }
         fakes.say([loud, loud, loud])
         await fakes.wait("cont partial") { contPartials == ["scroll down"] }
-        fakes.say([quiet])  // 1 silent chunk (256 ms < 0.32 s): MUST NOT cut off!
+        fakes.say([quiet])  // 1 silent chunk (256 ms < 0.38 s): MUST NOT cut off!
         await settle()
         #expect(contFinals.isEmpty && eCont.state == .hearing)
-        #expect(await detCont.pauses.last == AdaptivePause.instantPause)
+        #expect(await detCont.pauses.last == ParakeetVoiceEngine.defaultEndOfSpeechPause)
         // User resumes speaking the rest of the sentence, then stops for 2 silent chunks.
         fakes.say([loud, loud, quiet, quiet])
         await fakes.wait("cont final") { contFinals == ["scroll down to the bottom of the page"] }
         eCont.turnOff()
 
-        // 2) Instant command speeds up a slower custom base (0.65 s -> 0.32 s, ending after 2 chunks instead of 3).
+        // 2) A short command still waits for the configured pause.
         let detFast = RecordingDetector()
         let eFast = fakes.engine(loader: { _, _, _ in VoiceModels(detector: detFast, transcriber: ScriptedTranscriber(reply: "scroll down")) })
         eFast.endOfSpeechPause = 0.65
@@ -331,9 +378,12 @@ import Testing
         await fakes.wait("fast listening") { eFast.state == .listening }
         fakes.say([loud, loud, loud])
         await fakes.wait("fast partial") { fastPartials == ["scroll down"] }
-        fakes.say([quiet, quiet])  // 2 silent chunks (512 ms >= 0.32 s, < 0.65 s) ends!
+        fakes.say([quiet, quiet])
+        await settle()
+        #expect(fastFinals.isEmpty)
+        fakes.say([quiet])
         await fakes.wait("fast final") { fastFinals == ["scroll down"] }
-        #expect(await detFast.pauses.last == AdaptivePause.instantPause)
+        #expect(await detFast.pauses.last == 0.65)
         eFast.turnOff()
 
         // 3) Dangling partial ("search for") waits past 2 silent chunks (0.512 s < 0.85 s) until 4 silent chunks (1.024 s >= 0.85 s)

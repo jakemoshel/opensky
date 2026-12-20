@@ -2,44 +2,18 @@ import AppKit
 import SkydriftClient
 import SwiftUI
 
-/// Compact draggable tile representing this app bundle so the user can drag
-/// Skydrift straight into System Settings > Privacy & Security lists.
-struct DraggableAppTile: View {
-    var body: some View {
-        HStack(spacing: Sky.Space.s) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
-                .resizable()
-                .frame(width: 24, height: 24)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Skydrift.app").font(Sky.strong).foregroundStyle(Sky.ink)
-                Text("Drag into System Settings").font(Sky.small).foregroundStyle(Sky.ink2)
-            }
-            Spacer(minLength: 0)
-            Image(systemName: "hand.draw").font(.system(size: 12, weight: .medium)).foregroundStyle(Sky.ink2)
-        }
-        .padding(.horizontal, Sky.Space.m)
-        .padding(.vertical, Sky.Space.s)
-        .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.quiet) }
-        .contentShape(Rectangle())
-        .onDrag { NSItemProvider(object: Bundle.main.bundleURL as NSURL) }
-        .accessibilityLabel("Drag Skydrift.app into System Settings")
-    }
-}
-
-/// Inline rescue bar shown whenever Accessibility or Screen Recording is not yet granted.
+/// Recovery actions that preserve the app's existing macOS grants.
 struct PermissionRescueRow: View {
-    @ObservedObject var permissions: PermissionsModel
-
     var body: some View {
-        VStack(alignment: .leading, spacing: Sky.Space.s) {
-            if PermissionsModel.canRelaunch {
-                DraggableAppTile()
-            }
+        if PermissionsModel.canRelaunch {
             HStack(spacing: Sky.Space.s) {
-                Text("Switched on but not detected?").font(Sky.small).foregroundStyle(Sky.ink2)
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                }
+                .help("Find the installed OpenSkyDrive app to add in System Settings")
                 Spacer(minLength: 0)
-                Button("Reset and reopen") { permissions.resetAndRelaunch() }
-                    .help("Resets stuck macOS permission state for Skydrift and reopens the app")
+                Button("Reopen OpenSkyDrive") { PermissionsModel.relaunch() }
+                    .help("Restart OpenSkyDrive so it can read the current macOS permissions")
             }
         }
     }
@@ -62,7 +36,7 @@ final class PermissionHelperController {
         self.dismissAt = nil
         let view = PermissionHelperView(kind: kind, permissions: permissions, close: { [weak self] in self?.hide() })
         let host = NSHostingView(rootView: view)
-        let size = CGSize(width: 340, height: PermissionsModel.canRelaunch ? 150 : 104)
+        let size = CGSize(width: 376, height: PermissionsModel.canRelaunch ? 150 : 104)
         host.frame = CGRect(origin: .zero, size: size)
 
         let p: NSPanel
@@ -164,9 +138,11 @@ private struct PermissionHelperView: View {
                 .accessibilityLabel("Close permission helper")
             }
             if !allowed {
-                PermissionRescueRow(permissions: permissions)
+                Text("Turn on OpenSkyDrive in the list. If it’s missing, use + to add the app from Finder.")
+                    .font(Sky.body).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
+                PermissionRescueRow()
             } else {
-                Text("Skydrift is ready to use \(kind.rawValue).").font(Sky.small).foregroundStyle(Sky.ink2)
+                Text("OpenSkyDrive is ready to use \(kind.rawValue).").font(Sky.small).foregroundStyle(Sky.ink2)
             }
         }
         .padding(Sky.Space.m)
