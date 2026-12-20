@@ -26,22 +26,22 @@ CLT_TEST_PLUGIN=/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/t
 
 if [ -d "$CLT_FW/Testing.framework" ] && ! xcrun --show-sdk-platform-path >/dev/null 2>&1; then
   if [ -d "$CLT_TEST_PLUGIN" ]; then
-    exec swift test \
+    exec scripts/swiftpm.sh test \
       -Xswiftc -F -Xswiftc "$CLT_FW" \
       -Xlinker -rpath -Xlinker "$CLT_FW" \
       -Xswiftc -plugin-path -Xswiftc "$CLT_TEST_PLUGIN" \
       "$@"
   fi
-  exec swift test \
+  exec scripts/swiftpm.sh test \
     -Xswiftc -F -Xswiftc "$CLT_FW" \
     -Xlinker -rpath -Xlinker "$CLT_FW" \
     "$@"
 fi
 
 if [ -d "$CLT_TEST_PLUGIN" ]; then
-  exec swift test \
+  exec scripts/swiftpm.sh test \
     -Xswiftc -plugin-path -Xswiftc "$CLT_TEST_PLUGIN" \
     "$@"
 fi
 
-exec swift test "$@"
+exec scripts/swiftpm.sh test "$@"
