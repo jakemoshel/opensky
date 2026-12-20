@@ -7,7 +7,7 @@ import SwiftUI
 /// design can be checked. No brain, no microphone, no prompts, and nothing is
 /// saved: the settings live in a throwaway domain and history in memory.
 ///
-/// NAME: popover, popover-idle, popover-typing, popover-notice, onboarding,
+/// NAME: popover, popover-idle, popover-typing, popover-notice, popover-working, popover-controls, onboarding,
 /// onboarding-chatgpt, onboarding-claude, settings,
 /// settings-voice, settings-models, settings-keys, settings-overlay,
 /// settings-server, settings-system, settings-logs, history, pill, callouts.
@@ -16,7 +16,7 @@ import SwiftUI
 @MainActor
 enum Shots {
     private static var keep: [AnyObject] = []
-    private static let names = ["popover", "popover-idle", "popover-typing", "popover-notice", "pill", "callouts",
+    private static let names = ["popover", "popover-idle", "popover-typing", "popover-notice", "popover-working", "popover-controls", "pill", "callouts",
                                 "settings", "settings-voice", "settings-models", "settings-keys", "settings-overlay", "settings-server", "settings-system", "settings-logs",
                                 "onboarding", "onboarding-chatgpt", "onboarding-claude", "history"]
     private static let domain = "dev.skydrift.shots"
@@ -89,11 +89,13 @@ enum Shots {
 
     private static func window(_ name: String, _ state: AppState) -> NSWindow {
         switch name {
-        case "popover", "popover-idle", "popover-typing", "popover-notice":
-            if name != "popover" { rest(state) }
+        case "popover", "popover-idle", "popover-typing", "popover-notice", "popover-working", "popover-controls":
+            if name != "popover" && name != "popover-working" { rest(state) }
             if name == "popover-typing" { state.draft = "Reply to Priya that Thursday works,\nthen move the meeting to 3 pm" }
             if name == "popover-notice" { state.status = .unreachable("The brain did not start.") }
-            return bare(PopoverView(state: state, buddy: state.overlay.model, field: RequestFieldFocus()))
+            if name == "popover-working" { state.overlay.model.set(state: .working, text: "Opening the second result") }
+            return bare(PopoverView(state: state, buddy: state.overlay.model, field: RequestFieldFocus(),
+                                    showsControls: name == "popover-controls"))
         case "pill": return bare(BuddySheetView())
         case "callouts":
             return bare(VStack(spacing: Sky.Space.l) { ForEach(OverlayColor.allCases) { CalloutSample(color: $0) } }

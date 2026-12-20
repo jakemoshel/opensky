@@ -10,10 +10,12 @@ struct PermissionRescueRow: View {
                 Button("Show in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
                 }
-                .help("Find the installed Skydrift app to add in System Settings")
+                .buttonStyle(SkyButton(pill: true))
+                .help("Find the installed OpenSkyDrive app to add in System Settings")
                 Spacer(minLength: 0)
-                Button("Reopen Skydrift") { PermissionsModel.relaunch() }
-                    .help("Restart Skydrift so it can read the current macOS permissions")
+                Button("Reopen OpenSkyDrive") { PermissionsModel.relaunch() }
+                    .buttonStyle(SkyButton(pill: true))
+                    .help("Restart OpenSkyDrive so it can read the current macOS permissions")
             }
         }
     }
@@ -36,7 +38,7 @@ final class PermissionHelperController {
         self.dismissAt = nil
         let view = PermissionHelperView(kind: kind, permissions: permissions, close: { [weak self] in self?.hide() })
         let host = NSHostingView(rootView: view)
-        let size = CGSize(width: 340, height: PermissionsModel.canRelaunch ? 150 : 104)
+        let size = CGSize(width: 356, height: PermissionsModel.canRelaunch ? 118 : 84)
         host.frame = CGRect(origin: .zero, size: size)
 
         let p: NSPanel
@@ -126,27 +128,42 @@ private struct PermissionHelperView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.s) {
             HStack(spacing: Sky.Space.s) {
-                Text(allowed ? "\(kind.rawValue) allowed" : "Enable \(kind.rawValue)").font(Sky.strong).foregroundStyle(Sky.ink)
+                OverlayMark(size: 20)
+                    .accessibilityHidden(true)
+                Text(allowed ? "\(kind.rawValue) allowed" : "Enable \(kind.rawValue)")
+                    .font(Sky.strong)
+                    .foregroundStyle(Sky.ink)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 if allowed {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Sky.live)
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Sky.running)
+                        .accessibilityHidden(true)
                 }
                 Button(action: close) {
-                    Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Sky.ink2)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Sky.ink2)
+                        .frame(width: 24, height: 24)
+                        .background { Circle().fill(Sky.quiet) }
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(Pressable())
                 .accessibilityLabel("Close permission helper")
+                .help("Close permission helper")
             }
-            if !allowed {
-                PermissionRescueRow()
+            if allowed {
+                Text("OpenSkyDrive is ready to use \(kind.rawValue).")
+                    .font(Sky.small).foregroundStyle(Sky.ink2)
             } else {
-                Text("Skydrift is ready to use \(kind.rawValue).").font(Sky.small).foregroundStyle(Sky.ink2)
+                Text("Grant access in System Settings to continue.")
+                    .font(Sky.small).foregroundStyle(Sky.ink2)
+                PermissionRescueRow()
             }
         }
         .padding(Sky.Space.m)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background { RoundedRectangle(cornerRadius: Sky.Radius.panel, style: .continuous).fill(Sky.panel) }
-        .overlay { RoundedRectangle(cornerRadius: Sky.Radius.panel, style: .continuous).strokeBorder(Sky.hairline(increasedContrast: false), lineWidth: 1) }
+        .overlayPanel()
         .buttonStyle(SkyButton())
     }
 }

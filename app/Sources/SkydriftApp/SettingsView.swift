@@ -26,26 +26,13 @@ struct SettingsView: View {
     var openHistory: () -> Void = {}
 
     var body: some View {
-        NavigationSplitView(columnVisibility: .constant(.all)) {
-            SettingsSidebar(pane: $state.settingsPane)
-                .toolbar(removing: .sidebarToggle)
-                .navigationSplitViewColumnWidth(min: 184, ideal: 184, max: 184)
-        } detail: {
+        HStack(spacing: 6) {
+            SettingsSidebar(pane: $state.settingsPane, openHistory: openHistory)
+
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: Sky.Space.xs) {
-                    Label(state.settingsPane.rawValue, systemImage: state.settingsPane.symbol)
-                        .font(Sky.title).foregroundStyle(Sky.ink)
-                        .accessibilityAddTraits(.isHeader)
-                    if state.settingsPane == .logs {
-                        Text("On-device records of local and cloud model calls.")
-                            .font(Sky.small).foregroundStyle(Sky.ink2)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Sky.Space.xl)
-                .padding(.vertical, Sky.Space.m)
-                .background(Sky.raised)
+                WorkspaceBreadcrumb(section: "Settings", title: state.settingsPane.rawValue, symbol: state.settingsPane.symbol)
                 Hairline()
+
                 ScrollView {
                     VStack(spacing: Sky.Space.m) {
                         switch state.settingsPane {
@@ -57,14 +44,14 @@ struct SettingsView: View {
                         case .system: SystemPane(state: state)
                         }
                     }
-                    .padding(.horizontal, Sky.Space.l + Sky.Space.xs)
-                    .padding(.vertical, Sky.Space.m)
+                    .padding(Sky.Space.l)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Sky.panel)
+            .overlayPanel()
         }
-        .navigationSplitViewStyle(.balanced)
+        .padding([.top, .trailing, .bottom], 6)
+        .background { Sky.panel.ignoresSafeArea() }
         .font(Sky.body)
         .tint(Sky.live)
         .buttonStyle(SkyButton())
@@ -81,38 +68,28 @@ struct SettingsView: View {
 /// accent color of the Mac.
 private struct SettingsSidebar: View {
     @Binding var pane: SettingsView.Pane
-    @FocusState private var focused: Bool
+    let openHistory: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Settings").font(Sky.strong).foregroundStyle(Sky.ink2)
-                .padding(.leading, Sky.Space.s).padding(.bottom, Sky.Space.s)
-                .accessibilityAddTraits(.isHeader)
+        VStack(spacing: 4) {
+            OverlayMark(size: 24)
+                .accessibilityHidden(true)
+                .frame(width: 48, height: 48)
+
             ForEach(SettingsView.Pane.allCases) { item in
-                let on = item == pane
-                Button { pane = item } label: {
-                    HStack(spacing: Sky.Space.s) {
-                        Image(systemName: item.symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(on ? Sky.live : Sky.ink2).frame(width: 20)
-                        Text(item.rawValue).font(on ? Sky.strong : Sky.body).foregroundStyle(Sky.ink).lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, Sky.Space.s)
-                    .frame(height: 30)
-                    .background { if on { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.selected) } }
-                    .contentShape(Rectangle())
+                if item == .overlay {
+                    WorkspaceRailItem(symbol: "clock.arrow.circlepath", title: "Activity", selected: false, action: openHistory)
                 }
-                .buttonStyle(Pressable())
-                .accessibilityAddTraits(on ? .isSelected : [])
+                WorkspaceRailItem(symbol: item.symbol, title: item.rawValue, selected: item == pane) {
+                    pane = item
+                }
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10)
-        .padding(.top, Sky.Space.m)
-        .background { Sky.raised.ignoresSafeArea() }
+        .frame(width: 48)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Settings panes")
         .focusable()
-        .focusEffectDisabled()
-        .focused($focused)
-        .onAppear { focused = true }
         .onMoveCommand(perform: move)
     }
 
@@ -154,7 +131,7 @@ struct SettingRow<Control: View>: View {
             Spacer(minLength: 0)
             control
         }
-        .frame(minHeight: 26)
+        .frame(minHeight: 32)
     }
 }
 
@@ -164,10 +141,9 @@ private struct Card<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) { content }
-            .padding(.horizontal, Sky.Space.l)
-            .padding(.vertical, Sky.Space.m)
+            .padding(Sky.Space.m)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .skyCard()
+            .overlayPanel()
     }
 }
 
@@ -198,7 +174,7 @@ private struct GeneralPane: View {
                 .padding(.vertical, 6)
                 .padding(.horizontal, 3)
                 .frame(height: 112)
-                .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.quiet) }
+                .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.composer) }
                 .accessibilityLabel("Custom instructions")
         }
         Card {
@@ -264,7 +240,7 @@ private struct VoicePane: View {
                     .padding(.horizontal, 3)
             }
             .frame(height: 92)
-            .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.quiet) }
+            .background { RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous).fill(Sky.composer) }
             .accessibilityLabel("Custom words")
         }
     }

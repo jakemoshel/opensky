@@ -18,10 +18,15 @@ import Testing
 
     @Test func tokensMatchTheDesignSystemInBothAppearances() {
         let tokens: [(Color, UInt32, UInt32)] = [
-            (Sky.panel, 0xF6F7F9, 0x101216), (Sky.raised, 0xFFFFFF, 0x191C22), (Sky.ink, 0x171A20, 0xF1F3F7), (Sky.ink2, 0x505965, 0xA9B1BE),
-            (Sky.live, 0x17598A, 0x8CCBF2), (Sky.delete, 0xA32A24, 0xF58A7E), (Sky.running, 0x2A855C, 0x3FCF8E), (Sky.onFill, 0xFFFFFF, 0x0B1620),
-            (Sky.wave, 0x6DB3E3, 0x6DB3E3), (Sky.crest, 0x17598A, 0xD6ECFB),
-            (Sky.captionPanel, 0x15171D, 0x15171D), (Sky.captionInk, 0xF1F3F7, 0xF1F3F7),
+            (Sky.panel, 0xF5F5F5, 0x0C0C0E), (Sky.raised, 0xFFFFFF, 0x121214),
+            (Sky.ink, 0x0A0A0A, 0xF5F5F5), (Sky.ink2, 0x52525B, 0xA1A1AA),
+            (Sky.faint, 0x71717A, 0x71717A), (Sky.composer, 0xF5F5F5, 0x18181B),
+            (Sky.live, 0x171717, 0xF4F4F5), (Sky.onFill, 0xFFFFFF, 0x0A0A0A),
+            (Sky.delete, 0xB91C1C, 0xF87171), (Sky.running, 0x15803D, 0x4ADE80),
+            (Sky.warning, 0xD97706, 0xFBBF24), (Sky.segActive, 0xFFFFFF, 0x2A2A2F),
+            (Sky.wave, 0x71717A, 0xA1A1AA), (Sky.crest, 0x171717, 0xF4F4F5),
+            (Sky.captionPanel, 0x111113, 0x111113), (Sky.captionInk, 0xF5F5F5, 0xF5F5F5),
+            (Sky.notePanel, 0xFAFAFA, 0xFAFAFA), (Sky.noteInk, 0x0A0A0A, 0x0A0A0A),
         ]
         for (color, light, dark) in tokens {
             #expect(rgba(color, dark: false).hex == light && rgba(color, dark: false).alpha == 1)
@@ -34,8 +39,8 @@ import Testing
             #expect(abs(rgba(Sky.hairline(increasedContrast: false), dark: dark).alpha - normal) < 0.005)
             #expect(abs(rgba(Sky.hairline(increasedContrast: true), dark: dark).alpha - 0.45) < 0.005)
         }
-        #expect(rgba(Sky.hairline(increasedContrast: false), dark: false).hex == 0x171A20)
-        #expect(rgba(Sky.hairline(increasedContrast: false), dark: true).hex == 0xF1F3F7)
+        #expect(rgba(Sky.hairline(increasedContrast: false), dark: false).hex == 0x17171C)
+        #expect(rgba(Sky.hairline(increasedContrast: false), dark: true).hex == 0xF8FAFC)
         for dark in [false, true] {
             let normal = rgba(Sky.captionBorder(increasedContrast: false), dark: dark)
             let strong = rgba(Sky.captionBorder(increasedContrast: true), dark: dark)
@@ -69,12 +74,22 @@ import Testing
                 #expect(contrast(color, Sky.panel, dark: dark) >= 5.9)
                 #expect(contrast(color, Sky.raised, dark: dark) >= 5.9)
             }
-            // Selected segments and rows: their fill is a tint over the panel.
-            let fill = blend(Sky.selected, over: Sky.panel, dark: dark)
-            for text in [Sky.ink, Sky.live] { #expect(contrast(rgba(text, dark: dark).hex, fill) >= 4.5) }
+            // Rows are tinted and the active segment is a raised, opaque pill.
+            for surface in [Sky.panel, Sky.raised] {
+                let activeRow = blend(Sky.selected, over: surface, dark: dark)
+                for color in [Sky.ink, Sky.ink2, Sky.live] {
+                    #expect(contrast(rgba(color, dark: dark).hex, activeRow) >= 4.5)
+                }
+            }
+            for surface in [Sky.composer, Sky.segActive] {
+                for color in [Sky.ink, Sky.ink2] {
+                    #expect(contrast(color, surface, dark: dark) >= 4.5)
+                }
+            }
             // The peak of the wave and the dot of a running server are graphics: 3:1.
             #expect(contrast(Sky.crest, Sky.panel, dark: dark) >= 3)
             #expect(contrast(Sky.running, Sky.raised, dark: dark) >= 3)
+            #expect(contrast(Sky.noteInk, Sky.notePanel, dark: dark) >= 7)
             // Button labels on state fills.
             for fill in [Sky.live, Sky.delete] {
                 #expect(contrast(Sky.onFill, fill, dark: dark) >= 5.9)
@@ -88,7 +103,7 @@ import Testing
         #expect(OverlayColor.allCases.map(\.hex) == [0x8CCBF2, 0x3FCF8E, 0xF0B83A, 0xFF7C93, 0xFFFFFF])
         #expect(OverlayColor.allCases.map(\.stroke) == [2, 2, 2, 2, 3])
         // Every stroke has an edge: 60% dark, or solid black for high contrast.
-        #expect(abs(rgba(OverlayColor.cyan.edge, dark: false).alpha - 0.6) < 0.005 && rgba(OverlayColor.cyan.edge, dark: false).hex == 0x15171D)
+        #expect(abs(rgba(OverlayColor.cyan.edge, dark: false).alpha - 0.6) < 0.005 && rgba(OverlayColor.cyan.edge, dark: false).hex == 0x111113)
         #expect(rgba(OverlayColor.highContrast.edge, dark: false) == (0, 1))
         // Callouts sit on other apps: they do not follow the appearance.
         for c in OverlayColor.allCases { #expect(rgba(c.color, dark: true) == rgba(c.color, dark: false)) }

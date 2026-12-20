@@ -61,18 +61,21 @@ struct PillView: View {
 
     private var surface: some View {
         let radius = PillState.height / 2
-        return Color.clear.skySurface(radius: radius, corners: .circular).voiceEdge(model, radius: radius, reach: PillState.Layout.reach)
+        return Color.clear
+            .skySurface(radius: radius, corners: .circular)
+            .voiceEdge(model, radius: radius, reach: PillState.Layout.reach)
     }
 
     @ViewBuilder private func content(_ pill: PillState) -> some View {
         switch pill {
         case .idle:
-            mark(.resting, Sky.live).asSwitch("Skydrift, off", toggle: onToggle)
+            HStack { OverlayMark(size: 18) }
+                .asSwitch("OpenSkyDrive, off", toggle: onToggle)
         case .confirm(let prompt):
             if let confirm = model.confirm { ConfirmView(prompt: prompt, confirm: confirm, model: model) }
         case .acting(let text):
             HStack(spacing: PillState.Layout.gap) {
-                mark(.flying, Sky.live)
+                workingMark
                 label(text).frame(maxWidth: .infinity, alignment: .leading)
                 Button { model.onStop?() } label: {
                     RoundedRectangle(cornerRadius: 1.5).fill(Sky.ink).frame(width: 8, height: 8)
@@ -88,18 +91,18 @@ struct PillView: View {
             .padding(.trailing, PillState.Layout.stopMargin)
         case .listening:
             HStack(spacing: PillState.Layout.gap) {
-                mark(.listening, Sky.live)
+                listeningMark
                 label(pill.text)
             }
-            .asSwitch("Skydrift, listening", toggle: onToggle)
+            .asSwitch("OpenSkyDrive, listening", toggle: onToggle)
         case .hearing(let text):
             HStack(spacing: PillState.Layout.gap) {
-                mark(.listening, Sky.live)
+                listeningMark
                 label(text, cut: .head).frame(maxWidth: .infinity, alignment: .leading)
                 Button { model.onCommitSpeech?() } label: {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Sky.onFill)
                         .frame(width: PillState.Layout.stopButton, height: PillState.Layout.stopButton)
                         .background { Circle().fill(Sky.live) }
                         .contentShape(Circle())
@@ -110,20 +113,26 @@ struct PillView: View {
             }
             .padding(.leading, PillState.Layout.padding)
             .padding(.trailing, PillState.Layout.stopMargin)
-            .asSwitch("Skydrift, listening", toggle: onToggle)  // the words change too fast to be read out
+            .asSwitch("OpenSkyDrive, listening", toggle: onToggle)  // the words change too fast to be read out
         case .heard(let text):
             HStack(spacing: PillState.Layout.gap) {
-                mark(.flying, Sky.live)
+                workingMark
                 label(text, cut: .head)
             }
-            .padding(.horizontal, PillState.Layout.padding).asSwitch("Skydrift, heard \(text)", toggle: onToggle)
+            .padding(.horizontal, PillState.Layout.padding).asSwitch("OpenSkyDrive, heard \(text)", toggle: onToggle)
         case .preparing, .stopped, .control:
-            label(pill.text).padding(.horizontal, PillState.Layout.padding).asSwitch("Skydrift, \(pill.text)", toggle: onToggle)
+            label(pill.text).padding(.horizontal, PillState.Layout.padding).asSwitch("OpenSkyDrive, \(pill.text)", toggle: onToggle)
         }
     }
 
-    private func mark(_ mode: DotMark.Mode, _ color: Color) -> some View {
-        DotMarkView(mode, color: color, pitch: PillState.Layout.dot, levels: { [model] in model.levels })
+    private var workingMark: some View {
+        WorkingOrbView(size: 12)
+            .frame(width: PillState.Layout.mark)
+            .accessibilityHidden(true)
+    }
+
+    private var listeningMark: some View {
+        DotMarkView(.listening, color: Sky.ink, pitch: PillState.Layout.dot, levels: { [model] in model.levels })
     }
 
     private func label(_ text: String, cut: Text.TruncationMode = .tail) -> some View {
@@ -157,9 +166,9 @@ struct ConfirmView: View {
                     Text("\(Int(left.rounded(.up))) s").font(Sky.data).foregroundStyle(Sky.ink2)
                         .accessibilityLabel("Cancels in \(Int(left.rounded(.up))) seconds")
                     Spacer(minLength: 0)
-                    Button("Cancel") { model.answerConfirm(false) }.buttonStyle(SkyButton())
+                    Button("Cancel") { model.answerConfirm(false) }.buttonStyle(SkyButton(pill: true))
                     Button(prompt.verb) { model.answerConfirm(true) }
-                        .buttonStyle(SkyButton(fill: prompt.destructive ? Sky.delete : Sky.live))
+                        .buttonStyle(SkyButton(fill: prompt.destructive ? Sky.delete : Sky.live, pill: true))
                 }
             }
         }

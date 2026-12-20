@@ -16,22 +16,24 @@ final class RequestFieldFocus {
 /// along its bottom edge. It grows from one to four lines, then scrolls.
 /// Return sends, Shift-Return adds a line.
 struct CommandBar: View {
-    static let radius: CGFloat = 24
-    private static let inset: CGFloat = 6
-    static let button: CGFloat = 36
+    static let radius: CGFloat = 16
+    static let button: CGFloat = 28
 
     @ObservedObject var state: AppState
     @ObservedObject var buddy: BuddyModel
     @Binding var text: String
-    var prompt = "Ask anything…"
+    var prompt = "What do you want to get done?"
     var focus: RequestFieldFocus?
     let send: () -> Void
     @State private var height = RequestEditor.height(lines: 1)
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.displayScale) private var scale
 
     private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 6) {
+        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+        VStack(alignment: .leading, spacing: 10) {
             RequestEditor(text: $text, height: $height, focus: focus, label: prompt, send: send)
                 .frame(height: height)
                 .overlay(alignment: .topLeading) {
@@ -41,26 +43,53 @@ struct CommandBar: View {
                             .allowsHitTesting(false).accessibilityHidden(status == nil || hearing)
                     }
                 }
-                .padding(.vertical, (Self.button - RequestEditor.height(lines: 1)) / 2)
-            if text.isEmpty, status != nil, !hearing, let ms = state.request?.milliseconds {
-                Text("\(ms) ms").font(Sky.data).foregroundStyle(Sky.ink2).fixedSize().frame(height: Self.button)
-                    .help("From your request to the first finished action")
+            HStack(spacing: Sky.Space.s) {
+                voiceButton
+                Text(state.mode == .drive ? "Drive" : state.targetApp ?? "Background")
+                    .font(Sky.small.weight(.medium))
+                    .foregroundStyle(Sky.ink2)
+                    .lineLimit(1)
+                    .padding(.horizontal, Sky.Space.s)
+                    .frame(height: 24)
+                    .background(Sky.quiet, in: Capsule())
+                    .accessibilityLabel("Mode")
+                    .accessibilityValue(state.mode == .drive ? "Drive" : state.targetApp ?? "Background")
+                Spacer(minLength: 4)
+                if text.isEmpty, status != nil, !hearing, let ms = state.request?.milliseconds {
+                    Text("\(ms) ms").font(Sky.data).foregroundStyle(Sky.ink2).fixedSize()
+                        .help("From your request to the first finished action")
+                }
+                RoundButton(symbol: "arrow.up", tint: empty ? Sky.ink2 : Sky.onFill, fill: empty ? Sky.quiet : Sky.live, action: send)
+                    .disabled(empty)
+                    .accessibilityLabel("Send")
+                    .help("Send, Return")
             }
-            RoundButton(symbol: state.isOn ? "mic.fill" : "mic", tint: state.isOn ? Sky.live : Sky.ink2, fill: state.isOn ? Sky.selected : Sky.quiet) {
-                state.toggle()
-            }
-            .accessibilityLabel("Microphone")
-            .accessibilityValue(state.isOn ? "On" : "Off")
-            .help("\(state.isOn ? "Stop listening" : "Start listening"), \(state.shortcut.text)")
-            RoundButton(symbol: "arrow.up", tint: empty ? Sky.ink2 : Sky.onFill, fill: empty ? Sky.quiet : Sky.live, action: send)
-                .disabled(empty)
-                .accessibilityLabel("Send")
-                .help("Send, Return")
         }
-        .padding(.vertical, Self.inset)
-        .padding(.trailing, Self.inset)
-        .padding(.leading, Sky.Space.l)
-        .background { Color.clear.voiceEdge(buddy, radius: Self.radius, reach: 14) }
+        .padding(Sky.Space.m)
+        .background(Sky.composer, in: shape)
+        .overlay(alignment: .bottom) {
+            Color.clear.voiceEdge(buddy, radius: Self.radius, reach: 10)
+                .clipShape(shape)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .overlay { shape.strokeBorder(Sky.hairline(increasedContrast: contrast == .increased), lineWidth: 1 / scale).allowsHitTesting(false) }
+    }
+
+    private var voiceButton: some View {
+        Button(action: state.toggle) {
+            HStack(spacing: 5) {
+                if state.isOn {
+                    WorkingOrbView(tint: Sky.onFill)
+                } else {
+                    Image(systemName: "mic").font(.system(size: 11, weight: .semibold))
+                }
+                Text(state.isOn ? "Stop" : "Speak")
+            }
+        }
+        .buttonStyle(SkyButton(fill: Sky.live, pill: true))
+        .accessibilityLabel(state.isOn ? "Stop listening" : "Start listening")
+        .help("\(state.isOn ? "Stop listening" : "Start listening"), \(state.shortcut.text)")
     }
 
     /// The status is a sentence the user is still saying.

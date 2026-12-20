@@ -13,18 +13,8 @@ struct OnboardingView: View {
     private var step: Int { min(max(0, state.onboardingStep), Self.steps - 1) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Sky.Space.l + Sky.Space.xs) {
-            VStack(alignment: .leading, spacing: Sky.Space.m) {
-                HStack {
-                    Image(nsImage: StatusIcon.image(.on)).foregroundStyle(Sky.live).accessibilityHidden(true)
-                    Text("Set up OpenSkyDrive").font(Sky.strong).foregroundStyle(Sky.ink)
-                    Spacer()
-                    Text("Step \(step + 1) of \(Self.steps)").font(Sky.data).foregroundStyle(Sky.ink2)
-                }
-                StopsLine(step: step, count: Self.steps).accessibilityHidden(true)
-            }
-            .padding(Sky.Space.m)
-            .skyCard()
+        VStack(spacing: Sky.Space.m) {
+            StopsLine(step: step, count: Self.steps)
             ScrollView {
                 Group {
                     switch step {
@@ -32,12 +22,16 @@ struct OnboardingView: View {
                     default: BrainStep(state: state)
                     }
                 }
+                .padding(.horizontal, Sky.Space.xl)
+                .padding(.vertical, Sky.Space.xs)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
+            .id(step)
             Hairline()
             buttons
+                .padding(.horizontal, Sky.Space.xl)
         }
-        .padding(Sky.Space.xl)
+        .padding(.vertical, Sky.Space.l)
         .frame(width: Self.size.width, height: Self.size.height)
         .background(Sky.panel)
         .buttonStyle(SkyButton())
@@ -47,12 +41,15 @@ struct OnboardingView: View {
 
     private var buttons: some View {
         HStack(spacing: Sky.Space.s) {
-            if step > 0 { Button("Back") { state.onboardingStep = step - 1 }}
+            if step > 0 {
+                Button("Back") { state.onboardingStep = step - 1 }
+                    .buttonStyle(SkyButton(pill: true))
+            }
             Spacer()
             if step == 0 {
                 main("Continue") { state.onboardingStep = 1 }
             } else {
-                main("Finish") {
+                main("Get started") {
                     state.onboarded = true
                     state.onboardingStep = 0
                     finish()
@@ -62,7 +59,16 @@ struct OnboardingView: View {
     }
 
     private func main(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(title, action: action).buttonStyle(SkyButton(fill: Sky.live)).keyboardShortcut(.defaultAction)
+        Button(action: action) {
+            HStack(spacing: Sky.Space.s) {
+                Text(title)
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
+        }
+        .buttonStyle(SkyButton(fill: Sky.live, pill: true))
+        .keyboardShortcut(.defaultAction)
     }
 
     /// The brain answers the ChatGPT sign-in check, so it runs before that screen shows.
@@ -72,42 +78,51 @@ struct OnboardingView: View {
     }
 }
 
-/// The Line across the top with one stop per screen: lit behind you, dots ahead.
+/// The small step counter and two-point progress rail stay visible while the pane scrolls.
 private struct StopsLine: View {
     let step: Int
     let count: Int
 
     var body: some View {
-        GeometryReader { area in
-            let dot: CGFloat = 7
-            SkyLine(.progress(Double(step) / Double(count - 1)), color: Sky.live)
-                .frame(height: 3)
-                .frame(maxHeight: .infinity)
-            ForEach(0..<count, id: \.self) { i in
-                Circle().fill(i <= step ? Sky.live : Sky.panel)
-                    .overlay { if i > step { Circle().strokeBorder(Sky.wave, lineWidth: Sky.lineWidth) } }
-                    .frame(width: dot, height: dot)
-                    .padding(3)
-                    .background(Sky.panel)
-                    .position(x: dot / 2 + (area.size.width - dot) * CGFloat(i) / CGFloat(count - 1), y: area.size.height / 2)
+        VStack(spacing: Sky.Space.s) {
+            Text("Step \(step + 1) of \(count)")
+                .font(Sky.data)
+                .foregroundStyle(Sky.ink2)
+            GeometryReader { area in
+                Capsule()
+                    .fill(Sky.quiet)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(Sky.live)
+                            .frame(width: area.size.width * CGFloat(step + 1) / CGFloat(count))
+                    }
             }
+            .frame(height: 2)
+            .accessibilityHidden(true)
         }
-        .frame(height: Sky.Space.m)
-        .accessibilityElement()
-        .accessibilityLabel("Step \(step + 1) of \(count)")
+        .padding(.horizontal, Sky.Space.xl)
     }
 }
 
-/// A heading with one line under it.
 private struct Heading: View {
     let title: String
     let text: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Sky.Space.xs) {
-            Text(title).font(Sky.title).foregroundStyle(Sky.ink).accessibilityAddTraits(.isHeader)
-            Text(text).font(Sky.body).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
+        VStack(spacing: Sky.Space.s) {
+            OverlayMark(size: 36)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.system(size: 27, weight: .semibold))
+                .tracking(-0.7)
+                .foregroundStyle(Sky.ink)
+                .accessibilityAddTraits(.isHeader)
+            Text(text)
+                .font(Sky.editorial(14))
+                .foregroundStyle(Sky.ink2)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -123,6 +138,7 @@ private struct PermissionsStep: View {
             VStack(spacing: Sky.Space.s) {
                 ForEach(PermissionsModel.Kind.allCases) { kind in
                     PermissionRow(kind: kind, permissions: state.permissions)
+                        .buttonStyle(SkyButton(fill: Sky.live, pill: true))
                     if kind != PermissionsModel.Kind.allCases.last { Hairline() }
                 }
                 if !state.permissions.granted.contains(.accessibility) || !state.permissions.granted.contains(.screen) {
@@ -131,13 +147,14 @@ private struct PermissionsStep: View {
                 }
             }
             .padding(Sky.Space.m)
-            .skyCard()
+            .overlayPanel()
             if state.voice.modelState == .idle, !state.voiceOnDisk {
                 SettingRow(title: "Voice input", note: "Download speech recognition for this Mac.") {
                     Button("Download") { state.prepareVoice() }
+                        .buttonStyle(SkyButton(fill: Sky.live, pill: true))
                 }
                 .padding(Sky.Space.m)
-                .skyCard()
+                .overlayPanel()
             }
             VoiceModelView(voice: state.voice)
         }
@@ -166,6 +183,7 @@ private struct BrainStep: View {
                     text: "OpenSkyDrive can send your request and screen images to the model you choose.")
             SkySegments("Model connection", selection: Binding(get: { choice }, set: select),
                         options: [(.chatGPT, "ChatGPT"), (.claude, "Claude"), (.other, "API key or local")])
+                .frame(maxWidth: .infinity)
             VStack(alignment: .leading, spacing: Sky.Space.m) {
                 switch choice {
                 case .chatGPT: ChatGPTSetup(state: state)
@@ -180,7 +198,7 @@ private struct BrainStep: View {
             }
             .padding(Sky.Space.l)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .skyCard()
+            .overlayPanel()
             Label {
                 RowLabel(title: "Try “Circle the search button”",
                          note: "Open the menu bar panel to type, or use \(state.shortcut.text) to speak.")
@@ -190,7 +208,7 @@ private struct BrainStep: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(Sky.Space.m)
-            .skyCard()
+            .overlayPanel()
         }
     }
 

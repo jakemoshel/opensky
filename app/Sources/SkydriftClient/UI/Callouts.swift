@@ -161,6 +161,7 @@ struct CaptionView: View {
     let color: OverlayColor
     private static let dot: CGFloat = 5
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.displayScale) private var scale
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Sky.Radius.control, style: .continuous)
@@ -171,12 +172,13 @@ struct CaptionView: View {
                 .frame(width: Self.dot, height: Self.dot)
                 .position(place.target)
             Text(text).font(Sky.strong).foregroundStyle(Sky.captionInk)
+                .tracking(-0.1)
                 .lineLimit(CalloutLayout.maxLines)
                 .padding(.horizontal, CalloutLayout.padding.width)
                 .frame(width: place.frame.width, height: place.frame.height, alignment: .leading)
                 .background(shape.fill(Sky.captionPanel))
-                .overlay { shape.strokeBorder(Sky.captionBorder(increasedContrast: contrast == .increased), lineWidth: 1) }
-                .shadow(color: .black.opacity(0.24), radius: 6, y: 2)
+                .overlay { shape.strokeBorder(Sky.captionBorder(increasedContrast: contrast == .increased), lineWidth: 1 / scale) }
+                .shadow(color: .black.opacity(0.22), radius: 6, y: 2)
                 .position(x: place.frame.midX, y: place.frame.midY)
         }
     }
