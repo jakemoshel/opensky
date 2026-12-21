@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import SkydriftClient
+import SkydriftCore
 import SwiftUI
 
 /// The shell: menu-bar icon, menus, the shortcut and the windows.
@@ -13,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var hotkey: Hotkey?
     private var commandMonitors: [Any] = []
     private var commandDown: TimeInterval?
+    private var checkingForUpdates = false
 
     private func watchStopGesture() {
         let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
@@ -130,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         state.permissions.refresh()
         if state.permissions.missing { permissions.badge = NSMenuItemBadge(string: "!") }
         menu.addItem(.separator())
+        menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
         menu.addItem(withTitle: "Quit OpenSkyDiver", action: #selector(quit), keyEquivalent: "q")
         menu.items.forEach { $0.target = self }
         return menu
@@ -148,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             m.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
             m.addItem(withTitle: "Model Logs…", action: #selector(openModelLogs), keyEquivalent: "").target = self
             m.addItem(.separator())
+            m.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
             m.addItem(withTitle: "Quit OpenSkyDiver", action: #selector(quit), keyEquivalent: "q").target = self
         }
         add("Edit") { m in
@@ -165,8 +169,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return bar
     }
 
-    /// Quit and the rest stay enabled in every state.
-    func validateMenuItem(_ item: NSMenuItem) -> Bool { true }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard item.action == #selector(checkForUpdates) else { return true }
+        item.title = checkingForUpdates ? "Checking for Updates…" : "Check for Updates…"
+        return !checkingForUpdates
+    }
+
+    @objc private func checkForUpdates() {
+        guard !checkingForUpdates else { return }
+        checkingForUpdates = true
+        let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        Task {
+            defer { checkingForUpdates = false }
+            let alert = NSAlert()
+            let page: URL
+            do {
+                if let release = try await UpdateCheck.available(for: installed) {
+                    alert.messageText = "OpenSkyDiver \(release.tag_name) is available"
+                    alert.informativeText = "You’re running \(installed). View the release notes and download on GitHub."
+                    page = release.page
+                } else {
+                    alert.messageText = "You’re up to date"
+                    alert.informativeText = "OpenSkyDiver \(installed) is the newest version available to you."
+                    page = UpdateCheck.releasesPage
+                }
+            } catch {
+                alert.messageText = "Couldn’t check for updates"
+                alert.informativeText = "Try again later or check the public release list on GitHub."
+                page = UpdateCheck.releasesPage
+            }
+            alert.addButton(withTitle: "OK")
+            alert.addButton(withTitle: "View Releases")
+            NSApp.activate(ignoringOtherApps: true)
+            if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(page) }
+        }
+    }
 
     @objc private func toggleOn() { state.toggle() }
     @objc private func openSettings() { show(.settings) }

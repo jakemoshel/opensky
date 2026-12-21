@@ -137,7 +137,7 @@ import Testing
     // MARK: Brains
 
     @Test func brainsHaveWorkingSpecs() {
-        #expect(BrainCatalog.choice(id: nil).spec(model: "") == "none:")
+        #expect(BrainCatalog.choice(id: nil) == BrainCatalog.chatGPT)
         #expect(BrainCatalog.choice(id: "gone") == BrainCatalog.local)
         #expect(BrainCatalog.chatGPT.spec(model: "") == "codex:gpt-6.1-terra")
         #expect(BrainCatalog.choice(id: "deepseek").spec(model: " ") == "deepseek:deepseek-flash")
@@ -203,9 +203,11 @@ import Testing
         body(AppState(defaults: defaults, history: nil))
     }
 
-    @Test func aFreshInstallUsesKingletAndStartsAtPermissions() {
+    @Test func aFreshInstallUsesCodexForTasksAndStartsAtPermissions() {
         withState { s in
-            #expect(s.providerSpec == "none:")
+            #expect(s.brainChoice == BrainCatalog.chatGPT)
+            #expect(s.kingletEnabled)
+            #expect(s.cloudFirst)
             #expect(!s.onboarded)
             #expect(s.onboardingStep == 0)
         }
@@ -216,6 +218,7 @@ import Testing
             let gateway = BrainCatalog.choice(id: "vercel-ai-gateway")
             state.savedKeys.insert("AI_GATEWAY_API_KEY")
             state.select(brain: gateway)
+            state.cloudFirst = false
             #expect(state.providerSpec == gateway.spec(model: ""))
             #expect(state.brainEnvironment()["SKYDRIFT_KINGLET_ENABLED"] == "1")
             #expect(state.brainEnvironment()[DecisionModel.variable] == "local")
@@ -235,7 +238,7 @@ import Testing
         }
     }
 
-    @Test func relaunchStartsLocalWithCloudModelsAlreadyConfigured() {
+    @Test func relaunchUsesDefaultBackupWhenNoCurrentPreferenceWasSaved() {
         withState { previous in
             let defaults = previous.defaults
             defaults.set("vercel-ai-gateway", forKey: "brain")
@@ -244,7 +247,7 @@ import Testing
             defaults.set("openAI", forKey: "decider")
 
             let relaunched = AppState(defaults: defaults, history: nil)
-            #expect(relaunched.providerSpec == "none:")
+            #expect(relaunched.brainChoice == BrainCatalog.chatGPT)
             #expect(relaunched.model(for: BrainCatalog.choice(id: "openai")) == "configured-cloud-model")
             #expect(!relaunched.liveVideo)
             #expect(relaunched.brainEnvironment()[DecisionModel.variable] == "local")

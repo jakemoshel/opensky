@@ -1,11 +1,10 @@
 import Darwin
 import Foundation
 
-/// A warm, local Python worker. Only new PCM samples cross the pipe.
+/// A warm, local Python worker for Phonon transcription.
 actor LocalSpeechWorker: SpeechTranscribing {
     struct Hypothesis: Decodable {
         let text: String
-        let confidence: Double?
     }
 
     private struct Install: Decodable {
@@ -28,33 +27,11 @@ actor LocalSpeechWorker: SpeechTranscribing {
     private let input: FileHandle
     private let output: FileHandle
     private var buffered = Data()
-    private var utterance: Int?
-    private var samplesSent = 0
-
-    static func configured(in folder: URL) async -> LocalSpeechWorker? {
-        let manifest = folder.appendingPathComponent("earlybird.json")
-        guard let data = try? Data(contentsOf: manifest) else { return nil }
-        do {
-            return try await load(data)
-        } catch {
-            NSLog("Skydrift: Earlybird unavailable, using Parakeet: %@", error.localizedDescription)
-            return nil
-        }
-    }
 
     static func load(_ manifest: URL) async throws -> LocalSpeechWorker {
-        try await load(Data(contentsOf: manifest))
-    }
-
-    private static func load(_ data: Data) async throws -> LocalSpeechWorker {
-        let worker = try LocalSpeechWorker(JSONDecoder().decode(Install.self, from: data))
+        let worker = try LocalSpeechWorker(JSONDecoder().decode(Install.self, from: Data(contentsOf: manifest)))
         try await worker.checkReady()
         return worker
-    }
-
-    func transcribe(_ samples: [Float]) throws -> String {
-        utterance = nil
-        return try update(samples, utterance: 0, final: true).text
     }
 
     private init(_ install: Install) throws {
@@ -82,21 +59,14 @@ actor LocalSpeechWorker: SpeechTranscribing {
         guard try readLine(timeout: .seconds(20)) == Data("{}".utf8) else { throw WorkerError.invalidReply }
     }
 
-    func update(_ audio: [Float], utterance id: Int, final: Bool) throws -> Hypothesis {
+    func transcribe(_ audio: [Float]) throws -> String {
         guard process.isRunning else { throw WorkerError.stopped }
-        if utterance != id {
-            utterance = id
-            samplesSent = 0
-        }
-        let offset = samplesSent
-        let pcm = audio.withUnsafeBytes { Data($0.dropFirst(offset * MemoryLayout<Float>.size)) }
-        var line = try JSONEncoder().encode(Request(utterance: id, samples: pcm, final: final))
+        let pcm = audio.withUnsafeBytes { Data($0) }
+        var line = try JSONEncoder().encode(Request(utterance: 0, samples: pcm, final: true))
         line.append(0x0A)
         do {
             try input.write(contentsOf: line)
-            let reply = try JSONDecoder().decode(Hypothesis.self, from: readLine(timeout: .seconds(2)))
-            samplesSent = audio.count
-            return reply
+            return try JSONDecoder().decode(Hypothesis.self, from: readLine(timeout: .seconds(2))).text
         } catch {
             if process.isRunning { process.terminate() }
             throw error

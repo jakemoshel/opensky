@@ -8,11 +8,10 @@ downloads two speech models the first time you turn on voice. This file lists ea
 - Used for: the Python brain (`src/skydrift/`), the macOS client (`app/`), tests and build scripts.
 - License: MIT. The copyright notice and full text are in [licenses/MIT.txt](licenses/MIT.txt).
 
-## Earlybird and OpenDive
+## OpenDive
 
-- Earlybird runs as an optional local model from the [Earlybird repository](https://github.com/sahilmahendrakar/earlybird).
 - The registered-app lookup follows [OpenDive](https://github.com/sahilmahendrakar/opendive).
-- Copyright 2026 Sahil Mahendrakar. See [the MIT license](licenses/Earlybird-OpenDive-MIT.txt).
+- Copyright 2026 Sahil Mahendrakar. See [the MIT license](licenses/OpenDive-MIT.txt).
 
 ## Screen annotation renderer
 

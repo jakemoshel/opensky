@@ -463,6 +463,13 @@ class Session:
         decider = get_decider(self.cfg.vision_decider, self.cfg)
         return decider if decider.supports_images else None
 
+    def ax_decider(self):
+        kind, url = split_spec(self.cfg.ax_decider)
+        if kind in {"systemone", "opendecider"} and is_loopback(url):
+            decider = get_decider(self.cfg.ax_decider, self.cfg)
+            return LoggedDecider(decider, self.log) if self.telemetry else decider
+        return self.decider()
+
     def _mark_disconnected(self):
         self.ws = None
         for future in list(self.pending.values()):
@@ -1683,7 +1690,7 @@ class Session:
     async def _tier1_ax_choose(self, target: str, ax_snapshot, *, app: str = "") -> Command | None:
         """Tier 1: Decider AX choice over a prompt-injection-sanitized AX list."""
         elements = ax_snapshot.get("elements", []) if isinstance(ax_snapshot, dict) else (ax_snapshot or [])
-        chosen = await choose_element(self.decider(), target, elements, timeout_s=4.0)
+        chosen = await choose_element(self.ax_decider(), target, elements, timeout_s=0.35 if self.cfg.ax_decider else 4.0)
         if chosen is None:
             return None
         x = int(chosen["x"] + chosen["w"] / 2)
@@ -1812,7 +1819,7 @@ class Session:
             and not self.guard_tripped() and not self.stopping and not self._routing and not self._task_running()
             and self.current is None and self._early_action is None and self.asked_at is None and self.live is None
             and self.status in ("Listening", "Paused")
-            and not scripted(self.cfg.provider) and not scripted(self.cfg.decider)
+            and not self.cloud_first and not scripted(self.cfg.provider) and not scripted(self.cfg.decider)
             and str(self.state.get("frontmost_app") or "").strip() == wake.app
         )
 
@@ -2110,20 +2117,19 @@ class Session:
         verb, target = annotation
         app = self.current_app()
         try:
-            if target.casefold() in {"black box", "black rectangle"}:
+            snapshot = await self._fetch_ax_snapshot()
+            element = None
+            if (isinstance(snapshot, dict) and self._on_screen(snapshot)
+                    and snapshot.get("frame") in (None, [frame.width, frame.height])):
+                element = match_exact(target, snapshot) or match_exact(ROLE_SUFFIX_RE.sub("", target), snapshot)
+            if element is not None:
+                rect = tuple(element.get(k) for k in ("x", "y", "w", "h"))
+                label = _sanitize_text(element.get("label") or element.get("title") or target)
+            elif target.casefold() in {"black box", "black rectangle"}:
                 rect = await asyncio.to_thread(dark_rectangle, frame)
                 label = "Black rectangle"
             else:
-                snapshot = await self._fetch_ax_snapshot()
-                if not isinstance(snapshot, dict) or not self._on_screen(snapshot):
-                    return []
-                if snapshot.get("frame") not in (None, [frame.width, frame.height]):
-                    return []
-                element = match_exact(target, snapshot) or match_exact(ROLE_SUFFIX_RE.sub("", target), snapshot)
-                if element is None:
-                    return []
-                rect = tuple(element.get(k) for k in ("x", "y", "w", "h"))
-                label = _sanitize_text(element.get("label") or element.get("title") or target)
+                return []
             if not rect or not all(type(v) is int for v in rect):
                 return []
             x, y, w, h = rect
@@ -2152,14 +2158,15 @@ class Session:
         self._early_action = None
 
     async def _circle_named_control(self, target, snapshot, gen, request, *, verb="circle"):
-        if not isinstance(snapshot, dict) or self.guard_tripped() or not await self.on_display():
+        if self.guard_tripped() or not await self.on_display():
             return None
         frame = self.ring.newest()
-        if frame is None or gen != self.generation or not self._on_screen(snapshot):
+        if frame is None or gen != self.generation:
             return None
-        size = snapshot.get("frame")
-        if size is not None and size != [frame.width, frame.height]:
-            return None
+        if not isinstance(snapshot, dict) or not self._on_screen(snapshot) or snapshot.get("frame") not in (
+            None, [frame.width, frame.height],
+        ):
+            snapshot = {}
         elements = [
             el for el in snapshot.get("elements", []) if isinstance(el, dict)
             and el.get("role") in EXACT_INTERACTIVE_ROLES
@@ -2174,10 +2181,18 @@ class Session:
             element = match_exact(stripped, exact)
         source = "exact name"
         if element is None:
-            decider = self.decider()
+            decider = self.ax_decider()
             if is_loopback(getattr(decider, "base_url", "")):
                 element = await choose_element(decider, target, elements, timeout_s=0.35)
                 source = "local text"
+        if element is None and gen == self.generation and target.casefold() in {"black box", "black rectangle"}:
+            try:
+                rect = await asyncio.to_thread(dark_rectangle, frame)
+            except (ValueError, OSError):
+                rect = None
+            if rect:
+                element = dict(zip(("x", "y", "w", "h"), rect))
+                source = "local rectangle detector"
         if element is None and gen == self.generation and (vision := self.vision_decider()) is not None:
             element = await choose_element(
                 vision, target, elements, timeout_s=1.5, frame=frame,
@@ -2329,7 +2344,7 @@ class Session:
             return
 
         # "send hi in this thread", said into the empty prompt box of an AI app
-        message = message_for_here(rewritten) if self.live is None and focused_role == "AXTextArea" and is_ai_chat_app(app_name) else None
+        message = message_for_here(rewritten) if not self.cloud_first and self.live is None and focused_role == "AXTextArea" and is_ai_chat_app(app_name) else None
         if message and ((await self.focused_field()) or {}).get("empty") is True:
             if gen != self.generation:
                 return
@@ -2341,6 +2356,16 @@ class Session:
             return
         if gen != self.generation:
             return
+
+        if self.live is None and (navigation := self.fastpath.browser_navigation(rewritten)) is not None:
+            self.log("path", path="local rule", kind="browser navigation", commands=[navigation.raw])
+            outcomes = await self._run_direct_commands([navigation], gen, request=rewritten)
+            if not (outcomes and outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})")):
+                return
+            if gen != self.generation:
+                return
+            if local_only:
+                return False
 
         # Resume and preference commands still belong to the session itself.
         session_command = self.fastpath.is_resume(rewritten) or self.fastpath.is_preference(rewritten)
@@ -2390,18 +2415,6 @@ class Session:
             annotation = self._annotation_request(rewritten)
             if annotation is not None:
                 verb, target = annotation
-                if target.casefold() in {"black box", "black rectangle"}:
-                    frame = self.ring.newest()
-                    if frame is not None and not self.guard_tripped():
-                        try:
-                            rect = await asyncio.to_thread(dark_rectangle, frame)
-                        except (ValueError, OSError):
-                            rect = None
-                        newest = self.ring.newest()
-                        if rect and newest is not None and frame.same_view(newest) and gen == self.generation:
-                            self._cancel_speech_plan()
-                            await self._run_direct_commands([parse_line(verb + " " + " ".join(map(str, rect)))], gen, request=rewritten)
-                            return
                 circle_snapshot = ax_snapshot if ax_snapshot is not None else await self._fetch_ax_snapshot()
                 if await self._circle_named_control(target, circle_snapshot, gen, rewritten, verb=verb):
                     return
@@ -2494,6 +2507,10 @@ class Session:
             or data.get("gate_only") is True or split_spec(self.cfg.provider)[0] == "none"
             or self._early_action is not None or (self._deliberate_preview and is_loopback(self.cfg.timing_gate_url))
         ):
+            return
+        if "ax.query" in self.capabilities:
+            # Native controls get first refusal before a screenshot reaches a planner.
+            self._cancel_speech_plan()
             return
         text = self._as_meant(text)
         if len(self.ring.recent_views(self.cfg.frames_per_turn)) > 1:

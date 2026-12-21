@@ -8,8 +8,6 @@ Ask OpenSkyDiver to open an app, find a control, or mark where to click. On Appl
 
 [Install, update, or roll back](docs/install-update.md) · [Set up local models](docs/decision-models.md#kinglet-2b-on-apple-silicon) · [Preview releases](https://github.com/jakemoshel/opensky/releases)
 
-Built on [Skydrift / OpenSkydive](https://github.com/Heman10x-NGU/skydrift-openskydive).
-
 ## Things to say
 
 | Say this | What happens |
@@ -65,17 +63,9 @@ Speech recognition turns your voice into text. The optional Local Gate Model che
 
 The pause that tells OpenSkyDiver you have finished talking adds about 0.66 seconds. [How each number was measured, with raw samples](docs/latency.md).
 
-### Try Earlybird while holding the talk key
+### Voice previews
 
-Earlybird runs locally in a separate Python environment. With **Hands-free**, a pause after speaking submits the request. With **Hold to talk**, releasing the shortcut submits it. Voice previews stay on your Mac. With the Local Gate Model configured, OpenSkyDiver can prepare and start a supported action during **Hold to talk**. If the final transcript matches, the app keeps track of the action it already started and avoids running it twice.
-
-Use [uv](https://docs.astral.sh/uv/) and a local [Earlybird checkout](https://github.com/sahilmahendrakar/earlybird) at revision `ac67d66a4fde5bb6a371f1967cc5a7e6e4e212aa`:
-
-```bash
-scripts/setup-earlybird.sh ../earlybird
-```
-
-Reopen OpenSkyDiver, use the English speech model, and select **Hold to talk**. Removing the optional manifest restores the standard speech pipeline.
+Phonon Nano transcribes speech locally. In **Hands-free**, a pause submits the request. In **Hold to talk**, releasing the shortcut submits it. With the local timing gate configured, supported actions can prepare during **Hold to talk**.
 
 ## Run offline
 
@@ -124,7 +114,7 @@ Open **Settings → Model Logs** to see recent calls, filter by **Local** or **C
 
 ## Status
 
-Report bugs in [OpenSkyDrive issues](https://github.com/jakemoshel/opensky/issues). Include your macOS version, build and a minimal reproduction. Remove private text, screenshots, tokens and paths. Use [private reporting](SECURITY.md) for vulnerabilities.
+Report bugs in [OpenSkyDiver issues](https://github.com/jakemoshel/opensky/issues). Include your macOS version, build and a minimal reproduction. Remove private text, screenshots, tokens and paths. Use [private reporting](SECURITY.md) for vulnerabilities.
 
 To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md) and run `make test`. More detail is in [decision models](docs/decision-models.md) and [latency](docs/latency.md).
 

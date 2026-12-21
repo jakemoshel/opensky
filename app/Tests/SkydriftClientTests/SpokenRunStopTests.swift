@@ -15,9 +15,22 @@ import Testing
         session.queue = [WireCommand(cmdID: "next", line: "press a", frameSeq: nil, mode: "dry-run")]
         session.voicePreviewDispatched = true
         #expect(!session.consumeSpokenStop("open Stopwatch"))
-        #expect(session.consumeSpokenStop("No, wait"))
+        #expect(session.consumeSpokenStop("No, wait", deliberate: true))
         #expect(session.stopped && session.queue.isEmpty && session.inFlight == nil)
         #expect(!session.voicePreviewDispatched && !session.consumeSpokenStop("stop"))
+    }
+
+    @MainActor @Test(arguments: [("stop, stop, stop", "stop, stop, stop, stop"), ("no no", "no no no")])
+    func ambientRepetitionStopsOnlyAtTheThreshold(_ first: String, _ last: String) {
+        let session = ClientSession(config: SessionConfig())
+        session.voiceInterruptedRun = true
+        #expect(!session.consumeSpokenPartialStop(first))
+        #expect(session.consumeSpokenStop(first))
+        #expect(!session.stopped)
+        #expect(!session.consumeSpokenPartialStop("I said " + last))
+        #expect(!session.stopped)
+        #expect(session.consumeSpokenPartialStop(last))
+        #expect(session.stopped)
     }
 
     @MainActor @Test func stopWhileAnOlderRunIsAlreadyPausing() {

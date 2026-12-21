@@ -241,13 +241,13 @@ private struct ModelsPane: View {
             Text(brainScopeNote).font(Sky.small).foregroundStyle(Sky.ink2)
         }
         Card {
-            SettingRow(title: "Kinglet", note: "Local screen decisions. Requires a running Kinglet server on this Mac.") {
-                Toggle("Kinglet", isOn: $state.kingletEnabled)
+            SettingRow(title: "Parachute", note: "Finds the control you mean on screen.") {
+                Toggle("Parachute", isOn: $state.kingletEnabled)
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()
             }
             if state.kingletEnabled {
                 Hairline()
-                SettingRow(title: "Default Kinglet server", note: "Port 8001 on this Mac.") {
+                SettingRow(title: "Local model server", note: "Port 8001 on this Mac.") {
                     HStack(spacing: Sky.Space.s) {
                         if kingletHealth == .starting || kingletHealth == nil {
                             ProgressView().controlSize(.small).accessibilityHidden(true)
@@ -255,6 +255,14 @@ private struct ModelsPane: View {
                         Text(kingletStatus).foregroundStyle(Sky.ink2)
                     }
                 }
+            }
+            Hairline()
+            SettingRow(title: "Engine", note: "Checks whether a spoken request is ready.") {
+                EmptyView()
+            }
+            Hairline()
+            SettingRow(title: "Wings", note: "Experimental speech intent classifier.") {
+                EmptyView()
             }
             Hairline()
             SettingRow(title: "Local speech", note: speech.model) {
@@ -268,8 +276,8 @@ private struct ModelsPane: View {
         }
         .task(id: state.kingletEnabled) { await watchKinglet() }
         Card {
-            SettingRow(title: "Cloud model", note: "The provider can receive submitted requests and screenshots.") {
-                SkyMenu("Cloud model", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) }),
+            SettingRow(title: "Cloud planner", note: "Plans tasks beyond local actions. The provider can receive requests and screenshots.") {
+                SkyMenu("Cloud planner", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) }),
                         options: BrainCatalog.all.map { ($0.id, $0 == BrainCatalog.local ? "Off" : $0.name) })
             }
             if state.brainChoice != BrainCatalog.local, !state.brainChoice.scripted {

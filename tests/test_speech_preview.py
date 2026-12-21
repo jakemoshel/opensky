@@ -92,6 +92,9 @@ def test_navigation_preview_waits_for_final(monkeypatch):
             await asyncio.sleep(0)
             assert not commands
             assert s._speech_plan is not None
+            s.capabilities = {"ax.query"}
+            s._prepare_speech({"text": "Open Calculator", "app_pid": 42})
+            assert s._speech_plan is None
         finally:
             await s.close()
 

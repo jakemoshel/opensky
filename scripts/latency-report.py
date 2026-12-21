@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summarize timing metadata from one private OpenSkyDrive session, offline.
+"""Summarize timing metadata from one private OpenSkyDiver session, offline.
 
 This intentionally does not use the transcript-oriented session report. No
 filename, event ID, free-form label, model name, or request content is emitted.
@@ -228,7 +228,7 @@ class Report:
             "No session header; this may be a partial trace."
             if not self.header else "Session header present; logs can still be partial or muted."
         )
-        lines = ["OpenSkyDrive latency report (timing metadata only)", trace_note]
+        lines = ["OpenSkyDiver latency report (timing metadata only)", trace_note]
         if self.skipped:
             lines.append(f"Skipped {self.skipped} unreadable or oversized records.")
         lines += ["", "Speech endpoint (Mac-measured durations)",

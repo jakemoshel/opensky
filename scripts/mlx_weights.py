@@ -1,4 +1,4 @@
-"""Read OpenSkyDrive's grouped affine weights without dequantizing the matrices."""
+"""Read OpenSkyDiver's grouped affine weights without dequantizing the matrices."""
 import json
 
 import mlx.core as mx

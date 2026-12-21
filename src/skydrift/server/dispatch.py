@@ -789,8 +789,7 @@ class SessionBrain(Brain):
             s = self.executor.s
             await self._wait_for_launch_once()
             pending = pending_launch(s)
-            if pending is not None and "ax.query" in s.capabilities:
-                await s.refresh_ax()
+            await s.refresh_ax()
             frame = s.ring.newest()
             if pending is None or (launch_view_ready(s, pending, frame) and launch_window_on_view(s, pending, frame)):
                 self.executor.page_text = await s.read_page()  # saves a planner turn

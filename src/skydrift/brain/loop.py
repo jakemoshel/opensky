@@ -809,7 +809,7 @@ class Brain:
     # -------------------------------------------------------------------- run
     async def run(self, task: str) -> RunResult:
         if isinstance(self.provider, DisabledPlanner):
-            return RunResult("error", error="This request needs a planner. Cloud backup is off.")
+            return RunResult("error", error="Planner is off. Choose one in Settings → Models.")
         self.task = task
         start = self.clock.now()
         if self.tasks.active() is None:

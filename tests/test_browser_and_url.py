@@ -45,11 +45,11 @@ def test_open_url_parsing_and_wire_contract():
     assert c1.raw == 'open_url "https://youtube.com"'
     assert c1.app == ""
 
-    c2 = parse_line('open_url "https://github.com/Heman10x-NGU" "Google Chrome"')
+    c2 = parse_line('open_url "https://github.com/Example-Org" "Google Chrome"')
     assert isinstance(c2, Command)
     assert c2.verb == "open_url"
-    assert c2.args == {"url": "https://github.com/Heman10x-NGU", "app": "Google Chrome"}
-    assert c2.raw == 'open_url "https://github.com/Heman10x-NGU" "Google Chrome"'
+    assert c2.args == {"url": "https://github.com/Example-Org", "app": "Google Chrome"}
+    assert c2.raw == 'open_url "https://github.com/Example-Org" "Google Chrome"'
     assert c2.app == "Google Chrome"
 
     # Lenient syntax (function call, single/smart quotes, uppercase scheme, localhost/IP)
@@ -139,7 +139,7 @@ def test_open_url_rejects_bad_browser_and_extra_args():
     ("go to youtube.com", "https://youtube.com", None),
     ("open youtube.com", "https://youtube.com", None),
     ("open github.com", "https://github.com", None),
-    ("go to github.com/Heman10x-NGU", "https://github.com/Heman10x-NGU", None),
+    ("go to github.com/Example-Org", "https://github.com/Example-Org", None),
     ("open x.com", "https://x.com", None),
     ("open www.rust-lang.org/learn", "https://www.rust-lang.org/learn", None),
     ("open https://example.com/docs?v=1", "https://example.com/docs?v=1", None),
@@ -218,6 +218,9 @@ def test_prose_with_dots_never_parsed_as_url():
     ("open Safari application", "Safari"),
     ("open up my Notes app", "Notes"),
     ("open iMessage", "Messages"),
+    ("Open I message.", "Messages"),
+    ("Go to my imessage.", "Messages"),
+    ("Go to my Terminal.", "Terminal"),
     ("open my texts", "Messages"),
     ("switch over to Text Edit", "Text Edit"),
 ])
@@ -238,6 +241,7 @@ def test_tier0_open_app_browser_suffix_and_aliases(utterance, expected_app):
     "open the app",
     "open the latest invoice",
     "open the first link in the browser",
+    "go to the first link in the browser",
 ])
 def test_tier0_open_app_does_not_overmatch_determiners(phrase):
     fp = FastPath()
@@ -568,4 +572,37 @@ def test_prompts_and_live_agent_support_open_url():
         )
         await s.close()
 
+    run(go())
+
+
+@pytest.mark.parametrize(("request_text", "expected"), [
+    ("open my Chrome and go to x.com", {"url": "https://x.com", "app": "Google Chrome"}),
+    ("go to Twitter", {"url": "https://x.com"}),
+    ("launch Safari then visit example.org", {"url": "https://example.org", "app": "Safari"}),
+    ("open Chrome and go to x.com and post hello", None),
+    ("open Chrome and go to example.com in Safari", None),
+    ("go text Sam this message", None),
+])
+def test_bounded_browser_navigation_with_planner_first(monkeypatch, request_text, expected):
+    async def go():
+        session = Session(Config(provider="vercel-ai-gateway:test", decider="local", cloud_first=True))
+        executed, planned = [], []
+
+        async def execute(commands, generation, **kwargs):
+            executed.extend(commands)
+            return []
+
+        async def plan(text, **kwargs):
+            planned.append(text)
+
+        monkeypatch.setattr(session, "_run_direct_commands", execute)
+        monkeypatch.setattr(session, "start", plan)
+        try:
+            await session._process_utterance({"text": request_text, "explicit": True}, session.generation)
+            assert [(command.verb, command.args) for command in executed] == (
+                [] if expected is None else [("open_url", expected)]
+            )
+            assert planned == ([request_text] if expected is None else [])
+        finally:
+            await session.close()
     run(go())

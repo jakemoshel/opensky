@@ -267,8 +267,7 @@ async def is_addressed_to_agent(
             return True
         # The built-in rules know only a few words: no better than those below.
         judged = None if getattr(decider, "name", "") == "local" else await _judged_addressed(s, decider, timeout_s)
-        if judged is not None:
-            return judged
+        return judged is True
     elif focused_is_text:
         return True
     if is_order(s) or _is_focused_rule_command(s):
@@ -334,7 +333,12 @@ async def route_utterance(
     if not raw:
         return RouteDecision(addressed=False, mode="ignore", text="", reason="empty")
 
-    # Before the bystander filter, which would drop "keep scrolling" or "one more".
+    if task_running and not explicit and not answering:
+        if not await is_addressed_to_agent(raw, decider=decider, timeout_s=timeout_s, task_running=True):
+            return RouteDecision(addressed=False, mode="ignore", text=raw, reason="bystander")
+        explicit = True
+
+    # Before the idle bystander filter, which would drop "keep scrolling" or "one more".
     # It matches whole phrases only and refuses negations, so talk does not pass.
     fp = fastpath or FastPath()
     if fp.is_shortcut_like(raw, has_paused_task=has_paused_task, app=app_name):

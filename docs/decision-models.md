@@ -189,6 +189,14 @@ All three receive your screenshots. If you don't want screenshots to leave your 
 - When your server requires a key, set `SYSTEMONE_API_KEY`. OpenSkyDiver sends it as a bearer token.
 - When `SYSTEMONE_API_KEY` is not set and the URL is a remote `https://` address, OpenSkyDiver sends `TYPESAFE_API_KEY` if you have one. It never sends that key to a local server or over plain `http://`. Set `SYSTEMONE_API_KEY` if the remote server is not TypeSafe's.
 
+## Local model names
+
+| Name | Job | Model |
+| --- | --- | --- |
+| Parachute | Pick a marked screen control | The latest local Kinglet-derived training candidate. This name identifies the candidate saved in Model Trainer. |
+| Engine | Decide whether a partial request is ready | The OpenDive 22.7M timing checkpoint. |
+| Wings | Classify a transcript for steering | The experimental intent classifier trained on the frozen Engine encoder. [Published Wings head](https://huggingface.co/jakemoshel/openskydiver-steering-head) |
+
 ## Kinglet 2B on Apple Silicon
 
 Use the existing OpenDive checkout and Python environment to serve the cached LiquidAI D1-2B checkpoint. The server keeps the vision tower loaded on Metal, uses cached weights offline, and listens only on this Mac. The optional `--adapter PATH` loads a local OpenDive Kinglet adapter on the same vision-capable base.
@@ -197,9 +205,22 @@ Use the existing OpenDive checkout and Python environment to serve the cached Li
 PYTHONPATH=../opendive ../opendive/.venv/bin/python scripts/serve-kinglet.py
 ```
 
-In **Settings → Models**, Kinglet is on by default and uses the local vision server on port 8001. The **Cloud model** menu is independent and starts at **Off**. Select a provider, then choose **As backup** to try local actions first or **By default** for the cloud to plan submitted requests. Dictation and exact voice shortcuts stay local. Existing custom `vision_decider` addresses still apply while Kinglet is enabled. Models shows the default server’s loading and ready states. Restart a previously running Kinglet server to get the loading status from the updated launcher. Kinglet handles bounded screen decisions and the app uses built-in rules to check actions. A terminal brain can use the same configuration with `--provider none --decider local`.
+In **Settings → Models**, Kinglet is on by default and uses the local vision server on port 8001. The **Cloud model** menu is independent. New installs select Codex **By default** and use the existing ChatGPT sign-in. Submitted action requests go to the planner. Choose **As backup** to try local actions first or **Off** for local-only use. Stop and explicit dictation stay local. Existing custom `vision_decider` addresses still apply while Kinglet is enabled. Models shows the default server’s loading and ready states. Restart a previously running Kinglet server to get the loading status from the updated launcher. Kinglet handles bounded screen decisions and the app uses built-in rules to check actions. A terminal brain can use the same configuration with `--provider none --decider local`.
 
 ### Use Nano and Kinglet together
+
+Set `ax_decider` to a loopback System One endpoint to let Nano choose among
+native Accessibility controls when an exact name match fails. The app tries
+its native controls and commands before falling back to vision. This endpoint
+only selects Accessibility targets. The `decider` setting still controls
+safety checks, and `vision_decider` controls Kinglet.
+
+```toml
+ax_decider = "systemone:http://127.0.0.1:18043"
+```
+
+For the packed MLX checkpoint, serve its local folder with
+`python scripts/nano_mlx.py --weights /path/to/weights --port 18043`.
 
 To use Kinglet for vision and the Local Gate Model for readiness, add these top-level fields to `~/.config/skydrift/config.toml` and restart the brain. CLI users can keep the separate Nano decision server at port 8000 for text decisions.
 
