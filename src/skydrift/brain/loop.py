@@ -49,6 +49,7 @@ class BrainConfig:
     prewarm: bool = True
     include_task_history: bool = True
     verify_done: bool = True
+    cloud_completion_review: bool = False
     done_threshold: float = 0.5  # step_done below this: keep going, or report unverified
     # After a turn that acted but did not say done, ask step_done about the
     # whole task while the next planner turn starts; at or above this the task
@@ -808,6 +809,9 @@ class Brain:
         self.print(f"step_done p={p:.2f} ({answers[0].backend}, {answers[0].latency_ms:.0f} ms)")
         return p
 
+    async def review_completion(self, summary: str) -> str:
+        return "unknown"
+
     # -------------------------------------------------------------------- run
     async def run(self, task: str) -> RunResult:
         if isinstance(self.provider, DisabledPlanner):
@@ -856,6 +860,7 @@ class Brain:
             early = None
             if (
                 self._turn_mutated
+                and not self.cfg.cloud_completion_review
                 and self.cfg.early_done_threshold is not None
                 and self._can_see()
                 and not self.cfg.dry_run
@@ -904,6 +909,14 @@ class Brain:
                 break
             if self._done_summary is not None:
                 summary = self._done_summary
+                if self.cfg.cloud_completion_review:
+                    review = await self.review_completion(summary)
+                    if self.killswitch.stopped:
+                        result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
+                    else:
+                        result.status = "done" if review == "confirmed" else "unverified"
+                        result.summary = summary
+                    break
                 p = await self._verify_done(summary) if self.cfg.verify_done else None
                 if self.killswitch.stopped:
                     result.status, result.summary = "stopped", self.killswitch.reason or "stopped"

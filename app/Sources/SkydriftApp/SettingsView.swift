@@ -240,8 +240,8 @@ private struct ModelsPane: View {
         }
         Card { PlannerSetup(state: state, canDisconnect: true) }
         Card {
-            SettingRow(title: "Parachute", note: "Finds the control you mean on screen using a local model server.") {
-                Toggle("Parachute", isOn: $state.kingletEnabled)
+            SettingRow(title: "Kinglet", note: "Finds the control you mean on screen using a local model server.") {
+                Toggle("Kinglet", isOn: $state.kingletEnabled)
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()
                     .disabled(!state.modelPreferenceScope.appliesNow)
             }

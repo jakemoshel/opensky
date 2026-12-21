@@ -1,9 +1,11 @@
 # Cloud planner setup
 
-Open **Settings → Models**, choose a provider and model, and connect your account or save the API key. Review the disclosure and choose **Enable full-screen planning**. For ChatGPT, the app checks sign-in and the account model list through its dedicated Codex connection. For an API key, **Check status** offers a fixed prompt with a synthetic image. It may count toward usage. It includes no user task or screen data.
+Open **Settings → Models**, choose a provider and model, and connect your account or save the API key. Review the disclosure and choose **Enable full-screen planning and review**. For ChatGPT, the app checks sign-in and the account model list through its dedicated Codex connection. For an API key, **Check status** offers a fixed prompt with a synthetic image. It may count toward usage. It includes no user task or screen data.
 
 For a general or multi-step request, choose **Whole screen** in the command panel. Submit text or finish speaking. The provider can receive the request, a screenshot of the entire active display, relevant Accessibility labels, and explicit selected text. App-targeted captures stay local. Ordinary planning keeps raw speech on the Mac. Gemini Live has its own opt-in.
 
 Stop, exact single commands, and literal dictation remain available locally. Engine can prepare the session while you speak. A partial transcript never starts a cloud plan. If the provider is unavailable, address the reported issue and submit the request again explicitly. Check the app before repeating a request that may already have acted.
 
 To withdraw consent, choose **Turn off planner** in **Settings → Models**. The managed brain closes the session to stop new calls and cancel active work where possible. Revoking consent cannot recall transmitted data. Changing the provider or model requires fresh approval.
+
+When the planner reports completion, the Mac takes one fresh screenshot of the entire active display and sends it to the same provider for a final visual review. It reports completion only on confirmation. Uncertain, contradicted, interrupted, or unavailable reviews end the task without further actions. Existing planner consent must be renewed to include the final image.

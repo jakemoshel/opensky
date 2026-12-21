@@ -193,7 +193,6 @@ All three receive your screenshots. If you don't want screenshots to leave your 
 
 | Name | Job | Model |
 | --- | --- | --- |
-| Parachute | Pick a marked screen control | The latest local Kinglet-derived training candidate. This name identifies the candidate saved in Model Trainer. |
 | Engine | Decide whether a partial request is ready | The OpenDive 22.7M timing checkpoint. |
 | Wings | Classify a transcript for steering | The experimental intent classifier trained on the frozen Engine encoder. [Published Wings head](https://huggingface.co/jakemoshel/openskydiver-steering-head) |
 
@@ -205,7 +204,7 @@ Use the existing OpenDive checkout and Python environment to serve the cached Li
 PYTHONPATH=../opendive ../opendive/.venv/bin/python scripts/serve-kinglet.py
 ```
 
-**Settings → Models** enables the local speech, timing, and screen decision switches by default. Phonon turns speech into text. Engine checks whether a spoken request is ready. Parachute finds controls on screen through the local Kinglet vision server. Wings is experimental and has no runtime in the app.
+**Settings → Models** enables the local speech, timing, and screen decision switches by default. Phonon turns speech into text. Engine checks whether a spoken request is ready. Kinglet finds controls on screen for local commands. Wings is experimental and has no runtime in the app.
 
 [Set up a cloud planner](cloud-planner.md) for general and multi-step requests. Stop, exact single commands, and literal dictation stay local. The app shows whether the local model servers are responding. A terminal brain can still use `--provider none --decider local`.
 

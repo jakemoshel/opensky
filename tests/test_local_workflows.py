@@ -16,6 +16,9 @@ def test_multi_step_app_request_never_executes_a_local_first_step(monkeypatch, e
         policy = PlannerPolicy(spec if ready else "")
         policy.verified_spec = spec if ready else ""
         s = session.Session(Config(provider=spec, decider="local"), planner_policy=policy)
+        s.mode = "drive"
+        s.modes.add("drive")
+        s.consent = True
         calls = []
 
         class Provider:
@@ -24,7 +27,7 @@ def test_multi_step_app_request_never_executes_a_local_first_step(monkeypatch, e
 
             async def stream(self, messages, *, images, max_tokens):
                 calls.append((messages, images))
-                yield 'done "Fixture complete"\n'
+                yield 'done "Fixture complete"\n' if len(calls) == 1 else "confirmed"
 
         def local_action(*_args, **_kwargs):
             raise AssertionError("No local workflow may execute.")
@@ -33,15 +36,28 @@ def test_multi_step_app_request_never_executes_a_local_first_step(monkeypatch, e
         monkeypatch.setattr(session, "get_provider", lambda *_: Provider())
         frame = Frame(b"fixture", 80, 60, s.clock.now())
         s.ring.push(frame)
+        original_wait = s.ring.wait_for
+
+        async def fresh_frame(predicate, timeout):
+            if timeout == 3:
+                final_frame = Frame(b"final fixture", 80, 60, s.clock.now(), seq=2)
+                s.ring.push(final_frame)
+            return await original_wait(predicate, timeout)
+
+        monkeypatch.setattr(s.ring, "wait_for", fresh_frame)
         request = "open Notes then press cmd+s"
         data = {"text": request, "app_name": "Fixture", "explicit": explicit, "addressed": True}
         try:
             if ready:
                 await s._process_utterance(data, s.generation)
                 await s.job
-                assert len(calls) == 1
+                assert len(calls) == 2
                 assert request in calls[0][0][-1].content
                 assert calls[0][1] == [frame]
+                assert len(calls[1][1]) == 1
+                assert calls[1][1][0] is not frame
+                assert calls[1][1][0].t > frame.t
+                assert "Review the final screenshot" in calls[1][0][0].content
             else:
                 with pytest.raises(PlannerBlocked, match="disclosure"):
                     await s._process_utterance(data, s.generation)
@@ -133,8 +149,9 @@ def test_literal_say_uses_no_planner_and_gates_return(monkeypatch, approved, gua
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("operation", ["plan", "completion_review"])
 @pytest.mark.parametrize("block", ["preview", "revoked", "stopped", "cropped", "targeted", "missing_frame", "secure"])
-def test_provider_io_rechecks_cloud_policy(monkeypatch, block):
+def test_provider_io_rechecks_cloud_policy(monkeypatch, block, operation):
     async def run():
         spec = "codex:fixture"
         policy = PlannerPolicy(spec)
@@ -166,7 +183,7 @@ def test_provider_io_rechecks_cloud_policy(monkeypatch, block):
                 s.generation += 1
             with pytest.raises(PlannerBlocked):
                 async for _ in brain.provider_stream(
-                    [], [] if block == "missing_frame" else [frame], "speech_preview" if block == "preview" else "plan",
+                    [], [] if block == "missing_frame" else [frame], "speech_preview" if block == "preview" else operation,
                 ):
                     pytest.fail("A blocked request produced output")
         finally:

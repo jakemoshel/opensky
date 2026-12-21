@@ -177,7 +177,7 @@ struct PlannerSetup: View {
             }
             Hairline()
             SettingRow(title: "Full-screen context",
-                       note: "Cloud planning sends a screenshot of the entire active display to \(state.brainChoice.name), along with your request, relevant accessibility context and selected text. Raw speech stays on this Mac.") {
+                       note: "Planning and final review each send a screenshot of the entire active display to \(state.brainChoice.name), The review uses a fresh screenshot after the planner reports completion. Planning can also send relevant accessibility context and selected text. Raw speech stays on this Mac.") {
                 if canDisconnect && state.hasPlannerConsent {
                     Button("Turn off planner") { state.setPlannerConsent(false) }
                 }
@@ -186,7 +186,7 @@ struct PlannerSetup: View {
         Hairline()
         SettingRow(title: state.plannerStatusText) {
             if state.selectedPlanner != nil && !state.hasPlannerConsent {
-                Button("Enable full-screen planning") { state.setPlannerConsent(true) }
+                Button("Enable full-screen planning and review") { state.setPlannerConsent(true) }
             } else {
                 Button(state.plannerStatus == "checking" ? "Checking…" : "Check status") {
                     if state.status != .connected { state.connect() }

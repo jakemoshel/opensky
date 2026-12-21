@@ -179,7 +179,7 @@ final class AppState: ObservableObject {
             defaults.removeObject(forKey: "cloudFirst")
             defaults.set(1, forKey: "plannerMigration")
         }
-        plannerConsent = defaults.string(forKey: "fullDisplayPlannerConsent")
+        plannerConsent = defaults.string(forKey: "fullDisplayPlanningAndReviewConsent")
         brainID = BrainCatalog.planners.first { $0.id == defaults.string(forKey: "backupActionModel") }?.id ?? ""
         models = defaults.dictionary(forKey: "models") as? [String: String] ?? [:]
         brainURL = defaults.string(forKey: "brainURL") ?? Skydrift.defaultBrainURL
@@ -301,7 +301,7 @@ final class AppState: ObservableObject {
     func setPlannerConsent(_ accepted: Bool) {
         guard !accepted || selectedPlanner != nil else { return }
         plannerConsent = accepted ? selectedPlanner : nil
-        defaults.set(plannerConsent, forKey: "fullDisplayPlannerConsent")
+        defaults.set(plannerConsent, forKey: "fullDisplayPlanningAndReviewConsent")
         applyModelPreference()
     }
 

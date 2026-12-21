@@ -1244,6 +1244,7 @@ class Session:
                 max_turns=cfg.max_turns,
                 max_seconds=cfg.max_seconds,
                 max_tokens=cfg.max_tokens,
+                cloud_completion_review=self.planner_policy is not None,
                 frames_per_turn=1 if self.planner_policy is not None else cfg.frames_per_turn,
                 prewarm=self.planner_policy is None,
                 include_task_history=self.planner_policy is None,
