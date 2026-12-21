@@ -15,7 +15,7 @@ extension AppState {
     func toggle() { canStop ? turnOff() : turnOn() }
 
     func turnOn() {
-        guard !isOn else { return }
+        guard !isOn, liveVideo || phononEnabled else { return }
         AppLog.shared.write("microphone turned on")
         permissions.refresh()
         if liveVideo { startLive() } else { voice.turnOn() }
@@ -47,7 +47,7 @@ extension AppState {
     // MARK: - On-device speech
 
     /// Download and load the voice model in the background.
-    func prepareVoice() { if !isSample { voice.prepareModels() } }
+    func prepareVoice() { if !isSample && phononEnabled { voice.prepareModels() } }
 
     /// Route the engine here. `ClientSession.attach` sets its own callbacks
     /// first; these add what the app does with them.
@@ -146,8 +146,11 @@ extension AppState {
     }
 
     private func speechStarted(_ app: BoundApp?) {
-        answering = overlay.model.confirm != nil
+        let confirmation = overlay.model.confirm
+        answering = confirmation != nil
+        spokenDraftConfirmation = confirmation?.prompt.isDraftSend == true ? confirmation?.id : nil
         overlay.model.speechStarted()
+        if spokenDraftConfirmation != nil { return }
         // Talking over a question never approves it. A running task keeps
         // asking until the words turn out to be meant for it.
         let deliberate = voice.mode == .holdToTalk
@@ -157,7 +160,18 @@ extension AppState {
 
     private func transcribed(_ text: String, _ context: VoiceContext, _ ax: AXResult?) {
         let refused = answering && ConfirmPrompt.isRefusal(text)
+        let draftConfirmation = spokenDraftConfirmation
         answering = false
+        spokenDraftConfirmation = nil
+        if let draftConfirmation {
+            guard overlay.model.confirm?.id == draftConfirmation else { return }
+            if ConfirmPrompt.isDraftApproval(text) {
+                overlay.model.answerConfirm(true)
+                return
+            }
+            overlay.model.answerConfirm(false)
+            if refused { return }
+        }
         if session?.finishSpokenCorrection(text, context: context) == true { return }
         if session?.consumeSpokenStop(text, deliberate: context.deliberate) == true { return }
         guard !refused else {

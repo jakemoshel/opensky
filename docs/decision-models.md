@@ -205,7 +205,9 @@ Use the existing OpenDive checkout and Python environment to serve the cached Li
 PYTHONPATH=../opendive ../opendive/.venv/bin/python scripts/serve-kinglet.py
 ```
 
-In **Settings → Models**, Kinglet is on by default and uses the local vision server on port 8001. The **Cloud model** menu is independent. New installs select Codex **By default** and use the existing ChatGPT sign-in. Submitted action requests go to the planner. Choose **As backup** to try local actions first or **Off** for local-only use. Stop and explicit dictation stay local. Existing custom `vision_decider` addresses still apply while Kinglet is enabled. Models shows the default server’s loading and ready states. Restart a previously running Kinglet server to get the loading status from the updated launcher. Kinglet handles bounded screen decisions and the app uses built-in rules to check actions. A terminal brain can use the same configuration with `--provider none --decider local`.
+**Settings → Models** enables the local speech, timing, screen decision, and Pilot switches by default. Phonon turns speech into text. Engine checks whether a spoken request is ready. Parachute finds controls on screen through the local Kinglet vision server. Pilot checks the next step in a compiled workflow using current accessibility labels when available. Wings is experimental and has no runtime in the app.
+
+The cloud planner starts off. Choose **As backup** to try local actions first, or **By default** to send submitted action requests to a configured cloud planner. Stop and exact dictation stay local. The app shows whether the local model servers are responding. A terminal brain can use the same local-only provider with `--provider none --decider local`.
 
 ### Use Nano and Kinglet together
 

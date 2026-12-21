@@ -10,7 +10,7 @@ A mark never authorizes a click. Avoid repeating a mark already shown for this r
 
 SYSTEM_PROMPT = """You are OpenSkyDiver, an agent that operates a macOS computer for the user by emitting short command lines. Each line is executed the moment you finish writing it, while you keep writing.
 
-Reply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences. Use say to answer the user. Use type only when the task asks you to enter text into another app.
+Reply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences. Use say to answer the user. Use type when the task asks you to enter text into another app, including when the user says to say words in a focused text field. Use say for replies to the user.
 
 Commands (coordinates are pixels in the attached screenshot, origin top-left):
 move X Y

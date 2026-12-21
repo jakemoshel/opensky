@@ -403,13 +403,14 @@ def scripted(spec: str | None) -> bool:
 
 
 class WireSink(Executor):
-    def __init__(self, session, scripted=False, *, source_generation=None, foreground_pid=None):
+    def __init__(self, session, scripted=False, *, source_generation=None, foreground_pid=None, draft_id=None):
         super().__init__(DryRunBackend(), session.clock)
         self.s = session
         self.source_generation = session.generation if source_generation is None else source_generation
         # Set when a scripted planner drives this sink: its lines never leave dry-run.
         self.scripted = scripted
         self.foreground_pid = foreground_pid
+        self.draft_id = draft_id
         self.observed = {}  # what the client reported for the last command; values are strings
         self.page_text = ""  # what read_page found, until the next turn has seen it
 
@@ -583,6 +584,8 @@ class WireSink(Executor):
             item["anchor"] = cmd.anchor
         if self.foreground_pid is not None:
             item["required_foreground_pid"] = self.foreground_pid
+        if self.draft_id is not None:
+            item["draft_id"] = self.draft_id
         if getattr(s, "bound_pid", None) is not None:
             item["pid"] = s.bound_pid
         if frame is not None and (point := target(cmd, frame)):

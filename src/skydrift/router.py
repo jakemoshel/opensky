@@ -69,6 +69,7 @@ ALL_LEADIN_RE = re.compile(
 )
 # "It is empty again. Can you write it once more?": the order comes last.
 LATER_ORDER_RE = re.compile(r"[.!?]\s+(?:(?:now|then|so|and|okay|ok)\b\s*,?\s*)*(?:please|(?:can|could|would)\s+you|i\s+(?:want|need)\s+you\s+to)\b\s*", re.I)
+LITERAL_SAY_RE = re.compile(r"^\s*say\s+(\S.*)$", re.I | re.S)
 EXPLICIT_TYPE_RE = re.compile(
     r"^\s*(?:(?:first|now|then|okay|ok|hey|so|please|can\s+you|could\s+you|would\s+you)\b\s*,?\s*)*"
     r"(?:type|dictate)\b(?!\s+(?:of|is|was|in)\b)[\s,:]*(.+)$",
@@ -346,6 +347,11 @@ async def route_utterance(
         return RouteDecision(addressed=True, mode="shortcut", text=raw, reason="prebuilt_workflow")
     if fp.is_shortcut_like(raw, has_paused_task=has_paused_task, app=app_name):
         return RouteDecision(addressed=True, mode="shortcut", text=raw, reason="tier0_shortcut")
+
+    literal_say = LITERAL_SAY_RE.fullmatch(raw)
+    if (literal_say and focused_is_text and focused_role != "AXSecureTextField"
+            and not focused_is_address_bar and not answering):
+        return RouteDecision(addressed=True, mode="dictate", text=literal_say.group(1), reason="explicit_say")
 
     takes_words = focused_is_text and (dictating or is_ai_chat_app(app_name))
     if focused_is_text and not focused_is_address_bar and not is_ai_chat_app(app_name) and not ABOUT_THE_BOX_RE.match(raw):

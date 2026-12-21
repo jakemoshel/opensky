@@ -220,6 +220,11 @@ def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None
         cfg.vision_decider = ""
     elif kinglet_enabled == "1" and not cfg.vision_decider:
         cfg.vision_decider = "systemone:http://127.0.0.1:8001?images=1"
+    engine_enabled = os.environ.get("SKYDRIFT_ENGINE_ENABLED")
+    if engine_enabled == "0":
+        cfg.timing_gate_url = ""
+    elif engine_enabled == "1" and not cfg.timing_gate_url:
+        cfg.timing_gate_url = "http://127.0.0.1:8001"
     return cfg
 
 

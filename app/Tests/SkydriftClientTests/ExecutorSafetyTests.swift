@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Foundation
 import Testing
 @testable import SkydriftClient
@@ -15,6 +16,35 @@ import Testing
         ex.ownControls = { [] }
         ex.onBeforeDriveKeyInput = {}
         return ex
+    }
+
+    @Test(arguments: ["same", "edited", "moved", "expired", "cancelled"])
+    func onlyTheUnchangedDraftCanReceiveReturn(change: String) {
+        let poster = RecordingPoster()
+        let ex = drive(poster)
+        let original = AXUIElementCreateApplication(11)
+        let other = AXUIElementCreateApplication(12)
+        var value = ""
+        var element = original
+        var time = 0.0
+        ex.uptime = { time }
+        ex.foregroundPID = { 11 }
+        ex.draftField = { _ in
+            if poster.log.contains(where: { $0.0.kind == .unicode }), value.isEmpty { value = "hello" }
+            return (element, value)
+        }
+        #expect(ex.execute(.type(text: "hello"), mapping: m, requiredForegroundPID: 11, draftID: "a").ok)
+        switch change {
+        case "edited": value = "changed"
+        case "moved": element = other
+        case "expired": time = 16
+        case "cancelled": ex.cancel()
+        default: break
+        }
+        let outcome = ex.execute(.press(keys: ["return"]), mapping: m, requiredForegroundPID: 11, draftID: "a")
+        #expect(outcome.ok == (change == "same"))
+        #expect(poster.log.filter { $0.1 == .process(11) }.count == (change == "same" ? 2 : 0))
+        #expect(!ex.execute(.press(keys: ["return"]), mapping: m, requiredForegroundPID: 11, draftID: "a").ok)
     }
 
     // MARK: Cancel and stop

@@ -4,6 +4,7 @@ from urllib.parse import parse_qs, urlsplit
 from ..config import Config, DEFAULT_BASE_URLS, DEFAULT_MODELS, split_spec
 from ..providers import VENDORS
 from ..providers._http import is_loopback
+from ..workflow import workflow_endpoint
 
 _SYSTEM_ONE = {"systemone", "opendecider"}
 _OPENAI_DECISIONS = {"openai", "openai-decisions", "decisions"}
@@ -119,6 +120,7 @@ def describe_model_configuration(cfg: Config) -> dict[str, str]:
     """Categorical config at handshake, without constructing or contacting providers."""
     return {
         "planner": _planner(cfg, cfg.provider),
+        "workflow": ("loopback" if workflow_endpoint(cfg.workflow_planner_url) else "unsupported") if cfg.workflow_planner_url else "not_configured",
         "text_decider": _text_decider(cfg),
         "timing": _timing(cfg),
         "vision": _vision(cfg),

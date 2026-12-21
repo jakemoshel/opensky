@@ -32,6 +32,20 @@ final class AppState: ObservableObject {
             applyModelPreference()
         }
     }
+    @Published var engineEnabled: Bool {
+        didSet {
+            guard engineEnabled != oldValue else { return }
+            defaults.set(engineEnabled, forKey: "engineEnabled")
+            applyModelPreference()
+        }
+    }
+    @Published var phononEnabled: Bool {
+        didSet {
+            guard phononEnabled != oldValue else { return }
+            defaults.set(phononEnabled, forKey: "phononEnabled")
+            if !phononEnabled { turnOff() }
+        }
+    }
     @Published var localWorkflowEnabled: Bool {
         didSet {
             guard localWorkflowEnabled != oldValue else { return }
@@ -145,6 +159,7 @@ final class AppState: ObservableObject {
     var connection = UUID()
     /// Speech that began while a question waited answers that question.
     var answering = false
+    var spokenDraftConfirmation: String?
     /// Take the keyboard from the popover before the agent types, and give it back after.
     var lendKeys: () -> Void = OwnWindows.resignKeyFocus
     var returnKeys: () -> Void = {}
@@ -169,8 +184,10 @@ final class AppState: ObservableObject {
         asksFirst = defaults.object(forKey: "asksFirst") as? Bool ?? true
         liveVideo = false
         kingletEnabled = defaults.object(forKey: "kingletEnabled") as? Bool ?? true
-        localWorkflowEnabled = defaults.bool(forKey: "localWorkflowEnabled")
-        cloudFirst = defaults.object(forKey: "cloudFirst") as? Bool ?? true
+        engineEnabled = defaults.object(forKey: "engineEnabled") as? Bool ?? true
+        phononEnabled = defaults.object(forKey: "phononEnabled") as? Bool ?? true
+        localWorkflowEnabled = defaults.object(forKey: "localWorkflowEnabled") as? Bool ?? true
+        cloudFirst = defaults.object(forKey: "cloudFirst") as? Bool ?? false
         brainID = BrainCatalog.choice(id: defaults.string(forKey: "backupActionModel")).id
         models = defaults.dictionary(forKey: "models") as? [String: String] ?? [:]
         brainURL = defaults.string(forKey: "brainURL") ?? Skydrift.defaultBrainURL
@@ -271,6 +288,7 @@ final class AppState: ObservableObject {
         let accounts = [brainChoice.keyAccount, decider.keyAccount, Self.liveKey].compactMap { $0 }
         var out = [DecisionModel.variable: decider.spec(server: deciderServer),
                    "SKYDRIFT_CLOUD_FIRST": cloudFirst ? "1" : "0",
+                   "SKYDRIFT_ENGINE_ENABLED": engineEnabled ? "1" : "0",
                    "SKYDRIFT_WORKFLOW_PLANNER_URL": localWorkflowEnabled ? "http://127.0.0.1:18045" : "",
                    "SKYDRIFT_KINGLET_ENABLED": kingletEnabled ? "1" : "0",
                    "SKYDRIFT_LOG_SESSIONS": "1", "SKYDRIFT_RUNS_DIR": AppLog.folder.path]

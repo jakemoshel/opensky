@@ -95,6 +95,10 @@ def workflow_choices(request: str, commands: list[Command], turn: int) -> list[s
     return choices
 
 
+class WorkflowSelectorOffline(Exception):
+    """Pilot could not be reached before it returned a proposal."""
+
+
 async def select_workflow_command(
     url: str, request: str, state: str, confirmed: list[str], choices: list[str],
 ) -> str | None:
@@ -107,6 +111,8 @@ async def select_workflow_command(
         )
         r.raise_for_status()
         choice = r.json().get("choice")
+    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+        raise WorkflowSelectorOffline from exc
     except (httpx.HTTPError, ValueError, AttributeError):
         return None
     return dict(zip(ascii_uppercase, choices)).get(choice) if isinstance(choice, str) else None

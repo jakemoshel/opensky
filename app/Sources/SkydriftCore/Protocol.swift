@@ -483,6 +483,7 @@ public struct ModelRoutingConfiguration: Equatable, Sendable {
     }
 
     public let planner: Status
+    public let workflow: Status
     public let textDecider: Status
     public let timing: Status
     public let vision: Status
@@ -493,6 +494,7 @@ public struct ModelRoutingConfiguration: Equatable, Sendable {
             return Status(rawValue: raw) ?? .unknown
         }
         planner = status("planner")
+        workflow = status("workflow")
         textDecider = status("text_decider")
         timing = status("timing")
         vision = status("vision")
@@ -534,11 +536,12 @@ public struct WireCommand: Codable, Equatable, Sendable {
     public var frame_seq: UInt32?
     /// Optional native fence for the small protected voice-correction route.
     public var required_foreground_pid: Int32?
+    public var draft_id: String?
     /// "window": scroll at the center of the target window; the X Y of the
     /// line count only when no window is found.
     public var anchor: String?
     public init(cmdID: String, line: String = "", frameSeq: UInt32? = nil, mode: String? = nil, anchor: String? = nil,
-                verb: String? = nil, args: [String: JSONValue]? = nil, requiredForegroundPID: Int32? = nil) {
+                verb: String? = nil, args: [String: JSONValue]? = nil, requiredForegroundPID: Int32? = nil, draftID: String? = nil) {
         self.cmd_id = cmdID
         self.line = line
         self.verb = verb
@@ -547,6 +550,7 @@ public struct WireCommand: Codable, Equatable, Sendable {
         self.mode = mode
         self.anchor = anchor
         self.required_foreground_pid = requiredForegroundPID
+        self.draft_id = draftID
     }
 
     public init(from decoder: Decoder) throws {
@@ -560,6 +564,7 @@ public struct WireCommand: Codable, Equatable, Sendable {
         frame_seq = try c.decodeIfPresent(UInt32.self, forKey: .frame_seq)
         anchor = try c.decodeIfPresent(String.self, forKey: .anchor)
         required_foreground_pid = try c.decodeIfPresent(Int32.self, forKey: .required_foreground_pid)
+        draft_id = try c.decodeIfPresent(String.self, forKey: .draft_id)
     }
 }
 
@@ -586,11 +591,13 @@ public struct ConfirmRequest: Codable, Equatable, Sendable {
     public var cmd_id: String?
     public var summary: String
     public var countdown_s: Double
+    public var manual_required: Bool?
     public init(confirmID: String, cmdID: String?, summary: String, countdown: Double) {
         self.confirm_id = confirmID
         self.cmd_id = cmdID
         self.summary = summary
         self.countdown_s = countdown
+        self.manual_required = nil
     }
 }
 

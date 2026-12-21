@@ -221,6 +221,7 @@ private struct ModelsPane: View {
     @ObservedObject var state: AppState
     @State private var model = ""
     @State private var kingletHealth: DecisionHealth?
+    @State private var pilotHealth: DecisionHealth?
     private static let defaultKingletServer = "http://127.0.0.1:8001"
 
     @State private var install: BrainLaunch.Install?
@@ -241,9 +242,10 @@ private struct ModelsPane: View {
             Text(brainScopeNote).font(Sky.small).foregroundStyle(Sky.ink2)
         }
         Card {
-            SettingRow(title: "Parachute", note: "Finds the control you mean on screen.") {
+            SettingRow(title: "Parachute", note: "Finds the control you mean on screen using a local model server.") {
                 Toggle("Parachute", isOn: $state.kingletEnabled)
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                    .disabled(!state.modelPreferenceScope.appliesNow)
             }
             if state.kingletEnabled {
                 Hairline()
@@ -257,12 +259,19 @@ private struct ModelsPane: View {
                 }
             }
             Hairline()
-            SettingRow(title: "Engine", note: "Checks whether a spoken request is ready.") {
+            SettingRow(title: "Engine", note: "Checks whether a spoken request is ready using the local timing server on port 8001.") {
+                Toggle("Engine", isOn: $state.engineEnabled)
+                    .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                    .disabled(!state.modelPreferenceScope.appliesNow)
+            }
+            Hairline()
+            SettingRow(title: "Wings", note: "Experimental speech intent classifier; no runtime is currently available.") {
                 EmptyView()
             }
             Hairline()
-            SettingRow(title: "Wings", note: "Experimental speech intent classifier.") {
-                EmptyView()
+            SettingRow(title: "Phonon Nano", note: "Turns your speech into text on this Mac. Turn it off to disable local voice input.") {
+                Toggle("Phonon Nano", isOn: $state.phononEnabled)
+                    .toggleStyle(.switch).controlSize(.small).labelsHidden()
             }
             Hairline()
             SettingRow(title: "Local speech", note: speech.model) {
@@ -276,10 +285,16 @@ private struct ModelsPane: View {
         }
         .task(id: state.kingletEnabled) { await watchKinglet() }
         Card {
-            SettingRow(title: "Pilot", note: "Optional local model that checks the next workflow step. Requires the local server on port 18045.") {
+            SettingRow(title: "Pilot", note: "Checks the next workflow step using a text-only local model. Requires a server on port 18045; it cannot see screenshots.") {
                 Toggle("Pilot", isOn: $state.localWorkflowEnabled)
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()
                     .disabled(!state.modelPreferenceScope.appliesNow)
+            }
+            if let workflow = state.modelConfiguration?.workflow {
+                Hairline()
+                SettingRow(title: "Connected Pilot", note: "Configuration reported by the connected brain. Local readiness is checked only for the app-managed brain.") {
+                    Text(pilotStatus(workflow)).foregroundStyle(Sky.ink2)
+                }
             }
             Hairline()
             SettingRow(title: "Cloud planner", note: "Plans tasks beyond local actions. The provider can receive requests and screenshots.") {
@@ -328,6 +343,7 @@ private struct ModelsPane: View {
             if !state.isSample { install = BrainProcess.readInstall() }
         }
         .onChange(of: state.brainID) { _, _ in load() }
+        .task(id: state.localWorkflowEnabled) { await watchPilot() }
         if state.brainID != "gemini" {
             Card {
                 RowLabel(title: "Live video key", note: "Live video uses Gemini separately from your planner choice.")
@@ -367,6 +383,33 @@ private struct ModelsPane: View {
             let health = await DecisionHealth.check(Self.defaultKingletServer)
             guard !Task.isCancelled else { return }
             kingletHealth = health
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    private func pilotStatus(_ configuration: ModelRoutingConfiguration.Status) -> String {
+        switch configuration {
+        case .notConfigured: return "Off"
+        case .loopback:
+            guard state.modelPreferenceScope.appliesNow else { return "Configured on brain host" }
+            switch pilotHealth {
+            case .running: return "Server responding"
+            case .starting: return "Loading model"
+            case .notRunning: return "Server not running"
+            case .unknown: return "Readiness unavailable"
+            case nil: return "Checking readiness"
+            }
+        default: return "Configuration unavailable"
+        }
+    }
+
+    private func watchPilot() async {
+        pilotHealth = nil
+        guard state.localWorkflowEnabled, !state.isSample, state.modelPreferenceScope.appliesNow else { return }
+        while !Task.isCancelled {
+            let health = await DecisionHealth.check("http://127.0.0.1:18045")
+            guard !Task.isCancelled else { return }
+            pilotHealth = health
             try? await Task.sleep(for: .seconds(2))
         }
     }

@@ -137,7 +137,7 @@ import Testing
     // MARK: Brains
 
     @Test func brainsHaveWorkingSpecs() {
-        #expect(BrainCatalog.choice(id: nil) == BrainCatalog.chatGPT)
+        #expect(BrainCatalog.choice(id: nil) == BrainCatalog.local)
         #expect(BrainCatalog.choice(id: "gone") == BrainCatalog.local)
         #expect(BrainCatalog.chatGPT.spec(model: "") == "codex:gpt-6.1-terra")
         #expect(BrainCatalog.choice(id: "deepseek").spec(model: " ") == "deepseek:deepseek-flash")
@@ -203,11 +203,14 @@ import Testing
         body(AppState(defaults: defaults, history: nil))
     }
 
-    @Test func aFreshInstallUsesCodexForTasksAndStartsAtPermissions() {
+    @Test func aFreshInstallUsesLocalModelsAndStartsAtPermissions() {
         withState { s in
-            #expect(s.brainChoice == BrainCatalog.chatGPT)
+            #expect(s.brainChoice == BrainCatalog.local)
             #expect(s.kingletEnabled)
-            #expect(s.cloudFirst)
+            #expect(s.localWorkflowEnabled)
+            #expect(s.engineEnabled)
+            #expect(s.phononEnabled)
+            #expect(!s.cloudFirst)
             #expect(!s.onboarded)
             #expect(s.onboardingStep == 0)
         }
@@ -247,7 +250,7 @@ import Testing
             defaults.set("openAI", forKey: "decider")
 
             let relaunched = AppState(defaults: defaults, history: nil)
-            #expect(relaunched.brainChoice == BrainCatalog.chatGPT)
+            #expect(relaunched.brainChoice == BrainCatalog.local)
             #expect(relaunched.model(for: BrainCatalog.choice(id: "openai")) == "configured-cloud-model")
             #expect(!relaunched.liveVideo)
             #expect(relaunched.brainEnvironment()[DecisionModel.variable] == "local")

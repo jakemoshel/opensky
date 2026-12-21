@@ -67,6 +67,21 @@ public final class Executor {
     private var currentEpoch = 0
     /// Epoch of the command being executed; touched only by `execute`.
     private var activeEpoch = 0
+    private struct Draft {
+        let id: String
+        let pid: pid_t
+        let element: AXUIElement
+        let value: String
+        let expires: Double
+    }
+    private var draft: Draft?
+    var draftField: (pid_t) -> (AXUIElement, String)? = { pid in
+        guard let field = AXNode.application(pid: pid).focused, field.pid == pid,
+              field.isText, field.role != "AXSecureTextField", field.subrole != "AXSecureTextField",
+              let value = field.value
+        else { return nil }
+        return (field.element, value)
+    }
     public var mouseSpeed = MouseSpeed.fast
     /// App the current utterance was spoken at; used when a command has no
     /// point and nothing was clicked since.
@@ -218,20 +233,38 @@ public final class Executor {
     public var epoch: Int { stateLock.withLock { currentEpoch } }
 
     /// The running command posts nothing further.
-    public func cancel() { stateLock.withLock { currentEpoch += 1 } }
+    public func cancel() {
+        stateLock.withLock {
+            currentEpoch += 1
+            draft = nil
+        }
+    }
+
+    func discardDraft(id: String) {
+        stateLock.withLock {
+            if draft?.id == id { draft = nil }
+        }
+    }
 
     var cancelled: Bool { epoch != activeEpoch }
 
     // MARK: - Execute
 
     public func execute(_ cmd: Command, mapping: Mapping?, epoch: Int? = nil,
-                        requiredForegroundPID: pid_t? = nil) -> ExecOutcome {
+                        requiredForegroundPID: pid_t? = nil, draftID: String? = nil) -> ExecOutcome {
         activeEpoch = epoch ?? self.epoch
         if cancelled { return ExecOutcome(ok: false, error: "\(PostError.cancelled)", via: "none") }
         if let requiredForegroundPID,
            (mode != .drive || requiredForegroundPID <= 0 || foregroundPID() != requiredForegroundPID) {
             return ExecOutcome(ok: false, error: "\(PostError.foregroundChanged)", via: "none")
         }
+        if let draftID {
+            guard let pid = requiredForegroundPID else {
+                return ExecOutcome(ok: false, error: "draft_changed", via: "none")
+            }
+            return executeDraft(cmd, id: draftID, pid: pid, mapping: mapping)
+        }
+        stateLock.withLock { draft = nil }
         if case .openURL(let url, _) = cmd, SafeURL.validate(url) == nil {
             return ExecOutcome(ok: false, error: "bad_url", via: "none")
         }
@@ -284,6 +317,49 @@ public final class Executor {
         case .background:
             return background(cmd, planned: planned, planHeld: planHeld, cursor: cursor)
         }
+    }
+
+    private func executeDraft(_ command: Command, id: String, pid: pid_t, mapping: Mapping?) -> ExecOutcome {
+        let previous = stateLock.withLock {
+            let previous = draft
+            draft = nil
+            return previous
+        }
+        let failure = ExecOutcome(ok: false, error: "draft_changed", via: "none")
+        if case .type(let text) = command {
+            let original = draftField(pid)?.0
+            let out = execute(command, mapping: mapping, epoch: activeEpoch, requiredForegroundPID: pid)
+            guard out.ok, let original else { return out }
+            // The target app may apply the posted text on its next event-loop turn.
+            for _ in 0..<5 {
+                guard !cancelled, foregroundPID() == pid, let (element, value) = draftField(pid),
+                      CFEqual(original, element)
+                else { break }
+                if value == text {
+                    stateLock.withLock {
+                        if !cancelled {
+                            draft = Draft(id: id, pid: pid, element: element, value: text, expires: uptime() + 15)
+                        }
+                    }
+                    break
+                }
+                pause(0.02)
+            }
+            return out
+        }
+        guard case .press(let keys) = command, keys == ["return"], let previous,
+              previous.id == id, previous.pid == pid, uptime() <= previous.expires,
+              held.isEmpty, foregroundPID() == pid, !cancelled
+        else { return failure }
+        var heldState = HeldState()
+        guard let planned = try? EventPlanner.plan(command, mapping: mapping, held: &heldState),
+              let (element, value) = draftField(pid), CFEqual(previous.element, element),
+              value == previous.value
+        else { return failure }
+        do {
+            try postAll(planned, to: .process(pid), requiredForegroundPID: pid)
+        } catch { return failure }
+        return ExecOutcome(ok: true, via: "pid-events", postedAt: clock.now(), planned: planned)
     }
 
     func hitsOwnControls(_ planned: [OSEvent]) -> Bool {

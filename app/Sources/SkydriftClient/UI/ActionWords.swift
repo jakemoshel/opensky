@@ -108,7 +108,17 @@ public struct ConfirmPrompt: Equatable, Sendable {
         return (String(rest[..<r.lowerBound]), label.isEmpty ? nil : label, held)
     }
 
+    public static let draftSendQuestion = "Should I send it?"
+
+    public var isDraftSend: Bool { question == Self.draftSendQuestion }
+
+    public static func isDraftApproval(_ text: String) -> Bool {
+        let words = text.lowercased().split { !$0.isLetter }.joined(separator: " ")
+        return ["yes", "yes send it", "send it"].contains(words)
+    }
+
     private static func words(line: String, label: String?) -> (question: String, verb: String) {
+        if line == draftSendQuestion { return (draftSendQuestion, "Send") }
         guard let command = CommandParser.parse(line)?.command else { return phrase(line) }
         switch command {
         case .click, .double:

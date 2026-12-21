@@ -204,7 +204,9 @@ public final class ClientSession {
         overlay?.model.onStop = { [weak self] in self?.userStop() }
         overlay?.model.onConfirm = { [weak self] id, ok in
             guard let self else { return }
-            self.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: self.canApproveConfirmation(ok)))
+            let approved = self.canApproveConfirmation(ok)
+            if !approved { self.executor.discardDraft(id: id) }
+            self.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: approved))
         }
         installCrashRelease()
     }
@@ -259,7 +261,7 @@ public final class ClientSession {
 
     // Only this native sender promises the ordered image and metadata pair.
     // Keep the generic SessionCreate contract compatible with other clients.
-    static let sessionCapabilities = Skydrift.capabilities + ["paired_frame_meta"]
+    static let sessionCapabilities = Skydrift.capabilities + ["paired_frame_meta", "guarded_draft"]
 
     func opened() {
         spokenCorrection = nil
@@ -759,7 +761,7 @@ public final class ClientSession {
     }
 
     func confirm(_ r: ConfirmRequest) {
-        if let ok = Self.answer(policy: config.autoConfirm, canAsk: overlay != nil) {
+        if let ok = Self.answer(policy: r.manual_required == true ? false : config.autoConfirm, canAsk: overlay != nil) {
             events.log("confirmation \(ok ? "approved" : "denied") without asking")
             send(EventType.confirmReply, ConfirmReply(confirmID: r.confirm_id, approved: ok))
         } else {
@@ -895,7 +897,8 @@ public final class ClientSession {
         // A halt() from here on bumps the epoch, and the command does nothing.
         let epoch = backend.epoch
         work.async { [weak self, command, mapping] in
-            let out = backend.execute(command, mapping: mapping, epoch: epoch, requiredForegroundPID: requiredPID)
+            let out = backend.execute(command, mapping: mapping, epoch: epoch, requiredForegroundPID: requiredPID,
+                                      draftID: cmd.draft_id)
             DispatchQueue.main.async {
                 guard let self, self.generation == ticket else { return }
                 self.overlay?.model.finished(command, out)

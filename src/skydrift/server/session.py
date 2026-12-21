@@ -46,14 +46,14 @@ from ..providers import Message, get_provider
 from ..providers._http import client, is_loopback
 from ..live.dark_region import dark_rectangle
 from ..act.events import held_from_names
-from ..router import WAKE_RE, clean_dictation, fix_at_sign, route_utterance
+from ..router import LITERAL_SAY_RE, WAKE_RE, clean_dictation, fix_at_sign, route_utterance
 from ..safety.gate import is_browser_app
 from ..safety.request import is_ai_chat_app, message_for_here, shows_canvas
 from ..tasks import TaskStore
 from ..types import Frame
 from ..telemetry import model_call, request_number
 from ..workflow import (
-    compile_workflow, select_workflow_command, workflow_choices, workflow_endpoint,
+    WorkflowSelectorOffline, compile_workflow, select_workflow_command, workflow_choices, workflow_endpoint,
 )
 from .dispatch import (
     APP_NOT_INSTALLED,
@@ -1630,7 +1630,7 @@ class Session:
     async def _run_direct_commands(
         self, commands: list[Command], gen: int, *, handled: frozenset[str] = frozenset(),
         request: str = "", still_current: Callable[[], bool] | None = None, protect_confirmation: bool = False,
-        foreground_pid: int | None = None,
+        foreground_pid: int | None = None, draft_id: str | None = None,
     ) -> list[str]:
         """Run Tier 0 / Tier 1 / dictation commands through SafetyGate + WireSink.
         Errors in `handled` are left to the caller; the user is told about the others."""
@@ -1641,7 +1641,7 @@ class Session:
         decider = self.decider()
         gate = WireGate(self, decider, source_generation=gen)
         gate.request = request
-        sink = WireSink(self, source_generation=gen, foreground_pid=foreground_pid)
+        sink = WireSink(self, source_generation=gen, foreground_pid=foreground_pid, draft_id=draft_id)
         frame = self.ring.newest()
         outcomes: list[str] = []
         try:
@@ -1712,16 +1712,27 @@ class Session:
                 observed_app = str(self.state.get("frontmost_app") or "").strip() or observed_app
             if url:
                 choices = workflow_choices(request, commands, index)
+                await self.refresh_ax()
+                hints = (self.format_ax_hints(self.ring.newest(), request)
+                         if self.last_ax_app.casefold() == observed_app.casefold() else "")
                 with model_call(self.log, "Pilot", "workflow_next", base_url=url) as call:
-                    selected = await select_workflow_command(
-                        url, request, f"Frontmost app: {observed_app}. Only the listed commands are available.",
-                        confirmed, choices,
-                    )
-                    if selected != command.raw:
-                        call.fallback_reason = "unavailable" if selected is None else "no_match"
+                    state = f"Frontmost app: {observed_app}. Only the listed commands are available."
+                    if hints:
+                        state += f" {hints}"
+                    try:
+                        selected = await select_workflow_command(url, request, state, confirmed, choices)
+                    except WorkflowSelectorOffline:
+                        call.fallback_reason = "server_offline"
+                        selected = None
+                        if not confirmed:
+                            # The existing compiled route can run from the start without Pilot.
+                            url = ""
+                    else:
+                        if selected != command.raw:
+                            call.fallback_reason = "invalid_choice" if selected is None else "no_match"
                 if gen != self.generation or self.guard_tripped():
                     return True
-                if selected != command.raw:
+                if url and selected != command.raw:
                     if not confirmed and selected is None:
                         return False
                     await self.emit("say", text="The local planner could not verify the next workflow step.")
@@ -2317,7 +2328,8 @@ class Session:
         decider = self.decider()
 
         # 1. Apply custom vocabulary + live session preference rules (unless this utterance defines one)
-        rewritten = self._as_meant(text)
+        literal_requested = focused_is_text and not focused_is_address_bar and LITERAL_SAY_RE.fullmatch(text.strip())
+        rewritten = text if literal_requested else self._as_meant(text)
 
         # A live session is the one brain while it is on: text goes to it too.
         send_text = getattr(self.live.backend, "send_text", None) if self.live is not None else None
@@ -2398,7 +2410,7 @@ class Session:
             cleaned = decision.text
             if not cleaned.strip():
                 return
-            if still_typing and decision.reason != "explicit_type":
+            if still_typing and decision.reason not in {"explicit_type", "explicit_say"}:
                 cleaned = " " + cleaned
             cmd = Command(
                 "type",
@@ -2408,8 +2420,35 @@ class Session:
                 app=app_name,
             )
             self.log("path", path="dictation", commands=[cmd.raw])
-            await self._run_direct_commands([cmd], gen)
-            self._typed_into = None if is_ai_chat_app(app_name) else (app_name, self.clock.now())
+            literal_say = decision.reason == "explicit_say"
+            pid = item.get("app_pid")
+            guarded = (literal_say and self.mode == "drive" and "guarded_draft" in self.capabilities
+                       and is_ai_chat_app(app_name) and type(pid) is int and pid > 0)
+            key = uuid.uuid4().hex if literal_say else None
+            draft_options = {"foreground_pid": pid, "draft_id": key} if guarded else {}
+            outcomes = await self._run_direct_commands([cmd], gen, **draft_options)
+            if literal_say and outcomes and outcomes[-1].endswith("(ok)") and gen == self.generation:
+                await self.label("Waiting for you")
+                approved = await self.request(
+                    key, "confirm.request", 60, source_generation=gen,
+                    confirm_id=key, cmd_id=None, summary="Should I send it?",
+                    countdown_s=10, manual_required=True,
+                )
+                if approved is True and gen == self.generation:
+                    sent = []
+                    if guarded:
+                        send = Command("press", {"keys": ["return"]}, raw="press return",
+                                       role=focused_role, app=app_name, requested_return=True)
+                        sent = await self._run_direct_commands(
+                            [send], gen, request="press return", handled=frozenset({"draft_changed", "stale_target"}),
+                            **draft_options,
+                        )
+                    if gen == self.generation and (not sent or not sent[-1].endswith("(ok)")):
+                        await self.emit("say", text="Draft left unsent. Please send it from the field.")
+                if gen == self.generation:
+                    await self.label("Listening")
+            if gen == self.generation:
+                self._typed_into = None if is_ai_chat_app(app_name) else (app_name, self.clock.now())
             return
 
         # "send hi in this thread", said into the empty prompt box of an AI app
@@ -2566,6 +2605,9 @@ class Session:
         previous_candidate, self._timing_candidate = self._timing_candidate, None
         text, pid = data.get("text"), data.get("app_pid")
         if not isinstance(text, str) or not 1 <= len(text) <= 500 or type(pid) is not int or pid <= 0:
+            return
+        if data.get("focused_is_text") and LITERAL_SAY_RE.fullmatch(text.strip()):
+            self._cancel_speech_plan()
             return
         frame = self.ring.newest()
         if (

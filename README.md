@@ -51,6 +51,9 @@ To build the installer yourself, run `make dmg` (it needs uv). It writes `app/bu
 flowchart LR
     A["Speech or typed request"] --> B["Local routing"]
     B --> C["Single prebuilt command"]
+    B --> V["Type exact words from a say request"]
+    V --> S["Ask before sending the draft"]
+    S --> I
     B --> D["2–4 prebuilt workflow steps"]
     D --> F["Verify order and the active app"]
     D -.-> E["Pilot checks the next command ID when enabled"]
@@ -64,9 +67,9 @@ flowchart LR
     I --> J["Mac executes the verified command"]
 ```
 
-Phonon transcribes speech locally and Engine checks readiness on supported partial requests. Exact shortcuts can run through the native command list directly. Nano ranks Accessibility labels and Kinglet resolves visible controls when the text route cannot. Parachute is a separate post-trained screen-decision checkpoint.
+Phonon transcribes speech locally and Engine checks readiness on supported partial requests. In a focused text field, “say …” types your words locally and asks “Should I send it?” A yes only presses Return in a supported chat app when the same field still contains that exact draft. A no leaves the draft in place. Exact shortcuts can run through the native command list directly. Nano ranks Accessibility labels and Kinglet resolves visible controls when the text route cannot. Parachute is a separate post-trained screen-decision checkpoint.
 
-For supported multi-step requests, OpenSkyDiver compiles the same prebuilt Mac commands and runs them in order. It verifies the active app and waits for each result before advancing. Pilot is an optional local model that can check each step using text and command IDs over loopback. Requests outside the local paths can use a configured cloud planner.
+For supported multi-step requests, OpenSkyDiver compiles the same prebuilt Mac commands and runs them in order. It verifies the active app and waits for each result before advancing. Pilot is a text-only local model that can check each step using command IDs and bounded accessibility labels over loopback; it cannot see screenshots. Local models are enabled by default, while the cloud planner starts off. Requests outside the local paths can use a configured cloud planner.
 
 [Local workflow and Pilot setup](docs/local-workflow-planner.md)
 

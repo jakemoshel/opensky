@@ -48,7 +48,7 @@ public enum BrainCatalog {
     public static let all = [local, chatGPT] + others.filter { $0 != local }
 
     public static func choice(id: String?) -> BrainChoice {
-        guard let id else { return chatGPT }
+        guard let id else { return local }
         return all.first { $0.id == id } ?? local
     }
 
