@@ -46,7 +46,7 @@ def workflow_messages(request: str, state: str, confirmed: list[str], choices: l
     ]
 
 
-def compile_workflow(request: str, app: str, center: tuple[int, int]) -> list[Command]:
+def compile_workflow(request: str, app: str) -> list[Command]:
     """Only accept all-known steps. Leave other requests to the existing route."""
     clauses = []
     start = 0
@@ -72,11 +72,11 @@ def compile_workflow(request: str, app: str, center: tuple[int, int]) -> list[Co
             command = literal
             command.app = app
         else:
-            result = fast.match(clause, app=app, center=center)
+            result = fast.match(clause, app=app)
             if result is None or result.kind != "command" or len(result.commands or []) != 1:
                 return []
             command = result.commands[0]
-            if result.meta.get("rule") not in {"open_app", "shortcut"}:
+            if command.verb not in {"open_app", "press"} or result.meta.get("rule") not in {"open_app", "shortcut"}:
                 return []
             if command.verb == "press" and command.args["keys"] == ["return"]:
                 return []

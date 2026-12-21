@@ -1691,9 +1691,7 @@ class Session:
         if len(request) > 800:
             return False
         app = app or self.current_app()
-        frame = self.ring.newest()
-        center = (frame.width // 2, frame.height // 2) if frame else (640, 400)
-        commands = compile_workflow(request, app, center)
+        commands = compile_workflow(request, app)
         if not commands:
             return False
 
@@ -1702,17 +1700,20 @@ class Session:
         for index, command in enumerate(commands):
             if gen != self.generation or self.guard_tripped():
                 return True
+            foreground_pid = None
             if self.mode != "dry-run" and command.verb != "open_app":
                 if pending_launch(self):
                     await wait_for_launch_view(self)
                 if gen != self.generation or self.guard_tripped():
                     return True
-                front = self.current_app().strip()
-                if not command.app or front.casefold() != command.app.casefold():
+                front = str(self.state.get("frontmost_app") or "").strip()
+                foreground_pid = self.state.get("frontmost_pid")
+                if (not command.app or front.casefold() != command.app.casefold()
+                        or type(foreground_pid) is not int or foreground_pid <= 0):
                     await self.emit("say", text="The workflow paused because the active app changed.")
                     return True
             if self.mode != "dry-run":
-                observed_app = self.current_app().strip() or observed_app
+                observed_app = str(self.state.get("frontmost_app") or "").strip() or observed_app
             if url:
                 choices = workflow_choices(request, commands, index)
                 with model_call(self.log, "Local workflow planner", "workflow_next", base_url=url) as call:
@@ -1734,9 +1735,11 @@ class Session:
                 [command], gen, request=request,
                 still_current=lambda: (
                     self.mode == "dry-run" or command.verb == "open_app"
-                    or self.current_app().strip().casefold() == command.app.casefold()
+                    or self.state.get("frontmost_pid") == foreground_pid
+                    and str(self.state.get("frontmost_app") or "").strip().casefold() == command.app.casefold()
                 ),
                 protect_confirmation=True,
+                foreground_pid=foreground_pid,
             )
             if not outcomes or not outcomes[-1].endswith("(ok)"):
                 if outcomes and outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})"):
