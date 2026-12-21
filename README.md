@@ -47,12 +47,28 @@ To build the installer yourself, run `make dmg` (it needs uv). It writes `app/bu
 
 ## How it works
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/flow-dark.svg">
-  <img src="docs/assets/flow-light.svg" alt="You speak. Your Mac turns it into text. Then instant rules, a small local model, or your own AI model decide what to do. Every step passes a safety check before your Mac does it." width="100%">
-</picture>
+```mermaid
+flowchart LR
+    A["Speech or typed request"] --> B["Local routing"]
+    B --> C["Single prebuilt command"]
+    B --> D["2–4 prebuilt workflow steps"]
+    D --> F["Verify order and the active app"]
+    D -.-> E["Optional local model checks the next command ID"]
+    E -.-> F
+    B --> G["Resolve a screen control"]
+    B --> H["Optional cloud planner"]
+    C --> I["Native safety gate"]
+    F --> I
+    G --> I
+    H --> I
+    I --> J["Mac executes the verified command"]
+```
 
-Speech recognition turns your voice into text. The optional Local Gate Model checks when a supported request is ready, and Kinglet can use the screen to resolve the target. Local rules and safety checks govern which actions run. A configured backup can handle finalized requests the local route cannot resolve.
+Phonon transcribes speech locally and Engine checks readiness on supported partial requests. Exact shortcuts can run through the native command list directly. Nano ranks Accessibility labels and Kinglet resolves visible controls when the text route cannot. Parachute is a separate post-trained screen-decision checkpoint.
+
+For supported multi-step requests, OpenSkyDiver compiles the same prebuilt Mac commands and runs them in order. It verifies the active app and waits for each result before advancing. An optional local model can check each step using text and command IDs over loopback. Requests outside the local paths can use a configured cloud planner.
+
+[Set up the local workflow planner](docs/local-workflow-planner.md)
 
 ## Speed
 

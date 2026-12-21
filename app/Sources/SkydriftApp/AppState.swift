@@ -32,6 +32,13 @@ final class AppState: ObservableObject {
             applyModelPreference()
         }
     }
+    @Published var localWorkflowEnabled: Bool {
+        didSet {
+            guard localWorkflowEnabled != oldValue else { return }
+            defaults.set(localWorkflowEnabled, forKey: "localWorkflowEnabled")
+            applyModelPreference()
+        }
+    }
     @Published var cloudFirst: Bool {
         didSet {
             guard cloudFirst != oldValue else { return }
@@ -162,6 +169,7 @@ final class AppState: ObservableObject {
         asksFirst = defaults.object(forKey: "asksFirst") as? Bool ?? true
         liveVideo = false
         kingletEnabled = defaults.object(forKey: "kingletEnabled") as? Bool ?? true
+        localWorkflowEnabled = defaults.bool(forKey: "localWorkflowEnabled")
         cloudFirst = defaults.object(forKey: "cloudFirst") as? Bool ?? true
         brainID = BrainCatalog.choice(id: defaults.string(forKey: "backupActionModel")).id
         models = defaults.dictionary(forKey: "models") as? [String: String] ?? [:]
@@ -263,6 +271,7 @@ final class AppState: ObservableObject {
         let accounts = [brainChoice.keyAccount, decider.keyAccount, Self.liveKey].compactMap { $0 }
         var out = [DecisionModel.variable: decider.spec(server: deciderServer),
                    "SKYDRIFT_CLOUD_FIRST": cloudFirst ? "1" : "0",
+                   "SKYDRIFT_WORKFLOW_PLANNER_URL": localWorkflowEnabled ? "http://127.0.0.1:18045" : "",
                    "SKYDRIFT_KINGLET_ENABLED": kingletEnabled ? "1" : "0",
                    "SKYDRIFT_LOG_SESSIONS": "1", "SKYDRIFT_RUNS_DIR": AppLog.folder.path]
         for account in accounts { out[account] = KeychainStore.read(account: account) }

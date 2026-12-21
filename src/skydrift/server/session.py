@@ -52,6 +52,9 @@ from ..safety.request import is_ai_chat_app, message_for_here, shows_canvas
 from ..tasks import TaskStore
 from ..types import Frame
 from ..telemetry import model_call, request_number
+from ..workflow import (
+    compile_workflow, select_workflow_command, workflow_choices, workflow_endpoint,
+)
 from .dispatch import (
     APP_NOT_INSTALLED,
     MISSED_CLICK,
@@ -1683,6 +1686,66 @@ class Session:
                 await self.label("Listening")
         return outcomes
 
+    async def _run_local_workflow(
+        self, request: str, gen: int, app: str, commands: list[Command],
+    ) -> bool:
+        url = workflow_endpoint(self.cfg.workflow_planner_url)
+
+        confirmed = []
+        observed_app = app
+        for index, command in enumerate(commands):
+            if gen != self.generation or self.guard_tripped():
+                return True
+            foreground_pid = None
+            if self.mode != "dry-run" and command.verb != "open_app":
+                if pending_launch(self):
+                    await wait_for_launch_view(self)
+                if gen != self.generation or self.guard_tripped():
+                    return True
+                front = str(self.state.get("frontmost_app") or "").strip()
+                foreground_pid = self.state.get("frontmost_pid")
+                if (not command.app or front.casefold() != command.app.casefold()
+                        or type(foreground_pid) is not int or foreground_pid <= 0):
+                    await self.emit("say", text="The workflow paused because the active app changed.")
+                    return True
+            if self.mode != "dry-run":
+                observed_app = str(self.state.get("frontmost_app") or "").strip() or observed_app
+            if url:
+                choices = workflow_choices(request, commands, index)
+                with model_call(self.log, "Local workflow planner", "workflow_next", base_url=url) as call:
+                    selected = await select_workflow_command(
+                        url, request, f"Frontmost app: {observed_app}. Only the listed commands are available.",
+                        confirmed, choices,
+                    )
+                    if selected != command.raw:
+                        call.fallback_reason = "unavailable" if selected is None else "no_match"
+                if gen != self.generation or self.guard_tripped():
+                    return True
+                if selected != command.raw:
+                    if not confirmed and selected is None:
+                        return False
+                    await self.emit("say", text="The local planner could not verify the next workflow step.")
+                    return True
+            self.log("path", path="local workflow", kind=command.verb)
+            outcomes = await self._run_direct_commands(
+                [command], gen, request=request,
+                still_current=lambda: (
+                    self.mode == "dry-run" or command.verb == "open_app"
+                    or self.state.get("frontmost_pid") == foreground_pid
+                    and str(self.state.get("frontmost_app") or "").strip().casefold() == command.app.casefold()
+                ),
+                protect_confirmation=True,
+                foreground_pid=foreground_pid,
+            )
+            if not outcomes or not outcomes[-1].endswith("(ok)"):
+                if outcomes and outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})"):
+                    await self._command_failed(command, APP_NOT_INSTALLED)
+                return True
+            confirmed.append(command.raw)
+            if self.mode == "dry-run" and command.verb == "open_app":
+                observed_app = command.args["app"]
+        return True
+
     async def _command_failed(self, cmd: Command, reason: str):
         action = ACTIONS.get(cmd.verb, f"run {cmd.verb}")
         await self.emit("error", code="command_failed", message=f"Couldn't {action}: {reason.replace('_', ' ')}"[:300])
@@ -2274,6 +2337,11 @@ class Session:
         if not task_running:
             self._bind_utterance(item)
         answering = self._consume_asked(item.get("arrived_at", self.clock.now()))
+        workflow_app = app_name or self.current_app()
+        workflow = []
+        if (not local_only and self.live is None and not self.cloud_first
+                and focused_role != SECURE_ROLE and len(rewritten) <= 800):
+            workflow = compile_workflow(rewritten, workflow_app)
         t0 = time.perf_counter()
         still_typing = self._still_typing(item)
         self._routing = True
@@ -2291,6 +2359,7 @@ class Session:
                 has_paused_task=bool(self.paused_task),
                 task_running=task_running,
                 dictating=still_typing,
+                prebuilt_workflow=bool(workflow),
             )
         finally:
             self._routing = False
@@ -2355,6 +2424,9 @@ class Session:
             await self._run_direct_commands(commands, gen, request=rewritten)
             return
         if gen != self.generation:
+            return
+
+        if workflow and await self._run_local_workflow(rewritten, gen, workflow_app, workflow):
             return
 
         if self.live is None and (navigation := self.fastpath.browser_navigation(rewritten)) is not None:
