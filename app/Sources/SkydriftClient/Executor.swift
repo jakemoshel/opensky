@@ -306,12 +306,26 @@ public final class Executor {
                 }
             }
             if planned.contains(where: { $0.kind == .keyDown || $0.kind == .unicode }) { onBeforeDriveKeyInput() }
+            var clipboardBefore: Int?
+            if requiredForegroundPID != nil, case .press(let keys) = cmd, Set(keys) == ["cmd", "c"] {
+                clipboardBefore = pasteboard.changeCount
+            }
             let t = clock.now()
             do {
                 try postAll(EventPlanner.paced(planned, speed: mouseSpeed, from: pointerLocation()), to: .system,
                             requiredForegroundPID: requiredForegroundPID)
             } catch {
                 return ExecOutcome(ok: false, error: "\(error)", via: "hid-events", planned: planned, cursor: cursor)
+            }
+            if let clipboardBefore {
+                let deadline = ProcessInfo.processInfo.systemUptime + 0.5
+                while pasteboard.changeCount == clipboardBefore && ProcessInfo.processInfo.systemUptime < deadline && !cancelled {
+                    usleep(10_000)
+                }
+                if cancelled || foregroundPID() != requiredForegroundPID ||
+                    pasteboard.changeCount == clipboardBefore || pasteboard.types?.isEmpty != false {
+                    return ExecOutcome(ok: false, error: "copy_not_observed", via: "hid-events", planned: planned)
+                }
             }
             return ExecOutcome(ok: true, via: planned.isEmpty ? "noop" : "hid-events", postedAt: t, planned: planned, cursor: cursor)
         case .background:

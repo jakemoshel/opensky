@@ -38,7 +38,7 @@ public enum DecisionHealth: Equatable, Sendable {
     }
 
     /// A 503 with a loading status means the server is warming up.
-    init(status: Int, body: Data) {
+    init(status: Int, body: Data, requiresLoadedModel: Bool = false) {
         let reply = try? JSONDecoder().decode(JSONValue.self, from: body)
         if status == 503, reply?["status"]?.string == "loading" {
             self = .starting
@@ -48,7 +48,12 @@ public enum DecisionHealth: Equatable, Sendable {
             self = .notRunning
             return
         }
-        let model = reply?["model"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = requiresLoadedModel ? "loaded_model" : "model"
+        let model = reply?[key]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if requiresLoadedModel, model?.isEmpty != false {
+            self = .notRunning
+            return
+        }
         self = .running(model: model?.isEmpty == false ? model : nil)
     }
 
@@ -57,11 +62,11 @@ public enum DecisionHealth: Equatable, Sendable {
     }
 
     /// Runs off the main thread, stops when its task is cancelled, never throws.
-    public static func check(_ server: String) async -> DecisionHealth {
+    public static func check(_ server: String, requiresLoadedModel: Bool = false) async -> DecisionHealth {
         guard let url = url(for: server) else { return .notRunning }
         do {
             let (body, response) = try await network.data(from: url)
-            return DecisionHealth(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: body)
+            return DecisionHealth(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: body, requiresLoadedModel: requiresLoadedModel)
         } catch {
             return DecisionHealth(error: error)
         }

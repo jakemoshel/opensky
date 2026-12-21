@@ -120,7 +120,7 @@ def describe_model_configuration(cfg: Config) -> dict[str, str]:
     """Categorical config at handshake, without constructing or contacting providers."""
     return {
         "planner": _planner(cfg, cfg.provider),
-        "workflow": ("loopback" if workflow_endpoint(cfg.workflow_planner_url) else "unsupported") if cfg.workflow_planner_url else "not_configured",
+        "workflow": ("loopback" if workflow_endpoint(cfg.pilot_url) else "unsupported") if cfg.pilot_url else "not_configured",
         "text_decider": _text_decider(cfg),
         "timing": _timing(cfg),
         "vision": _vision(cfg),

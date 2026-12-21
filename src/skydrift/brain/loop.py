@@ -46,6 +46,7 @@ class BrainConfig:
     frames_per_turn: int = 1
     app_response_timeout_s: float = 1.5
     dry_run: bool = True
+    single_action_turn: bool = False
     verify_done: bool = True
     done_threshold: float = 0.5  # step_done below this: keep going, or report unverified
     # After a turn that acted but did not say done, ask step_done about the
@@ -522,6 +523,12 @@ class Brain:
             space=self.space,
             seen=seen,
         )
+        if self.cfg.single_action_turn:
+            context += (
+                '\nOutput one command line. After an action, check its effect on the next screenshot. '
+                'If it failed, use the execution feedback. Use say with a question if you need clarification. '
+                'Use done only when the latest screen and confirmed steps show completion.'
+            )
         has_feedback = bool(self.feedback)
         self.feedback = []
         images = list(frames) + self.extra_images
@@ -580,6 +587,8 @@ class Brain:
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
             for p in parsed:
+                if self.cfg.single_action_turn and n_cmds:
+                    break
                 if isinstance(p, Rejected):
                     self.print(f"rejected: {p.raw!r} ({p.reason})")
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
@@ -643,6 +652,8 @@ class Brain:
                 if "\n" in chunk:
                     parsed = parser.feed(chunk)
                     handle(parsed, now, line_start)
+                    if self.cfg.single_action_turn and n_cmds:
+                        break
                     if terminal:
                         # A trailing clarification can supersede done. Never wait for a slow stream tail.
                         grace = asyncio.timeout(0.1)
@@ -809,7 +820,7 @@ class Brain:
     # -------------------------------------------------------------------- run
     async def run(self, task: str) -> RunResult:
         if isinstance(self.provider, DisabledPlanner):
-            return RunResult("error", error="Planner is off. Choose one in Settings → Models.")
+            return RunResult("error", error="Pilot and the cloud planner are off. Choose one in Settings → Models.")
         self.task = task
         start = self.clock.now()
         if self.tasks.active() is None:

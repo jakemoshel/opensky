@@ -289,7 +289,7 @@ final class AppState: ObservableObject {
         var out = [DecisionModel.variable: decider.spec(server: deciderServer),
                    "SKYDRIFT_CLOUD_FIRST": cloudFirst ? "1" : "0",
                    "SKYDRIFT_ENGINE_ENABLED": engineEnabled ? "1" : "0",
-                   "SKYDRIFT_WORKFLOW_PLANNER_URL": localWorkflowEnabled ? "http://127.0.0.1:18045" : "",
+                   "SKYDRIFT_PILOT_URL": localWorkflowEnabled ? "http://127.0.0.1:18045" : "",
                    "SKYDRIFT_KINGLET_ENABLED": kingletEnabled ? "1" : "0",
                    "SKYDRIFT_LOG_SESSIONS": "1", "SKYDRIFT_RUNS_DIR": AppLog.folder.path]
         for account in accounts { out[account] = KeychainStore.read(account: account) }

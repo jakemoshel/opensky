@@ -754,7 +754,7 @@ class SessionBrain(Brain):
             hints.append(self._page_hint)
         if page:
             self._pages = (*self._pages, json.dumps(page[:OLD_PAGE_CHARS], ensure_ascii=False))[-OLD_PAGES:]
-        if turn == 1:
+        if turn == 1 or self.cfg.single_action_turn:
             if self.gate.request and about_this_page(self.gate.request) and shows_canvas(self.executor.s.last_ax_elements):
                 hints.append(CANVAS_HINT)
             hint = self.executor.s.format_ax_hints(

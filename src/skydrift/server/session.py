@@ -52,9 +52,8 @@ from ..safety.request import is_ai_chat_app, message_for_here, shows_canvas
 from ..tasks import TaskStore
 from ..types import Frame
 from ..telemetry import model_call, request_number
-from ..workflow import (
-    WorkflowSelectorOffline, compile_workflow, select_workflow_command, workflow_choices, workflow_endpoint,
-)
+from ..providers.pilot import PilotProvider
+from ..workflow import compile_workflow, workflow_endpoint
 from .dispatch import (
     APP_NOT_INSTALLED,
     MISSED_CLICK,
@@ -1200,8 +1199,10 @@ class Session:
         checked = LoggedDecider(decision, self.log) if self.telemetry else decision  # the loop logs its own questions
         sink = WireSink(self, scripted=planning and scripted(provider or cfg.provider))
         sink.held = held_from_names(self.state.get("held", []))
+        pilot_url = workflow_endpoint(cfg.pilot_url) if planning and provider is None and not self.cloud_first else ""
+        planner = PilotProvider(pilot_url) if pilot_url else get_provider(provider or cfg.provider, cfg)
         b = SessionBrain(
-            provider=get_provider(provider or cfg.provider, cfg),
+            provider=planner,
             decider=self.vision_decider() or decision,
             ring=self.ring,
             executor=sink,
@@ -1217,7 +1218,9 @@ class Session:
                 max_turns=cfg.max_turns,
                 max_seconds=cfg.max_seconds,
                 max_tokens=cfg.max_tokens,
-                frames_per_turn=cfg.frames_per_turn,
+                frames_per_turn=1 if pilot_url else cfg.frames_per_turn,
+                single_action_turn=bool(pilot_url),
+                early_done_threshold=None if pilot_url else BrainConfig.early_done_threshold,
                 app_response_timeout_s=cfg.app_response_timeout_s,
                 coordinate_space=cfg.coordinate_space,
             ),
@@ -1268,7 +1271,7 @@ class Session:
             and not scripted(provider or self.cfg.provider)
         ):
             b.planner_stream_retirement = self._voice_stream_retirement
-        if speech_app_pid is not None:
+        if speech_app_pid is not None and not isinstance(b.provider, PilotProvider):
             b.prepared_speech = self._take_speech_plan(text, speech_app_pid, selected_text)
         self._typed_into = None
         self._clear_asked()
@@ -1283,7 +1286,7 @@ class Session:
         self._active_exchange = exchange
         t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
         if self.telemetry:
-            self.telemetry.event("task_start", task_id=t.id, mode=self.mode, title=text, provider=provider or self.cfg.provider)
+            self.telemetry.event("task_start", task_id=t.id, mode=self.mode, title=text, provider=b.provider.name)
         self.stopped.discard(t.id)
         self.current = t.id
         self.job = asyncio.create_task(self.plan(b, t, exchange))
@@ -1686,57 +1689,22 @@ class Session:
                 await self.label("Listening")
         return outcomes
 
-    async def _run_local_workflow(
-        self, request: str, gen: int, app: str, commands: list[Command],
-    ) -> bool:
-        url = workflow_endpoint(self.cfg.workflow_planner_url)
-
-        confirmed = []
-        observed_app = app
-        for index, command in enumerate(commands):
+    async def _run_local_workflow(self, request: str, gen: int, commands: list[Command]) -> None:
+        for command in commands:
             if gen != self.generation or self.guard_tripped():
-                return True
+                return
             foreground_pid = None
             if self.mode != "dry-run" and command.verb != "open_app":
                 if pending_launch(self):
                     await wait_for_launch_view(self)
                 if gen != self.generation or self.guard_tripped():
-                    return True
+                    return
                 front = str(self.state.get("frontmost_app") or "").strip()
                 foreground_pid = self.state.get("frontmost_pid")
                 if (not command.app or front.casefold() != command.app.casefold()
                         or type(foreground_pid) is not int or foreground_pid <= 0):
                     await self.emit("say", text="The workflow paused because the active app changed.")
-                    return True
-            if self.mode != "dry-run":
-                observed_app = str(self.state.get("frontmost_app") or "").strip() or observed_app
-            if url:
-                choices = workflow_choices(request, commands, index)
-                await self.refresh_ax()
-                hints = (self.format_ax_hints(self.ring.newest(), request)
-                         if self.last_ax_app.casefold() == observed_app.casefold() else "")
-                with model_call(self.log, "Pilot", "workflow_next", base_url=url) as call:
-                    state = f"Frontmost app: {observed_app}. Only the listed commands are available."
-                    if hints:
-                        state += f" {hints}"
-                    try:
-                        selected = await select_workflow_command(url, request, state, confirmed, choices)
-                    except WorkflowSelectorOffline:
-                        call.fallback_reason = "server_offline"
-                        selected = None
-                        if not confirmed:
-                            # The existing compiled route can run from the start without Pilot.
-                            url = ""
-                    else:
-                        if selected != command.raw:
-                            call.fallback_reason = "invalid_choice" if selected is None else "no_match"
-                if gen != self.generation or self.guard_tripped():
-                    return True
-                if url and selected != command.raw:
-                    if not confirmed and selected is None:
-                        return False
-                    await self.emit("say", text="The local planner could not verify the next workflow step.")
-                    return True
+                    return
             self.log("path", path="local workflow", kind=command.verb)
             outcomes = await self._run_direct_commands(
                 [command], gen, request=request,
@@ -1751,11 +1719,7 @@ class Session:
             if not outcomes or not outcomes[-1].endswith("(ok)"):
                 if outcomes and outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})"):
                     await self._command_failed(command, APP_NOT_INSTALLED)
-                return True
-            confirmed.append(command.raw)
-            if self.mode == "dry-run" and command.verb == "open_app":
-                observed_app = command.args["app"]
-        return True
+                return
 
     async def _command_failed(self, cmd: Command, reason: str):
         action = ACTIONS.get(cmd.verb, f"run {cmd.verb}")
@@ -2465,7 +2429,8 @@ class Session:
         if gen != self.generation:
             return
 
-        if workflow and await self._run_local_workflow(rewritten, gen, workflow_app, workflow):
+        if workflow:
+            await self._run_local_workflow(rewritten, gen, workflow)
             return
 
         if self.live is None and (navigation := self.fastpath.browser_navigation(rewritten)) is not None:

@@ -285,7 +285,7 @@ private struct ModelsPane: View {
         }
         .task(id: state.kingletEnabled) { await watchKinglet() }
         Card {
-            SettingRow(title: "Pilot", note: "Checks the next workflow step using a text-only local model. Requires a server on port 18045; it cannot see screenshots.") {
+            SettingRow(title: "Pilot", note: "Plans tasks on this Mac using the current screen. Requires the local vision server on port 18045.") {
                 Toggle("Pilot", isOn: $state.localWorkflowEnabled)
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()
                     .disabled(!state.modelPreferenceScope.appliesNow)
@@ -407,7 +407,7 @@ private struct ModelsPane: View {
         pilotHealth = nil
         guard state.localWorkflowEnabled, !state.isSample, state.modelPreferenceScope.appliesNow else { return }
         while !Task.isCancelled {
-            let health = await DecisionHealth.check("http://127.0.0.1:18045")
+            let health = await DecisionHealth.check("http://127.0.0.1:18045", requiresLoadedModel: true)
             guard !Task.isCancelled else { return }
             pilotHealth = health
             try? await Task.sleep(for: .seconds(2))
@@ -656,7 +656,7 @@ private struct VoiceFastPathsCard: View {
                 Hairline()
                 modelRow("Text decisions", note: "Small routing and risk questions.", status: models.textDecider)
                 Hairline()
-                modelRow("Planner", note: "Used when a task needs a generated plan.", status: models.planner)
+                modelRow("Cloud planner", note: "Configured cloud planning provider.", status: models.planner)
                 Hairline()
                 Text("Configuration only. Loopback means on the brain’s host, not proof of offline inference. See Model Logs for actual calls. Exact shortcuts can run without a planner.")
                     .font(Sky.small).foregroundStyle(Sky.ink2)

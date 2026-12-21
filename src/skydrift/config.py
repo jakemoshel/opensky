@@ -71,7 +71,7 @@ class Config:
     decider: str = "systemone:http://127.0.0.1:8000"
     dry_run: bool = True
     timing_gate_url: str = ""  # optional local OpenDive 23M gate
-    workflow_planner_url: str = ""  # optional loopback selector for prebuilt sequences
+    pilot_url: str = ""  # optional loopback vision planner
     ax_decider: str = ""  # optional loopback System One endpoint for accessibility target selection
     vision_decider: str = ""  # optional local System One endpoint for screenshot questions
 

@@ -58,6 +58,26 @@ import Testing
         }
     }
 
+    @Test(arguments: [true, false])
+    func protectedCopyRequiresNewClipboardContents(writesClipboard: Bool) {
+        let poster = HookPoster()
+        let ex = drive(poster)
+        ex.foregroundPID = { 11 }
+        let clipboard = NSPasteboard.withUniqueName()
+        defer { clipboard.releaseGlobally() }
+        clipboard.setString("previous contents", forType: .string)
+        ex.pasteboard = clipboard
+        poster.hook = { event in
+            if writesClipboard, event.kind == .keyUp, event.key == "c" {
+                clipboard.clearContents()
+                clipboard.setString("new contents", forType: .string)
+            }
+        }
+        let outcome = ex.execute(.press(keys: ["cmd", "c"]), mapping: nil, requiredForegroundPID: 11)
+        #expect(outcome.ok == writesClipboard)
+        #expect(writesClipboard || outcome.error == "copy_not_observed")
+    }
+
     @Test func cancelStopsAGlideBeforeTheClick() {
         let poster = HookPoster()
         let ex = drive(poster)
