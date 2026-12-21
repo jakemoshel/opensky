@@ -238,7 +238,7 @@ private struct ModelsPane: View {
         if let brainScopeNote {
             Text(brainScopeNote).font(Sky.small).foregroundStyle(Sky.ink2)
         }
-        Card { PlannerSetup(state: state) }
+        Card { PlannerSetup(state: state, canDisconnect: true) }
         Card {
             SettingRow(title: "Parachute", note: "Finds the control you mean on screen using a local model server.") {
                 Toggle("Parachute", isOn: $state.kingletEnabled)

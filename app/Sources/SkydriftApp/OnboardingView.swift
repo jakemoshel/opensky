@@ -144,6 +144,7 @@ private struct BrainStep: View {
 
 struct PlannerSetup: View {
     @ObservedObject var state: AppState
+    var canDisconnect = false
     @State private var model = ""
     @State private var confirmCheck = false
 
@@ -175,23 +176,27 @@ struct PlannerSetup: View {
                 }
             }
             Hairline()
-            SettingRow(title: "Share task context with \(state.brainChoice.name)",
-                       note: "The provider can receive submitted text or the finalized transcript, relevant screenshots or crops, window and accessibility context, and selected text. Raw speech stays on this Mac during ordinary planning. Live video and audio use separate Gemini setup.") {
-                Toggle("Allow sharing with \(state.brainChoice.name)", isOn: Binding(get: { state.hasPlannerConsent },
-                    set: { state.setPlannerConsent($0) }))
-                    .toggleStyle(.switch).labelsHidden()
+            SettingRow(title: "Full-screen context",
+                       note: "Cloud planning sends a screenshot of the entire active display to \(state.brainChoice.name), along with your request, relevant accessibility context and selected text. Raw speech stays on this Mac.") {
+                if canDisconnect && state.hasPlannerConsent {
+                    Button("Turn off planner") { state.setPlannerConsent(false) }
+                }
             }
         }
         Hairline()
         SettingRow(title: state.plannerStatusText) {
-            Button(state.plannerStatus == "checking" ? "Checking…" : "Check status") {
-                if state.status != .connected { state.connect() }
-                else if state.brainChoice == BrainCatalog.chatGPT { state.refreshAccount() }
-                else if state.hasPlannerConsent, state.missingKey == nil, state.selectedPlanner != nil {
-                    confirmCheck = true
+            if state.selectedPlanner != nil && !state.hasPlannerConsent {
+                Button("Enable full-screen planning") { state.setPlannerConsent(true) }
+            } else {
+                Button(state.plannerStatus == "checking" ? "Checking…" : "Check status") {
+                    if state.status != .connected { state.connect() }
+                    else if state.brainChoice == BrainCatalog.chatGPT { state.refreshAccount() }
+                    else if state.missingKey == nil, state.selectedPlanner != nil {
+                        confirmCheck = true
+                    }
                 }
+                .disabled(state.plannerStatus == "checking" || state.selectedPlanner == nil)
             }
-            .disabled(state.plannerStatus == "checking" || state.selectedPlanner == nil)
         }
         .confirmationDialog("Verify cloud planner?", isPresented: $confirmCheck) {
             Button("Send test request") {

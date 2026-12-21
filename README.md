@@ -64,7 +64,7 @@ flowchart LR
 
 Phonon transcribes speech locally and Engine checks readiness on supported partial requests. In a focused text field, “say …” types your words locally and asks “Should I send it?” A yes only presses Return in a supported chat app when the same field still contains that exact draft. A no leaves the draft in place. Exact shortcuts can run through the native command list directly. Nano ranks Accessibility labels and Kinglet resolves visible controls when the text route cannot. Parachute is a separate post-trained screen-decision checkpoint.
 
-For screen-based cloud planning, select a target app with one visible window. The brain sends the submitted text or finalized transcript and the scoped view for that request. [Cloud planner setup](docs/cloud-planner.md)
+For screen-based cloud planning, choose **Whole screen**. The brain sends the submitted text or finalized transcript and a screenshot of the active display for that request. [Cloud planner setup](docs/cloud-planner.md)
 
 ## Speed
 

@@ -179,7 +179,7 @@ final class AppState: ObservableObject {
             defaults.removeObject(forKey: "cloudFirst")
             defaults.set(1, forKey: "plannerMigration")
         }
-        plannerConsent = defaults.string(forKey: "plannerConsentV1")
+        plannerConsent = defaults.string(forKey: "fullDisplayPlannerConsent")
         brainID = BrainCatalog.planners.first { $0.id == defaults.string(forKey: "backupActionModel") }?.id ?? ""
         models = defaults.dictionary(forKey: "models") as? [String: String] ?? [:]
         brainURL = defaults.string(forKey: "brainURL") ?? Skydrift.defaultBrainURL
@@ -275,7 +275,7 @@ final class AppState: ObservableObject {
     var plannerStatusText: String {
         if !modelPreferenceScope.appliesNow { return "An app-managed brain is required." }
         if selectedPlanner == nil { return "Choose a cloud planner." }
-        if !hasPlannerConsent { return "Accept the disclosure to continue." }
+        if !hasPlannerConsent { return "Enable full-screen planning to continue." }
         if let missingKey { return missingKey }
         if status == .connecting { return "Connecting…" }
         if let missingChatGPTSetup { return missingChatGPTSetup }
@@ -301,7 +301,7 @@ final class AppState: ObservableObject {
     func setPlannerConsent(_ accepted: Bool) {
         guard !accepted || selectedPlanner != nil else { return }
         plannerConsent = accepted ? selectedPlanner : nil
-        defaults.set(plannerConsent, forKey: "plannerConsentV1")
+        defaults.set(plannerConsent, forKey: "fullDisplayPlannerConsent")
         applyModelPreference()
     }
 

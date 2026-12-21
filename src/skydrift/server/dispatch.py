@@ -673,10 +673,12 @@ class SessionBrain(Brain):
                 raise PlannerBlocked("Use the provider’s standard cloud endpoint.")
             if operation != "plan" or self.executor.source_generation != session.generation or session.guard_tripped():
                 raise PlannerBlocked("Submit a new request to use the cloud planner.")
-            if (not session.target_app or not images or any(
-                not f.meta.get("region") or f.meta.get("windows") != 1 for f in images
-            )):
-                raise PlannerBlocked("Choose a target app with one visible window to share its view with the planner.")
+            if session.target_app or any(
+                f.meta.get("region") is not None or f.meta.get("windows") is not None for f in images
+            ):
+                raise PlannerBlocked("Choose Whole screen to use the cloud planner.")
+            if not images:
+                raise PlannerBlocked("The cloud planner needs a screen frame. Check Screen Recording access.")
             before = session.ring.newest()
             if before is None or session.clock.now() - before.t > 3 or not images[0].same_view(before):
                 raise PlannerBlocked("The target view changed. Submit the request again.")

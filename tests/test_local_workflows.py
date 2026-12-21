@@ -16,7 +16,6 @@ def test_multi_step_app_request_never_executes_a_local_first_step(monkeypatch, e
         policy = PlannerPolicy(spec if ready else "")
         policy.verified_spec = spec if ready else ""
         s = session.Session(Config(provider=spec, decider="local"), planner_policy=policy)
-        s.target_app = "Fixture"
         calls = []
 
         class Provider:
@@ -32,9 +31,7 @@ def test_multi_step_app_request_never_executes_a_local_first_step(monkeypatch, e
 
         monkeypatch.setattr(s, "_run_direct_commands", local_action)
         monkeypatch.setattr(session, "get_provider", lambda *_: Provider())
-        frame = Frame(b"fixture", 80, 60, s.clock.now(), meta={
-            "region": [0, 0, 80, 60], "windows": 1,
-        })
+        frame = Frame(b"fixture", 80, 60, s.clock.now())
         s.ring.push(frame)
         request = "open Notes then press cmd+s"
         data = {"text": request, "app_name": "Fixture", "explicit": explicit, "addressed": True}
@@ -136,14 +133,15 @@ def test_literal_say_uses_no_planner_and_gates_return(monkeypatch, approved, gua
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("block", ["preview", "revoked", "stopped", "unscoped", "secure"])
+@pytest.mark.parametrize("block", ["preview", "revoked", "stopped", "cropped", "targeted", "missing_frame", "secure"])
 def test_provider_io_rechecks_cloud_policy(monkeypatch, block):
     async def run():
         spec = "codex:fixture"
         policy = PlannerPolicy(spec)
         policy.verified_spec = spec
         s = session.Session(Config(provider=spec, decider="local"), planner_policy=policy)
-        s.target_app = "Fixture"
+        if block == "targeted":
+            s.target_app = "Fixture"
 
         class Provider:
             name = spec
@@ -159,16 +157,17 @@ def test_provider_io_rechecks_cloud_policy(monkeypatch, block):
         monkeypatch.setattr(s, "focused_field", focus)
         try:
             brain = s.brain(planning=True)
-            frame = Frame(b"fixture", 80, 60, s.clock.now(), meta={
-                "region": [0, 0, 80, 60], "windows": 1 if block != "unscoped" else 2,
-            })
+            meta = {"region": [0, 0, 80, 60], "windows": 1} if block == "cropped" else {}
+            frame = Frame(b"fixture", 80, 60, s.clock.now(), meta=meta)
             s.ring.push(frame)
             if block == "revoked":
                 policy.consent = ""
             if block == "stopped":
                 s.generation += 1
             with pytest.raises(PlannerBlocked):
-                async for _ in brain.provider_stream([], [frame], "speech_preview" if block == "preview" else "plan"):
+                async for _ in brain.provider_stream(
+                    [], [] if block == "missing_frame" else [frame], "speech_preview" if block == "preview" else "plan",
+                ):
                     pytest.fail("A blocked request produced output")
         finally:
             await s.close()
