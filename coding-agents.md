@@ -2,6 +2,8 @@
 
 You can help improve OpenSkyDiver by fixing a bug, adding a test, or making an instruction easier to follow. This guide works whether you write the patch yourself or work with a coding agent. The same review standards apply either way.
 
+When working on Jake's behalf, follow the [direct-to-main shipping instructions](AGENTS.md#shipping-changes-for-jake). The fork and pull request steps below apply to outside contributors.
+
 ## 1. Pick a change you can verify
 
 Check the [issues](https://github.com/jakemoshel/openskydiver/issues) and [pull requests](https://github.com/jakemoshel/openskydiver/pulls) for related work. A good first contribution has a concrete before and after. For example, “The disk-image instructions omit the command to check the download. Add the command and verify it against a published asset.”

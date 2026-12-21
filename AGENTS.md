@@ -2,6 +2,10 @@
 
 OpenSkyDiver is a menu bar app for voice control and on-screen guidance. Swift handles permissions, speech, screen capture, Accessibility and overlays. The Python service handles planning, routing and safety checks. Some internal names still use Skydrift.
 
+## Shipping changes for Jake
+
+Ship authorized, verified changes directly to `jakemoshel/openskydiver` on `main` by default. Use a local branch or worktree when it helps isolate the work. Before pushing, fetch upstream `main`, review the diff, run the relevant checks, and confirm the push will fast-forward. Push with `git push origin HEAD:main` after verifying that `origin` points to the upstream repository. Confirm the remote commit and check CI. If GitHub blocks the push, report the rule and keep the verified commit available. Open a pull request for Jake only when he asks for one. Outside contributors should follow the pull request process in [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Required local update after code changes
 
 After changing the app, its Python brain, or runtime configuration, rebuild and update the OpenSkyDiver copy Jake actually uses on this Mac before handing back. This applies to local working-tree changes and merged changes. A passing test, a source-only patch, or a staged preview does not satisfy this requirement.
