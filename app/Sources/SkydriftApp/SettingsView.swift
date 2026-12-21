@@ -276,6 +276,12 @@ private struct ModelsPane: View {
         }
         .task(id: state.kingletEnabled) { await watchKinglet() }
         Card {
+            SettingRow(title: "Local workflow planner", note: "Chains prebuilt commands. Requires the local server on port 18045.") {
+                Toggle("Local workflow planner", isOn: $state.localWorkflowEnabled)
+                    .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                    .disabled(!state.modelPreferenceScope.appliesNow)
+            }
+            Hairline()
             SettingRow(title: "Cloud planner", note: "Plans tasks beyond local actions. The provider can receive requests and screenshots.") {
                 SkyMenu("Cloud planner", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) }),
                         options: BrainCatalog.all.map { ($0.id, $0 == BrainCatalog.local ? "Off" : $0.name) })

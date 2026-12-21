@@ -1,0 +1,69 @@
+import asyncio
+
+import pytest
+
+from skydrift.config import Config
+from skydrift.server import session
+from skydrift.workflow import compile_workflow, workflow_endpoint
+
+
+def test_compiles_only_complete_prebuilt_sequences():
+    commands = compile_workflow('open Notes, then type "first then second", then press cmd+s', "Finder", (100, 80))
+    assert [cmd.verb for cmd in commands] == ["open_app", "type", "press"]
+    assert commands[1].args["text"] == "first then second"
+    assert [cmd.app for cmd in commands] == ["Notes", "Notes", "Notes"]
+    assert not compile_workflow("open Notes then press cmd+return", "Finder", (100, 80))
+    assert not compile_workflow("open Finder then select all then select all", "Finder", (100, 80))
+    assert workflow_endpoint("http://127.0.0.1:18045/") == "http://127.0.0.1:18045"
+    assert not workflow_endpoint("https://external.example:18045")
+    assert not workflow_endpoint("http://user:secret@localhost:18045")
+
+
+@pytest.mark.parametrize(("picks", "executed", "handled"), [
+    (['open_app "Notes"', "press cmd+a"], ['open_app "Notes"', "press cmd+a"], True),
+    (["press cmd+a"], [], True),
+    ([None], [], False),
+    (None, ['open_app "Notes"', "press cmd+a"], True),
+    (['open_app "Notes"', None], ['open_app "Notes"'], True),
+])
+def test_workflow_cannot_skip_or_retry_steps(monkeypatch, picks, executed, handled):
+    async def run():
+        s = session.Session(Config(provider="none", decider="local", workflow_planner_url="http://127.0.0.1:18045" if picks is not None else ""))
+        s.mode = "dry-run"
+        events, dispatched = [], []
+        answers = iter(picks or [])
+
+        async def choose(_url, _request, state, confirmed, choices):
+            assert confirmed == dispatched
+            if dispatched:
+                assert "Frontmost app: Notes" in state
+            chosen = next(answers)
+            assert chosen is None or chosen in choices
+            return chosen
+
+        async def step(commands, generation, **kwargs):
+            assert generation == s.generation and kwargs["protect_confirmation"]
+            raw = commands[0].raw
+            dispatched.append(raw)
+            return [raw + " (ok)"]
+
+        async def emit(kind, **data):
+            events.append((kind, data))
+            return True
+
+        monkeypatch.setattr(session, "select_workflow_command", choose)
+        monkeypatch.setattr(s, "_run_direct_commands", step)
+        monkeypatch.setattr(s, "emit", emit)
+        try:
+            if picks is None:
+                await s._process_utterance(
+                    {"text": "open Notes then select all", "app_name": "Finder", "explicit": True},
+                    s.generation,
+                )
+            else:
+                assert await s._run_local_workflow("open Notes then select all", s.generation, "Finder") == handled
+            assert dispatched == executed
+        finally:
+            await s.close()
+
+    asyncio.run(run())
