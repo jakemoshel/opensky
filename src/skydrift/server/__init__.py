@@ -17,6 +17,7 @@ from websockets.exceptions import ConnectionClosed
 
 from .dispatch import DryRunOnly
 from .session import Session
+from .planner_policy import PlannerBlocked, PlannerPolicy
 
 
 # OpenSkyDiver.app sets this to "1" and holds the write end of our stdin. When the
@@ -55,8 +56,9 @@ def remove_dead_sockets(directory):
 
 
 class Hub:
-    def __init__(self, cfg):
+    def __init__(self, cfg, app_consent=None):
         self.cfg = cfg
+        self.planner_policy = PlannerPolicy(app_consent) if app_consent is not None else None
         self.sessions = set()
 
     async def websocket(self, ws):
@@ -77,7 +79,7 @@ class Hub:
         if ws.request.path != "/v1/session":
             await ws.close(1008, "expected /v1/session")
             return
-        s = Session(self.cfg, ws)
+        s = Session(self.cfg, ws, planner_policy=self.planner_policy)
         try:
             raw = await asyncio.wait_for(ws.recv(), 10)
             if not isinstance(raw, str):
@@ -92,6 +94,8 @@ class Hub:
             async for msg in ws:
                 try:
                     await s.receive(msg)
+                except PlannerBlocked as exc:
+                    await s.emit("error", code="planner_blocked", message=str(exc))
                 except DryRunOnly as exc:
                     s.log_fault("event", exc)
                     await s.emit("error", code="dry_run_only", message=str(exc))
@@ -143,8 +147,12 @@ class Hub:
 
 
 async def serve(host, port, cfg):
-    hub = Hub(cfg)
     watch_parent = os.environ.pop(EXIT_WITH_PARENT, "") == "1"  # pop: not for our own children
+    app_consent = os.environ.pop("SKYDRIFT_APP_PLANNER_CONSENT", None)
+    if app_consent is not None and (not watch_parent or not os.environ.get("SKYDRIFT_TOKEN")
+                                    or host not in {"127.0.0.1", "::1", "localhost"}):
+        raise ValueError("The app-managed planner requires a private loopback brain.")
+    hub = Hub(cfg, app_consent)
     async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None]) as server:
         actual_port = server.sockets[0].getsockname()[1] if server.sockets else port
         sock = socket_path(actual_port)

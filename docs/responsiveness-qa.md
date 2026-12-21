@@ -30,3 +30,7 @@ Use the repo's [latency benchmarks](latency.md) for repeatable samples. A captur
 
 
 For a shareable summary, run `python3 scripts/latency-report.py /path/to/s_SESSION.jsonl` on the Mac. It reads only the session file you choose and prints timing metadata, never transcripts, commands, model names, or payloads. It reports Mac speech timings, session-wide local/cloud action-model calls (first token separately from total when recorded), matched server dispatch/ACK delays, and same-task-ID terminal states separately. The upper-tail p95 appears only with at least 20 samples. An ACK is not an OS post or app redraw; the log cannot safely join a spoken request to its first action or completion. In the preview release, Model Logs can group tagged calls by task. For the optional local Nano and Kinglet services, see [Local decisions on Apple Silicon](local-mlx.md).
+
+### Required cloud planning
+
+Check typed and finalized spoken requests with a mocked provider and a synthetic, scoped frame. Exact commands and literal dictation should stay local. A blocked multi-step request should produce no desktop action. Verify that changing the recipient or revoking consent cancels active work, clears queued input, and requires approval before a new request. Use synthetic data and explicit authorization for any live provider test.

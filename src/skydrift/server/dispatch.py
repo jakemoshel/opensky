@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import uuid
+from contextlib import aclosing
 from dataclasses import dataclass, replace
 from io import BytesIO
 
@@ -16,6 +17,8 @@ from ..clock import ActionTiming
 from ..commands import MUTATING, POINTER, Command, format_command, parse_line, seen_size
 from ..diagram import excalidraw_clipboard
 from ..types import Frame
+from .planner_policy import PlannerBlocked
+from ..config import DEFAULT_BASE_URLS, split_spec
 from ..safety.request import ACTS_RE, about_this_page, return_may_run, shows_canvas, spoken_return
 from ..safety.gate import BARE_RETURN, HAS_NEWLINE, SafetyGate, Verdict, _norm_keys, is_browser_app, is_chat_or_mail_app, is_risky_label, is_sensitive_app, is_vague_label
 
@@ -661,12 +664,44 @@ class WireSink(Executor):
 
 
 class SessionBrain(Brain):
+    async def provider_stream(self, messages, images, operation, *, max_tokens=None):
+        session = self.executor.s
+        if policy := session.planner_policy:
+            policy.require(session.cfg, self.provider.name)
+            vendor, _ = split_spec(session.cfg.provider)
+            if vendor != "codex" and getattr(self.provider, "base_url", None) != DEFAULT_BASE_URLS[vendor]:
+                raise PlannerBlocked("Use the provider’s standard cloud endpoint.")
+            if operation != "plan" or self.executor.source_generation != session.generation or session.guard_tripped():
+                raise PlannerBlocked("Submit a new request to use the cloud planner.")
+            if (not session.target_app or not images or any(
+                not f.meta.get("region") or f.meta.get("windows") != 1 for f in images
+            )):
+                raise PlannerBlocked("Choose a target app with one visible window to share its view with the planner.")
+            before = session.ring.newest()
+            if before is None or session.clock.now() - before.t > 3 or not images[0].same_view(before):
+                raise PlannerBlocked("The target view changed. Submit the request again.")
+            field = await session.focused_field()
+            if field and (field.get("role") == "AXSecureTextField" or field.get("subrole") == "AXSecureTextField"):
+                raise PlannerBlocked("Move focus out of the secure field before using the cloud planner.")
+            if self.executor.source_generation != session.generation or session.guard_tripped():
+                raise PlannerBlocked("This request has stopped.")
+            latest = session.ring.newest()
+            if latest is None or session.clock.now() - latest.t > 3 or not before.same_view(latest):
+                raise PlannerBlocked("The target view changed. Submit the request again.")
+            policy.require(session.cfg, self.provider.name)
+        async with aclosing(super().provider_stream(messages, images, operation, max_tokens=max_tokens)) as stream:
+            async for chunk in stream:
+                yield chunk
+
+
     _failures = 0  # commands in a row that failed with one of RETRY_ERRORS
     _page_hint = ""
     _pages: tuple[str, ...] = ()
     _awaited_launch = None
 
     def _log(self, type_, **fields):
+        if self.executor.s.planner_policy is not None and type_ == "provider_error":
+            return
         if self._page_hint and isinstance(fields.get("context"), str):  # whole pages do not belong in the log
             fields["context"] = fields["context"].replace(self._page_hint, f"({len(self._page_hint)} characters of page text)")
         super()._log(type_, **fields)
@@ -754,7 +789,7 @@ class SessionBrain(Brain):
             hints.append(self._page_hint)
         if page:
             self._pages = (*self._pages, json.dumps(page[:OLD_PAGE_CHARS], ensure_ascii=False))[-OLD_PAGES:]
-        if turn == 1 or self.cfg.single_action_turn:
+        if turn == 1:
             if self.gate.request and about_this_page(self.gate.request) and shows_canvas(self.executor.s.last_ax_elements):
                 hints.append(CANVAS_HINT)
             hint = self.executor.s.format_ax_hints(

@@ -66,7 +66,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if state.voiceOnDisk { state.prepareVoice() }
         updateIcon()
 
-        if state.onboarded { state.connect() } else { show(.onboarding) }
+        if state.onboarded {
+            state.connect()
+            if !state.hasPlannerConsent {
+                state.onboardingStep = 1
+                show(.onboarding)
+            }
+        } else {
+            show(.onboarding)
+        }
     }
 
     /// Opened again from Finder or the Dock: a hidden menu-bar icon must not lock the user out.

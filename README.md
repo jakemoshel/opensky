@@ -4,7 +4,7 @@
 
 **Control your Mac with your voice.**
 
-Ask OpenSkyDiver to open an app, find a control, or mark where to click. On Apple Silicon, the local voice and screen models can prepare supported actions while you speak. You can add a cloud backup for requests that need it.
+Ask OpenSkyDiver to open an app, find a control, or mark where to click. On Apple Silicon, the local voice and screen models can prepare supported actions while you speak. General and multi-step requests require a verified cloud planner and your consent.
 
 [Install, update, or roll back](docs/install-update.md) · [Set up local models](docs/decision-models.md#kinglet-2b-on-apple-silicon) · [Preview releases](https://github.com/jakemoshel/opensky/releases)
 
@@ -38,7 +38,7 @@ For Phonon Nano, the Local Gate Model, and Kinglet vision, run `scripts/setup-lo
 ### First run
 
 1. Choose **Allow** beside each feature you want. Accessibility enables clicks and typing. Screen Recording enables visual guidance. Microphone is optional for speaking. Approve each request in macOS and reopen the app if asked.
-2. Download voice recognition if you want to speak. Keep the default Kinglet mode or choose a backup model in **Settings → Models**. If you enable a cloud backup, it can receive finalized requests and relevant screenshots.
+2. Download voice recognition if you want to speak. Choose a cloud planner in **Settings → Models**, connect your account or key, and review what the provider can receive.
 3. Open the menu bar panel and type **Open Calculator**. Try **Circle the black box** with a dark rectangle visible. Press **Esc twice** to stop an active task.
 
 Use **Permissions…** in the app menu to revisit setup. If access is missing, check **Settings → System** and run `make doctor`. [Agent instructions and troubleshooting](AGENTS.md)
@@ -50,18 +50,13 @@ To build the installer yourself, run `make dmg` (it needs uv). It writes `app/bu
 ```mermaid
 flowchart LR
     A["Speech or typed request"] --> B["Local routing"]
-    B --> C["Single prebuilt command"]
+    B --> C["Exact single command"]
     B --> V["Type exact words from a say request"]
     V --> S["Ask before sending the draft"]
     S --> I
-    B --> D["2–4 prebuilt workflow steps"]
-    D --> F["Verify order and the active app"]
-    D -.-> E["Pilot checks the next command ID when enabled"]
-    E -.-> F
     B --> G["Resolve a screen control"]
-    B --> H["Optional cloud planner"]
+    B --> H["Consented cloud planner for general and multi-step requests"]
     C --> I["Native safety gate"]
-    F --> I
     G --> I
     H --> I
     I --> J["Mac executes the verified command"]
@@ -69,9 +64,7 @@ flowchart LR
 
 Phonon transcribes speech locally and Engine checks readiness on supported partial requests. In a focused text field, “say …” types your words locally and asks “Should I send it?” A yes only presses Return in a supported chat app when the same field still contains that exact draft. A no leaves the draft in place. Exact shortcuts can run through the native command list directly. Nano ranks Accessibility labels and Kinglet resolves visible controls when the text route cannot. Parachute is a separate post-trained screen-decision checkpoint.
 
-For supported multi-step requests, OpenSkyDiver compiles the same prebuilt Mac commands and runs them in order. It verifies the active app and waits for each result before advancing. Pilot is a text-only local model that can check each step using command IDs and bounded accessibility labels over loopback; it cannot see screenshots. Local models are enabled by default, while the cloud planner starts off. Requests outside the local paths can use a configured cloud planner.
-
-[Local workflow and Pilot setup](docs/local-workflow-planner.md)
+For screen-based cloud planning, select a target app with one visible window. The brain sends the submitted text or finalized transcript and the scoped view for that request. [Cloud planner setup](docs/cloud-planner.md)
 
 ## Speed
 
@@ -88,7 +81,7 @@ Phonon Nano transcribes speech locally. In **Hands-free**, a pause submits the r
 
 ## Run offline
 
-OpenSkyDiver starts in **Kinglet** mode. Set up Phonon Nano and the local Kinglet server using the [local model setup](docs/decision-models.md#kinglet-2b-on-apple-silicon). The Local Gate Model decides when a supported request is ready, Kinglet handles bounded screen decisions, and built-in rules check actions. An optional cloud backup can handle finalized requests that need more than the local actions can do.
+Exact single commands, literal dictation, and bounded screen targeting can run offline. Set up local speech and Kinglet using the [local model guide](docs/decision-models.md#kinglet-2b-on-apple-silicon).
 
 ## Use the plan you have
 
@@ -99,7 +92,6 @@ OpenSkyDiver starts in **Kinglet** mode. Set up Phonon Nano and the local Kingle
 | Claude Max, Ultra, or Team | Your monthly API credits, with an API key |
 | Google Antigravity | The Antigravity CLI uses Skydrift as its tool. One command |
 | An API key | OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, or Vercel AI Gateway |
-| Kinglet | Supported local actions without a cloud backup |
 
 To connect your own agent, run its line from this folder:
 

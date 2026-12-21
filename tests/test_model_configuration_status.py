@@ -33,7 +33,7 @@ def test_unconfigured_and_partial_services_are_distinct(monkeypatch):
     monkeypatch.delenv("SKYDRIFT_OPENROUTER_BASE_URL", raising=False)
     config = Config()
     assert describe_model_configuration(config) == {
-        "planner": "not_configured", "workflow": "not_configured", "text_decider": "loopback",
+        "planner": "not_configured", "text_decider": "loopback",
         "timing": "not_configured", "vision": "not_configured",
     }
     config.vision_decider = "systemone:http://127.0.0.1:8001?images=0&model=private"
@@ -99,7 +99,7 @@ def test_created_payload_adds_only_safe_labels_without_probing(monkeypatch):
             assert packet["provider"] == config.provider and packet["speech_previews"] is True
             config_status = packet["model_configuration"]
             assert config_status == {
-                "planner": "non_loopback", "workflow": "not_configured", "text_decider": "built_in",
+                "planner": "non_loopback", "text_decider": "built_in",
                 "timing": "loopback", "vision": "loopback",
             }
             assert "private" not in json.dumps(config_status) and "secret" not in json.dumps(config_status)

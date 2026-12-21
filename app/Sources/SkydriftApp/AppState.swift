@@ -46,20 +46,8 @@ final class AppState: ObservableObject {
             if !phononEnabled { turnOff() }
         }
     }
-    @Published var localWorkflowEnabled: Bool {
-        didSet {
-            guard localWorkflowEnabled != oldValue else { return }
-            defaults.set(localWorkflowEnabled, forKey: "localWorkflowEnabled")
-            applyModelPreference()
-        }
-    }
-    @Published var cloudFirst: Bool {
-        didSet {
-            guard cloudFirst != oldValue else { return }
-            defaults.set(cloudFirst, forKey: "cloudFirst")
-            applyModelPreference()
-        }
-    }
+    @Published var plannerStatus: String?
+    @Published private(set) var plannerConsent: String?
     @Published var brainID: String { didSet { defaults.set(brainID, forKey: "backupActionModel") } }
     /// The model picked for each brain; a missing one means the default.
     @Published var models: [String: String] { didSet { defaults.set(models, forKey: "models") } }
@@ -186,9 +174,13 @@ final class AppState: ObservableObject {
         kingletEnabled = defaults.object(forKey: "kingletEnabled") as? Bool ?? true
         engineEnabled = defaults.object(forKey: "engineEnabled") as? Bool ?? true
         phononEnabled = defaults.object(forKey: "phononEnabled") as? Bool ?? true
-        localWorkflowEnabled = defaults.object(forKey: "localWorkflowEnabled") as? Bool ?? true
-        cloudFirst = defaults.object(forKey: "cloudFirst") as? Bool ?? false
-        brainID = BrainCatalog.choice(id: defaults.string(forKey: "backupActionModel")).id
+        if defaults.integer(forKey: "plannerMigration") < 1 {
+            defaults.removeObject(forKey: "localWorkflowEnabled")
+            defaults.removeObject(forKey: "cloudFirst")
+            defaults.set(1, forKey: "plannerMigration")
+        }
+        plannerConsent = defaults.string(forKey: "plannerConsentV1")
+        brainID = BrainCatalog.planners.first { $0.id == defaults.string(forKey: "backupActionModel") }?.id ?? ""
         models = defaults.dictionary(forKey: "models") as? [String: String] ?? [:]
         brainURL = defaults.string(forKey: "brainURL") ?? Skydrift.defaultBrainURL
         autoStartBrain = defaults.object(forKey: "autoStartBrain") as? Bool ?? true
@@ -263,9 +255,54 @@ final class AppState: ObservableObject {
         return first
     }
 
-    var providerSpec: String {
-        guard missingKey == nil else { return BrainCatalog.local.spec(model: "") }
+    var selectedPlanner: String? {
+        guard BrainCatalog.planners.contains(brainChoice) else { return nil }
         return brainChoice.spec(model: model(for: brainChoice))
+    }
+
+    var hasPlannerConsent: Bool {
+        guard let selectedPlanner else { return false }
+        return plannerConsent == selectedPlanner
+    }
+
+    var providerSpec: String {
+        guard hasPlannerConsent, missingKey == nil else { return "none:" }
+        return selectedPlanner ?? "none:"
+    }
+
+    var plannerReady: Bool { status == .connected && hasPlannerConsent && plannerStatus == "ready" }
+
+    var plannerStatusText: String {
+        if !modelPreferenceScope.appliesNow { return "An app-managed brain is required." }
+        if selectedPlanner == nil { return "Choose a cloud planner." }
+        if !hasPlannerConsent { return "Accept the disclosure to continue." }
+        if let missingKey { return missingKey }
+        if status == .connecting { return "Connecting…" }
+        if let missingChatGPTSetup { return missingChatGPTSetup }
+        switch plannerStatus {
+        case "ready": return "Ready"
+        case "checking": return "Checking the provider…"
+        case "authentication_failed": return "Credentials rejected. Reconnect your account or update the key."
+        case "model_unavailable": return "Model unavailable. Choose a model your account can use."
+        case "rate_limited": return "Provider limit reached. Check your quota before retrying."
+        case "offline": return "Could not reach the provider. Check your connection and retry."
+        case "timeout": return "Provider timed out. Retry when ready."
+        case "provider_unavailable": return "Provider unavailable. Retry when ready."
+        case "malformed_output": return "The provider returned an unexpected response. Check the model and retry."
+        case "endpoint_unsupported": return "Use the provider’s standard endpoint."
+        case "verification_required":
+            return brainChoice == BrainCatalog.chatGPT
+                ? "Verify your account and model."
+                : "API key saved. Credential and model verification is pending."
+        default: return brainNote ?? "Cloud planner setup required."
+        }
+    }
+
+    func setPlannerConsent(_ accepted: Bool) {
+        guard !accepted || selectedPlanner != nil else { return }
+        plannerConsent = accepted ? selectedPlanner : nil
+        defaults.set(plannerConsent, forKey: "plannerConsentV1")
+        applyModelPreference()
     }
 
     /// Credential notices for the planner this app manages. A separate brain
@@ -287,9 +324,8 @@ final class AppState: ObservableObject {
     func brainEnvironment() -> [String: String] {
         let accounts = [brainChoice.keyAccount, decider.keyAccount, Self.liveKey].compactMap { $0 }
         var out = [DecisionModel.variable: decider.spec(server: deciderServer),
-                   "SKYDRIFT_CLOUD_FIRST": cloudFirst ? "1" : "0",
+                   "SKYDRIFT_APP_PLANNER_CONSENT": hasPlannerConsent ? (plannerConsent ?? "") : "",
                    "SKYDRIFT_ENGINE_ENABLED": engineEnabled ? "1" : "0",
-                   "SKYDRIFT_PILOT_URL": localWorkflowEnabled ? "http://127.0.0.1:18045" : "",
                    "SKYDRIFT_KINGLET_ENABLED": kingletEnabled ? "1" : "0",
                    "SKYDRIFT_LOG_SESSIONS": "1", "SKYDRIFT_RUNS_DIR": AppLog.folder.path]
         for account in accounts { out[account] = KeychainStore.read(account: account) }
@@ -315,7 +351,7 @@ final class AppState: ObservableObject {
     func select(brain: BrainChoice) {
         guard brain.id != brainID else { return }
         brainID = brain.id
-        applyModelPreference()
+        setPlannerConsent(false)
     }
 
     /// An empty name goes back to the default.
@@ -323,7 +359,7 @@ final class AppState: ObservableObject {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard name != model(for: brain) else { return }
         models[brain.id] = name.isEmpty || name == brain.defaultModel && brain != BrainCatalog.chatGPT ? nil : name
-        if brain == brainChoice { applyModelPreference() }
+        if brain == brainChoice { setPlannerConsent(false) }
     }
 
     var modelPreferenceScope: BrainLaunch.ModelPreferenceScope {
@@ -331,7 +367,7 @@ final class AppState: ObservableObject {
     }
 
     private func applyModelPreference() {
-        if modelPreferenceScope.appliesNow { restartBrain() }
+        if modelPreferenceScope.appliesNow, !isSample { restartBrain() }
     }
 
     /// Start the installed local decision model when the brain will ask it, and

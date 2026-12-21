@@ -11,6 +11,7 @@ public struct SessionConfig {
     public var targetApp: String?
     public var capture = CaptureOptions()
     public var captureEnabled = true
+    public var requiresAppPlannerPolicy = false
     /// true approves every question unseen: the user turned approvals off.
     /// Otherwise the overlay asks, and without one (skydrift-client) this answers.
     public var autoConfirm: Bool? = nil
@@ -285,6 +286,11 @@ public final class ClientSession {
         }
         connection.send(Envelope(type: EventType.sessionCreate, ts: clock.now(), data: data))
         events.log("connected to brain, mode \(config.mode.rawValue)")
+        if config.requiresAppPlannerPolicy { return }
+        startSessionMedia()
+    }
+
+    private func startSessionMedia() {
         if config.captureEnabled { startCapture() }
         stateTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.publishState() }
     }
@@ -456,6 +462,7 @@ public final class ClientSession {
     // MARK: - Outgoing
 
     func send<T: Encodable>(_ type: String, _ payload: T) {
+        guard !config.requiresAppPlannerPolicy || sessionID != nil else { return }
         guard let data = try? JSONValue.from(payload) else { return }
         connection.send(Envelope(type: type, session: sessionID, ts: clock.now(), data: data))
     }
@@ -501,6 +508,7 @@ public final class ClientSession {
     }
 
     public func sendAudio(_ chunk: Data, seq: UInt32) {
+        guard !config.requiresAppPlannerPolicy || (sessionID != nil && live != nil) else { return }
         connection.send(media: MediaFrame(kind: .pcm16, ts: clock.now(), seq: seq, payload: chunk))
     }
 
@@ -614,6 +622,7 @@ public final class ClientSession {
     }
 
     func publishState(force: Bool = false) {
+        guard !config.requiresAppPlannerPolicy || sessionID != nil else { return }
         let front = Apps.frontmost
         let p = Displays.pointer
         guard force || !busy else { return }
@@ -651,10 +660,19 @@ public final class ClientSession {
     // MARK: - Incoming
 
     func handle(_ env: Envelope) {
+        guard !config.requiresAppPlannerPolicy || sessionID != nil || env.type == EventType.sessionCreated else { return }
         switch env.type {
         case EventType.sessionCreated:
             if let c = try? env.payload(SessionCreated.self) {
+                if config.requiresAppPlannerPolicy {
+                    guard c.app_planner_policy == 1 else {
+                        events.disconnected("This brain cannot enforce required cloud planning. Update the app-managed brain.")
+                        return
+                    }
+                    guard sessionID == nil else { return }
+                }
                 sessionID = c.session
+                if config.requiresAppPlannerPolicy { startSessionMedia() }
                 supportsSpeechPreviews = c.speech_previews == true
                 supportsSpeechGate = c.speech_gate == true
                 supportsWakeShortcutPreview = c.wake_shortcut_preview == true
@@ -746,7 +764,7 @@ public final class ClientSession {
                 if a.who == "user", a.active, !busy { overlay?.model.set(state: .listening) }
                 events.liveActivity(a)
             }
-        case EventType.authChatGPTStatus, EventType.authChatGPTLogin:
+        case EventType.authChatGPTStatus, EventType.authChatGPTLogin, "planner.verify":
             events.auth(env.type, env.data)
         case EventType.clockReport:
             if let c = try? env.payload(ClockReport.self) { events.clock(c) }

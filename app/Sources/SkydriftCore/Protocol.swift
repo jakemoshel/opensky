@@ -459,6 +459,8 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     public var held_shortcut_preview: Bool?
     public var stop_barrier: Bool?
     public var voice_correction_shortcut: Bool?
+    public var app_planner_policy: Int?
+    public var planner_status: String?
     public var model_configuration: JSONValue?
 
     public var modelConfiguration: ModelRoutingConfiguration? {
@@ -483,7 +485,6 @@ public struct ModelRoutingConfiguration: Equatable, Sendable {
     }
 
     public let planner: Status
-    public let workflow: Status
     public let textDecider: Status
     public let timing: Status
     public let vision: Status
@@ -494,7 +495,6 @@ public struct ModelRoutingConfiguration: Equatable, Sendable {
             return Status(rawValue: raw) ?? .unknown
         }
         planner = status("planner")
-        workflow = status("workflow")
         textDecider = status("text_decider")
         timing = status("timing")
         vision = status("vision")

@@ -219,14 +219,11 @@ private struct VoicePane: View {
 
 private struct ModelsPane: View {
     @ObservedObject var state: AppState
-    @State private var model = ""
     @State private var kingletHealth: DecisionHealth?
-    @State private var pilotHealth: DecisionHealth?
     private static let defaultKingletServer = "http://127.0.0.1:8001"
 
     @State private var install: BrainLaunch.Install?
 
-    private var usesChatGPT: Bool { state.brainChoice == BrainCatalog.chatGPT }
 
     private var brainScopeNote: String? {
         switch state.modelPreferenceScope {
@@ -241,6 +238,7 @@ private struct ModelsPane: View {
         if let brainScopeNote {
             Text(brainScopeNote).font(Sky.small).foregroundStyle(Sky.ink2)
         }
+        Card { PlannerSetup(state: state) }
         Card {
             SettingRow(title: "Parachute", note: "Finds the control you mean on screen using a local model server.") {
                 Toggle("Parachute", isOn: $state.kingletEnabled)
@@ -284,66 +282,6 @@ private struct ModelsPane: View {
             }
         }
         .task(id: state.kingletEnabled) { await watchKinglet() }
-        Card {
-            SettingRow(title: "Pilot", note: "Plans tasks on this Mac using the current screen. Requires the local vision server on port 18045.") {
-                Toggle("Pilot", isOn: $state.localWorkflowEnabled)
-                    .toggleStyle(.switch).controlSize(.small).labelsHidden()
-                    .disabled(!state.modelPreferenceScope.appliesNow)
-            }
-            if let workflow = state.modelConfiguration?.workflow {
-                Hairline()
-                SettingRow(title: "Connected Pilot", note: "Configuration reported by the connected brain. Local readiness is checked only for the app-managed brain.") {
-                    Text(pilotStatus(workflow)).foregroundStyle(Sky.ink2)
-                }
-            }
-            Hairline()
-            SettingRow(title: "Cloud planner", note: "Plans tasks beyond local actions. The provider can receive requests and screenshots.") {
-                SkyMenu("Cloud planner", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) }),
-                        options: BrainCatalog.all.map { ($0.id, $0 == BrainCatalog.local ? "Off" : $0.name) })
-            }
-            if state.brainChoice != BrainCatalog.local, !state.brainChoice.scripted {
-                Hairline()
-                SettingRow(title: "Use cloud", note: state.cloudFirst
-                           ? "The cloud plans submitted requests. Dictation and exact voice shortcuts stay local."
-                           : "The cloud plans only when local actions can’t handle the request.") {
-                    SkyMenu("Use cloud", selection: $state.cloudFirst, options: [(false, "As backup"), (true, "By default")])
-                }
-            }
-            if usesChatGPT {
-                Hairline()
-                ChatGPTSetup(state: state)
-                if let models = state.account?.models, !models.isEmpty {
-                    Hairline()
-                    SettingRow(title: "Model") {
-                        SkyMenu("Model", selection: Binding(get: { state.model(for: state.brainChoice) }, set: { state.pick(model: $0, for: state.brainChoice) }),
-                                options: models.map { ($0, $0) })
-                    }
-                }
-            } else if state.brainChoice != BrainCatalog.local {
-                Hairline()
-                if !state.brainChoice.scripted {
-                    SettingRow(title: "Model") {
-                        TextField("Model", text: $model, prompt: Text(state.brainChoice.defaultModel))
-                            .onSubmit { state.pick(model: model, for: state.brainChoice) }
-                            .skyField()
-                            .frame(width: 220)
-                    }
-                    Hairline()
-                }
-                BrainSetup(state: state, brain: state.brainChoice)
-                if state.brainChoice.id == "ollama" {
-                    Text("The model list comes from Ollama on this Mac. A separate brain can use a different endpoint.")
-                        .font(Sky.small).foregroundStyle(Sky.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        .onAppear {
-            load()
-            if !state.isSample { install = BrainProcess.readInstall() }
-        }
-        .onChange(of: state.brainID) { _, _ in load() }
-        .task(id: state.localWorkflowEnabled) { await watchPilot() }
         if state.brainID != "gemini" {
             Card {
                 RowLabel(title: "Live video key", note: "Live video uses Gemini separately from your planner choice.")
@@ -387,34 +325,7 @@ private struct ModelsPane: View {
         }
     }
 
-    private func pilotStatus(_ configuration: ModelRoutingConfiguration.Status) -> String {
-        switch configuration {
-        case .notConfigured: return "Off"
-        case .loopback:
-            guard state.modelPreferenceScope.appliesNow else { return "Configured on brain host" }
-            switch pilotHealth {
-            case .running: return "Server responding"
-            case .starting: return "Loading model"
-            case .notRunning: return "Server not running"
-            case .unknown: return "Readiness unavailable"
-            case nil: return "Checking readiness"
-            }
-        default: return "Configuration unavailable"
-        }
-    }
 
-    private func watchPilot() async {
-        pilotHealth = nil
-        guard state.localWorkflowEnabled, !state.isSample, state.modelPreferenceScope.appliesNow else { return }
-        while !Task.isCancelled {
-            let health = await DecisionHealth.check("http://127.0.0.1:18045", requiresLoadedModel: true)
-            guard !Task.isCancelled else { return }
-            pilotHealth = health
-            try? await Task.sleep(for: .seconds(2))
-        }
-    }
-
-    private func load() { model = state.model(for: state.brainChoice) }
 }
 
 private struct OverlayPane: View {

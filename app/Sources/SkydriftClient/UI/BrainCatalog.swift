@@ -45,6 +45,8 @@ public enum BrainCatalog {
         choice("fake", name: "Demo"),
     ]
 
+    public static let planners = [chatGPT] + others.filter { !$0.scripted }
+
     public static let all = [local, chatGPT] + others.filter { $0 != local }
 
     public static func choice(id: String?) -> BrainChoice {

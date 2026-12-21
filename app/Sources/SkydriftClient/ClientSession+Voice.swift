@@ -328,7 +328,7 @@ extension ClientSession {
         if holdTranscriptIfStopping(text, context) { return true }
         voiceInterruptedRun = false
         voicePreviewDispatched = false
-        guard connection.isOpen else { return false }
+        guard connection.isOpen, !config.requiresAppPlannerPolicy || sessionID != nil else { return false }
         resumeInput()
         send(EventType.inputTextFinal, working ? payloadWhileWorking(text, context: context, ax: ax)
             : finalPayload(text, context: context, ax: ax))
@@ -362,6 +362,8 @@ extension ClientSession {
     }
 
     // MARK: - ChatGPT sign-in (the answers arrive in `events.auth`)
+
+    public func verifyCloudPlanner() { send("planner.verify", [String: String]()) }
 
     public func requestChatGPTStatus() { send(EventType.authChatGPTStatus, [String: String]()) }
     public func startChatGPTLogin() { send(EventType.authChatGPTLogin, [String: String]()) }

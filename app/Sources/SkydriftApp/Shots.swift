@@ -99,7 +99,12 @@ enum Shots {
             return bare(VStack(spacing: Sky.Space.l) { ForEach(OverlayColor.allCases) { CalloutSample(color: $0) } }
                 .padding(Sky.Space.xl).background(Sky.panel))
         case "settings-voice": state.settingsPane = .voice
-        case "settings-models": state.settingsPane = .models
+        case "settings-models":
+            state.settingsPane = .models
+            state.select(brain: BrainCatalog.chatGPT)
+            state.setPlannerConsent(true)
+            state.status = .connected
+            state.plannerStatus = "ready"
         case "settings-keys":
             (state.settingsPane, state.brainID, state.savedKeys) = (.models, "deepseek", [])
         case "settings-overlay": state.settingsPane = .overlay

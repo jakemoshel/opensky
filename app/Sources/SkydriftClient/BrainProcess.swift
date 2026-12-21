@@ -139,7 +139,7 @@ public final class BrainProcess {
         p.executableURL = URL(fileURLWithPath: cmd.executable)
         p.arguments = cmd.arguments
         var env = Self.childEnvironment(python: cmd.executable)
-        for (k, v) in keys where !v.isEmpty { env[k] = v }
+        for (k, v) in keys where !v.isEmpty || k == "SKYDRIFT_APP_PLANNER_CONSENT" { env[k] = v }
         env["PYTHONUNBUFFERED"] = "1"
         let token = BrainLaunch.newToken()
         env[BrainLaunch.tokenVariable] = token

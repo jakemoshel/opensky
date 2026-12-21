@@ -11,8 +11,7 @@ extension AppState {
         let mine = connection
         status = .connecting
         guard autoStartBrain, BrainLaunch.localEndpoint(brainURL) != nil else {
-            brainNote = nil
-            openSession()
+            lostConnection("Use the app-managed brain for private local setup.")
             return
         }
         brainNote = brain.running ? nil : "Starting the brain"
@@ -24,8 +23,7 @@ extension AppState {
                 self.openSession()
             case .alreadyRunning:
                 self.reusedExistingBrain = true
-                self.brainNote = "Using a brain already running outside OpenSkyDiver."
-                self.openSession()
+                self.lostConnection("A separate brain is listening at this address. Choose the app-managed brain.")
             case .failed(let why): self.lostConnection(why)
             }
         }
@@ -63,6 +61,8 @@ extension AppState {
         session = nil
         reusedExistingBrain = false
         modelConfiguration = nil
+        plannerStatus = nil
+        pendingText = []
         signingIn = false  // the answer would come to the closed session
         liveStatus = live ? "Connecting" : nil
         syncPill()
@@ -80,6 +80,7 @@ extension AppState {
 
     private func sessionConfig() -> SessionConfig {
         var cfg = SessionConfig()
+        cfg.requiresAppPlannerPolicy = true
         if let ours = brain.connection(for: brainURL) {
             cfg.brainURL = ours.url
             cfg.brainToken = ours.token
@@ -154,9 +155,7 @@ extension AppState {
     private func connected(_ payload: SessionCreated) {
         modelConfiguration = payload.modelConfiguration
         status = .connected
-        let queued = pendingText
-        pendingText = []
-        queued.forEach { session?.sendText($0) }
+        plannerStatus = payload.planner_status
         if live { session?.startLive(provider: LiveProviders.appDefault) }
         refreshAccount()
         syncPill()
@@ -179,7 +178,7 @@ extension AppState {
 
     /// Sent once the session is up (the brain may take a few seconds to start).
     func send(later text: String) {
-        pendingText.append(text)
+        overlay.model.showError("Try again when the brain is connected.")
         if status != .connecting { connect() }
     }
 
@@ -196,7 +195,7 @@ extension AppState {
 
     /// Ask for the sign-in and the allowance, when a ChatGPT surface needs them.
     func refreshAccount() {
-        guard status == .connected, brainChoice == BrainCatalog.chatGPT || !onboarded else { return }
+        guard status == .connected, brainChoice == BrainCatalog.chatGPT else { return }
         session?.requestChatGPTStatus()
     }
 
@@ -212,6 +211,10 @@ extension AppState {
     }
 
     private func authAnswer(_ type: String, _ data: JSONValue) {
+        if type == "planner.verify" {
+            plannerStatus = data["planner_status"]?.string
+            return
+        }
         guard type == EventType.authChatGPTStatus else {
             signingIn = false
             signInError = data["ok"]?.bool == true ? nil : data["error"]?.string ?? "ChatGPT sign-in did not finish."
@@ -220,6 +223,7 @@ extension AppState {
         }
         let spec = providerSpec
         account = ChatGPTAccount(status: data)
+        if let readiness = data["planner_status"]?.string { plannerStatus = readiness }
         // This account does not offer the default model: start with one it has.
         if brainChoice == BrainCatalog.chatGPT, providerSpec != spec, brain.running, brain.spec != providerSpec { restartBrain() }
     }

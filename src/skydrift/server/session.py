@@ -52,8 +52,7 @@ from ..safety.request import is_ai_chat_app, message_for_here, shows_canvas
 from ..tasks import TaskStore
 from ..types import Frame
 from ..telemetry import model_call, request_number
-from ..providers.pilot import PilotProvider
-from ..workflow import compile_workflow, workflow_endpoint
+from .planner_policy import PlannerBlocked, PlannerPolicy, failure_status, standard_codex_setup
 from .dispatch import (
     APP_NOT_INSTALLED,
     MISSED_CLICK,
@@ -325,6 +324,11 @@ def is_stop_phrase(text: str) -> bool:
 
 
 LOGS_KEPT = 50  # session logs; older ones are deleted
+_SEQUENCE = re.compile(
+    r"\bthen\b|[;\n]|\band\s+(?:open|click|type|press|scroll|select|copy|paste|close|send|go|switch)\b",
+    re.I,
+)
+_QUOTED = re.compile(r'"(?:\\.|[^"\\])*"')
 SECURE_ROLE = "AXSecureTextField"
 # What the app is told, as it appears in the session log. Sign-in answers and
 # screen data are left out.
@@ -340,10 +344,12 @@ LOGGED_EVENTS = {
 
 
 class Session:
-    def __init__(self, cfg, ws=None):
+    def __init__(self, cfg, ws=None, *, planner_policy: PlannerPolicy | None = None):
         self.ws = ws
         self.local = ws is None
         self.cfg = cfg
+        self.planner_policy = planner_policy
+        self._planner_check_task = None
         self.id = "s_" + uuid.uuid4().hex
         self.clock = SessionClock()
         self.ring = FrameRing(cfg.ring_size)
@@ -434,7 +440,7 @@ class Session:
         self._shortcut_probe: asyncio.Task | None = None
         self._shortcut_pending_clause: str | None = None
         self._published_tasks: dict[int, tuple[str, str, tuple[str, ...], bool]] = {}
-        if getattr(cfg, "log_sessions", False):
+        if self.planner_policy is None and getattr(cfg, "log_sessions", False):
             from ..telemetry import Telemetry
 
             self.telemetry = Telemetry(cfg.runs_dir, self.clock, session_id=self.id, keep=LOGS_KEPT)
@@ -447,16 +453,25 @@ class Session:
     def log_fault(self, where: str, exc: BaseException) -> None:
         """An error the app only hears about in general words."""
         frames = traceback.extract_tb(exc.__traceback__)[-3:]
-        self.log("fault", where=where, error=f"{type(exc).__name__}: {exc}"[:500],
+        self.log("fault", where=where, error=(type(exc).__name__ if self.planner_policy is not None else f"{type(exc).__name__}: {exc}"[:500]),
                  at_code=[f"{f.filename.rsplit('/', 1)[-1]}:{f.lineno} {f.name}" for f in frames])
 
     def decider(self):
-        d = get_decider(self.cfg.decider, self.cfg)
+        d = get_decider(self._decision_spec(), self.cfg)
         return LoggedDecider(d, self.log) if self.telemetry else d
+
+    def _decision_spec(self, override=None):
+        spec = override or self.cfg.decider
+        if self.planner_policy is None:
+            return spec
+        vendor, url = split_spec(spec)
+        if vendor in {"systemone", "opendecider"} and is_loopback(url or self.cfg.base_url("systemone")):
+            return spec
+        return "local"
 
     @property
     def cloud_first(self) -> bool:
-        return self.cfg.cloud_first and split_spec(self.cfg.provider)[0] != "none" and not scripted(self.cfg.provider)
+        return self.planner_policy is None and self.cfg.cloud_first and split_spec(self.cfg.provider)[0] != "none" and not scripted(self.cfg.provider)
 
     def vision_decider(self):
         kind, url = split_spec(self.cfg.vision_decider)
@@ -605,6 +620,8 @@ class Session:
             wake_shortcut_preview=True,
             held_shortcut_preview=True,
             model_configuration=describe_model_configuration(self.cfg),
+            **({"app_planner_policy": 1, "planner_status": self.planner_policy.status(self.cfg)}
+               if self.planner_policy is not None else {}),
             **({"paired_frame_meta": True} if self.paired_frame_meta else {}),
             **({"stop_barrier": True, "voice_correction_shortcut": True} if self.stop_barrier_enabled else {}),
         )
@@ -634,7 +651,7 @@ class Session:
 
     def _maybe_prewarm_codex(self):
         """Start Codex app-server + warm ephemeral thread in background on WS connect."""
-        if self.local:
+        if self.local or self.planner_policy is not None:
             return
         vendor = (self.cfg.provider or "").partition(":")[0].strip().lower()
         if vendor != "codex":
@@ -669,6 +686,8 @@ class Session:
             self.live.feed_audio(payload)
             return
         if kind == 2:
+            if self.planner_policy is not None:
+                return
             if len(payload) % 2 or len(self.audio) + len(payload) > 24000 * 2 * 120:
                 self.audio.clear()
                 raise ValueError("invalid or oversized PCM16")
@@ -821,6 +840,8 @@ class Session:
         return self.frame_guard is not None and bool(self.frame_guard.tripped)
 
     async def listen(self, pcm, source_generation=None):
+        if self.planner_policy is not None:
+            return
         if source_generation is None:
             source_generation = self.generation
         try:
@@ -972,8 +993,13 @@ class Session:
                     self._hear(d)
             case "input.barge_in":
                 await self._barge_in(d)
-            case "auth.chatgpt.status" | "auth.chatgpt.login":
+            case "auth.chatgpt.status" | "auth.chatgpt.login" | "planner.verify":
+                checking = event["type"] == "planner.verify"
+                if checking and self._planner_check_task and not self._planner_check_task.done():
+                    return
                 task = asyncio.create_task(self._handle_auth_event(event["type"], d))
+                if checking:
+                    self._planner_check_task = task
                 self._auth_tasks.add(task)
                 task.add_done_callback(self._auth_tasks.discard)
             case "client.state":
@@ -1195,14 +1221,14 @@ class Session:
     def brain(self, provider=None, decider=None, planning=False, *, selected_text: str = ""):
         """planning=True: the provider writes the lines (a task), not the owner (`act`)."""
         cfg = self.cfg
-        decision = get_decider(decider or cfg.decider, cfg)
+        if planning and self.planner_policy is not None:
+            self.planner_policy.require(cfg, provider)
+        decision = get_decider(self._decision_spec(decider), cfg)
         checked = LoggedDecider(decision, self.log) if self.telemetry else decision  # the loop logs its own questions
         sink = WireSink(self, scripted=planning and scripted(provider or cfg.provider))
         sink.held = held_from_names(self.state.get("held", []))
-        pilot_url = workflow_endpoint(cfg.pilot_url) if planning and provider is None and not self.cloud_first else ""
-        planner = PilotProvider(pilot_url) if pilot_url else get_provider(provider or cfg.provider, cfg)
         b = SessionBrain(
-            provider=planner,
+            provider=get_provider(provider or cfg.provider, cfg),
             decider=self.vision_decider() or decision,
             ring=self.ring,
             executor=sink,
@@ -1218,22 +1244,22 @@ class Session:
                 max_turns=cfg.max_turns,
                 max_seconds=cfg.max_seconds,
                 max_tokens=cfg.max_tokens,
-                frames_per_turn=1 if pilot_url else cfg.frames_per_turn,
-                single_action_turn=bool(pilot_url),
-                early_done_threshold=None if pilot_url else BrainConfig.early_done_threshold,
+                frames_per_turn=1 if self.planner_policy is not None else cfg.frames_per_turn,
+                prewarm=self.planner_policy is None,
+                include_task_history=self.planner_policy is None,
                 app_response_timeout_s=cfg.app_response_timeout_s,
                 coordinate_space=cfg.coordinate_space,
             ),
         )
-        if self.state:
+        if self.state and self.planner_policy is None:
             custom = self.state.get("custom_instructions")
             rest = {k: v for k, v in self.state.items() if k not in {"custom_instructions", "custom_words"}}
             if rest:
                 b.hints.append("Client state (untrusted): " + json.dumps(rest)[:1024])
             if isinstance(custom, str) and custom.strip():
                 b.hints.append("User custom instructions: " + custom.strip()[:1000])
-        for inst in self.fastpath.preference_instructions():
-            b.hints.append(inst)
+        if self.planner_policy is None:
+            b.hints.extend(self.fastpath.preference_instructions())
         return b
 
     def idle(self):
@@ -1244,7 +1270,9 @@ class Session:
         self, text, mode=None, provider=None, decider=None, key=None, *, selected_text: str = "",
         said: bool = False, speech_app_pid: int | None = None, retire_voice_stream: bool = False,
     ):
-        """said=True: `text` is what the user said or typed, so it counts as their consent."""
+        """Start a submitted task. Command intent and cloud disclosure are separate checks."""
+        if self.planner_policy is not None and (not said or key is not None):
+            raise PlannerBlocked("Submit a fresh typed or spoken request. Previously run actions are not replayed.")
         self.idle()
         if not text.strip():
             raise ValueError("empty task")
@@ -1267,15 +1295,15 @@ class Session:
             self._restore_to = previous
         b.gate.request = text if said else ""
         if (
-            retire_voice_stream and self.stop_barrier_enabled and self.live is None
+            self.planner_policy is None and retire_voice_stream and self.stop_barrier_enabled and self.live is None
             and not scripted(provider or self.cfg.provider)
         ):
             b.planner_stream_retirement = self._voice_stream_retirement
-        if speech_app_pid is not None and not isinstance(b.provider, PilotProvider):
+        if speech_app_pid is not None and self.planner_policy is None:
             b.prepared_speech = self._take_speech_plan(text, speech_app_pid, selected_text)
         self._typed_into = None
         self._clear_asked()
-        if history := self.recent_exchanges_hint():
+        if (history := self.recent_exchanges_hint()) and self.planner_policy is None:
             b.hints.append(history)
         exchange = Exchange(
             t=self.clock.now(),
@@ -1371,6 +1399,8 @@ class Session:
 
     async def _plan(self, b, t, exchange=None):
         try:
+            if self.planner_policy is not None:
+                self.planner_policy.require(self.cfg, b.provider.name)
             await self.publish_tasks()
             await self.label("Thinking")
             async with asyncio.timeout(self.cfg.max_seconds):
@@ -1380,7 +1410,8 @@ class Session:
                     # Feedback reaches the next turn only; a hint would stay after the switch.
                     b.feedback.append("The screenshot may still show another display.")
                 result = None
-                if display_ready and not self.cloud_first and (target := self.fastpath.extract_circle_target(t.title)) is not None:
+                if (self.planner_policy is None and display_ready and not self.cloud_first
+                        and (target := self.fastpath.extract_circle_target(t.title)) is not None):
                     generation = self.generation
                     snapshot = await self._fetch_ax_snapshot()
                     result = await self._circle_named_control(target, snapshot, generation, t.title)
@@ -1399,8 +1430,15 @@ class Session:
                     code=result.status,
                     message=reason or "Task ended without verification",
                 )
+        except PlannerBlocked as exc:
+            self.stopped.add(t.id)
+            await self.emit("error", code="planner_blocked", message=str(exc))
         except Exception as exc:
-            self.log_fault("task", exc)
+            if self.planner_policy is not None:
+                self.planner_policy.verified_spec = ""
+                await self.emit("planner.verify", planner_status=failure_status(exc))
+            else:
+                self.log_fault("task", exc)
             if exchange is not None and not exchange.outcome:
                 exchange.status = "error"
                 exchange.outcome = "failed"
@@ -1615,6 +1653,8 @@ class Session:
                 except (ConnectionClosed, ConnectionError):
                     self._mark_disconnected()
                     return
+                except PlannerBlocked as exc:
+                    await self.emit("error", code="planner_blocked", message=str(exc))
                 except DryRunOnly as exc:
                     self.log_fault("request", exc)
                     await self.emit("error", code="dry_run_only", message=str(exc))
@@ -1688,38 +1728,6 @@ class Session:
             if gen == self.generation:
                 await self.label("Listening")
         return outcomes
-
-    async def _run_local_workflow(self, request: str, gen: int, commands: list[Command]) -> None:
-        for command in commands:
-            if gen != self.generation or self.guard_tripped():
-                return
-            foreground_pid = None
-            if self.mode != "dry-run" and command.verb != "open_app":
-                if pending_launch(self):
-                    await wait_for_launch_view(self)
-                if gen != self.generation or self.guard_tripped():
-                    return
-                front = str(self.state.get("frontmost_app") or "").strip()
-                foreground_pid = self.state.get("frontmost_pid")
-                if (not command.app or front.casefold() != command.app.casefold()
-                        or type(foreground_pid) is not int or foreground_pid <= 0):
-                    await self.emit("say", text="The workflow paused because the active app changed.")
-                    return
-            self.log("path", path="local workflow", kind=command.verb)
-            outcomes = await self._run_direct_commands(
-                [command], gen, request=request,
-                still_current=lambda: (
-                    self.mode == "dry-run" or command.verb == "open_app"
-                    or self.state.get("frontmost_pid") == foreground_pid
-                    and str(self.state.get("frontmost_app") or "").strip().casefold() == command.app.casefold()
-                ),
-                protect_confirmation=True,
-                foreground_pid=foreground_pid,
-            )
-            if not outcomes or not outcomes[-1].endswith("(ok)"):
-                if outcomes and outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})"):
-                    await self._command_failed(command, APP_NOT_INSTALLED)
-                return
 
     async def _command_failed(self, cmd: Command, reason: str):
         action = ACTIONS.get(cmd.verb, f"run {cmd.verb}")
@@ -1878,6 +1886,8 @@ class Session:
 
     def _prepare_shortcut(self, data):
         """An explicit wake or held talk key can start one exact local shortcut."""
+        if self.planner_policy is not None:
+            return
         speech = self._shortcut_speech
         if (
             speech is None or type(data.get("utterance_id")) is not int or data["utterance_id"] != speech.utterance_id
@@ -1998,6 +2008,8 @@ class Session:
         clause = split[0] if split else strip_utterance(stable)
         if len(clause.split()) < 2:
             return preparing_command
+        if self.planner_policy is not None:
+            return True  # preparation only; the finalized transcript owns the action
         annotation = self._annotation_request(clause)
         app_open = self._early_open_app(clause, data)
         if app_open is None and re.match(r"^(?:open|go to)(?:$|\s)", clause, re.I):
@@ -2295,6 +2307,9 @@ class Session:
         literal_requested = focused_is_text and not focused_is_address_bar and LITERAL_SAY_RE.fullmatch(text.strip())
         rewritten = text if literal_requested else self._as_meant(text)
 
+        if self.planner_policy is not None and focused_role == SECURE_ROLE:
+            raise PlannerBlocked("Move focus out of the secure field before using the planner.")
+
         # A live session is the one brain while it is on: text goes to it too.
         send_text = getattr(self.live.backend, "send_text", None) if self.live is not None else None
         if send_text is not None:
@@ -2313,11 +2328,6 @@ class Session:
         if not task_running:
             self._bind_utterance(item)
         answering = self._consume_asked(item.get("arrived_at", self.clock.now()))
-        workflow_app = app_name or self.current_app()
-        workflow = []
-        if (not local_only and self.live is None and not self.cloud_first
-                and focused_role != SECURE_ROLE and len(rewritten) <= 800):
-            workflow = compile_workflow(rewritten, workflow_app)
         t0 = time.perf_counter()
         still_typing = self._still_typing(item)
         self._routing = True
@@ -2335,7 +2345,6 @@ class Session:
                 has_paused_task=bool(self.paused_task),
                 task_running=task_running,
                 dictating=still_typing,
-                prebuilt_workflow=bool(workflow),
             )
         finally:
             self._routing = False
@@ -2368,6 +2377,14 @@ class Session:
                 ax_snapshot = await self.ax_query_raw(AX_TURN_TIMEOUT_S)
                 if gen != self.generation or self.guard_tripped():
                     return
+
+        if self.planner_policy is not None:
+            if not literal_requested and _SEQUENCE.search(_QUOTED.sub("", rewritten)):
+                if not local_only:
+                    await self.start(rewritten, selected_text=selected_text, said=True)
+                return
+            if decision.mode == "dictate" and decision.reason not in {"explicit_say", "explicit_type"} and not rewritten.lower().startswith("type "):
+                decision = replace(decision, mode="vision_cua")
 
         # 4. Dictation fast-path: 0 screenshots, direct `type` through SafetyGate
         if decision.mode == "dictate":
@@ -2416,7 +2433,7 @@ class Session:
             return
 
         # "send hi in this thread", said into the empty prompt box of an AI app
-        message = message_for_here(rewritten) if not self.cloud_first and self.live is None and focused_role == "AXTextArea" and is_ai_chat_app(app_name) else None
+        message = message_for_here(rewritten) if self.planner_policy is None and not self.cloud_first and self.live is None and focused_role == "AXTextArea" and is_ai_chat_app(app_name) else None
         if message and ((await self.focused_field()) or {}).get("empty") is True:
             if gen != self.generation:
                 return
@@ -2427,10 +2444,6 @@ class Session:
             await self._run_direct_commands(commands, gen, request=rewritten)
             return
         if gen != self.generation:
-            return
-
-        if workflow:
-            await self._run_local_workflow(rewritten, gen, workflow)
             return
 
         if self.live is None and (navigation := self.fastpath.browser_navigation(rewritten)) is not None:
@@ -2474,10 +2487,16 @@ class Session:
                         return False
                     resumed = self.paused_task
                     self.paused_task = None
+                    if resumed and self.planner_policy is not None:
+                        raise PlannerBlocked("Submit the remaining work as a fresh request to avoid repeating earlier actions.")
                     if resumed:
                         await self.start(resumed, retire_voice_stream=retire_voice_stream)
                     return
                 if fp.kind == "command":
+                    if self.planner_policy is not None and len(fp.commands) != 1:
+                        if not local_only:
+                            await self.start(rewritten, selected_text=selected_text, said=True)
+                        return
                     outcomes = await self._run_direct_commands(fp.commands, gen, request=rewritten)
                     if not (outcomes and (outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})") or f"(error: {NO_SPLIT}" in outcomes[-1])):
                         return
@@ -2583,6 +2602,7 @@ class Session:
             return
         if (
             self.cloud_first or self._gate_speech(data, text, pid, frame, previous_candidate)
+            or self.planner_policy is not None
             or data.get("gate_only") is True or split_spec(self.cfg.provider)[0] == "none"
             or self._early_action is not None or (self._deliberate_preview and is_loopback(self.cfg.timing_gate_url))
         ):
@@ -2697,7 +2717,50 @@ class Session:
                 self.last_ax_app = str(ax_snapshot.get("app") or app_name or "")
                 self.last_ax_t = self.clock.now()
 
+    async def _verify_planner(self):
+        policy = self.planner_policy
+        if policy is None:
+            return
+        if policy.status(self.cfg) != "verification_required" or self.guard_tripped():
+            await self.emit("planner.verify", planner_status=policy.status(self.cfg))
+            return
+        if split_spec(self.cfg.provider)[0] == "codex" or self._task_running():
+            return
+        # The user explicitly authorizes a synthetic image, with no executor.
+        generation = self.generation
+        status = "malformed_output"
+        try:
+            provider = get_provider(self.cfg.provider, self.cfg)
+            if getattr(provider, "base_url", None) != self.cfg.base_url(split_spec(self.cfg.provider)[0]):
+                raise PlannerBlocked("Unsupported cloud endpoint.")
+            jpeg = BytesIO()
+            Image.new("RGB", (64, 64), (235, 0, 0)).save(jpeg, format="JPEG")
+            sample = Frame(jpeg.getvalue(), 64, 64, self.clock.now())
+            result = ""
+            async with asyncio.timeout(20), aclosing(provider.stream(
+                [Message("user", "Reply with only the plain English name of the dominant color in the image.")],
+                images=[sample], max_tokens=64,
+            )) as stream:
+                async for chunk in stream:
+                    result += chunk
+                    if len(result) > 100:
+                        break
+            if result.strip().casefold().rstrip(".") == "red" and generation == self.generation:
+                policy.verified_spec = self.cfg.provider
+                status = "ready"
+        except Exception as exc:
+            status = failure_status(exc)
+        if generation == self.generation:
+            await self.emit("planner.verify", planner_status=status)
+
     async def _handle_auth_event(self, kind: str, data: dict):
+        if kind == "planner.verify":
+            await self._verify_planner()
+            return
+        if self.planner_policy is not None and not standard_codex_setup(self.cfg):
+            await self.emit(kind, installed=False, signed_in=False, planner_status="endpoint_unsupported",
+                            error="The dedicated Codex configuration could not be verified.")
+            return
         try:
             from ..providers.codex_sub import chatgpt_login, chatgpt_status
         except ImportError:
@@ -2721,9 +2784,19 @@ class Session:
                 await self.emit(kind, installed=False, signed_in=False, error=str(exc))
                 return
         except Exception as exc:
-            await self.emit(kind, installed=False, signed_in=False, error=str(exc))
+            error = "Could not check or connect the ChatGPT account." if self.planner_policy is not None else str(exc)
+            await self.emit(kind, installed=False, signed_in=False, error=error)
             return
         if isinstance(result, dict):
+            if self.planner_policy is not None and result.get("error"):
+                result["error"] = "Could not check or connect the ChatGPT account."
+            if self.planner_policy is not None and kind == "auth.chatgpt.status":
+                vendor, model = split_spec(self.cfg.provider)
+                self.planner_policy.verified_spec = (
+                    self.cfg.provider if vendor == "codex" and result.get("signed_in")
+                    and model in result.get("models", []) else ""
+                )
+                result["planner_status"] = self.planner_policy.status(self.cfg)
             await self.emit(kind, **result)
         else:
             await self.emit(kind, result=result)
@@ -2924,6 +2997,8 @@ class Session:
         page that is meant is in the window beside it."""
         t0 = time.perf_counter()
         text = None
+        if self.planner_policy is not None:
+            beside = False
         if beside and "ax.read" in self.capabilities:
             await self.refresh_ax()  # the controls known so far may be another window's
         if beside and shows_canvas(self.last_ax_elements):
@@ -2993,7 +3068,7 @@ class Session:
             self.live.cancel_tools()
         if require_fresh:
             self.fresh_after = self.clock.now()
-        for job in (self.transcription, self.job):
+        for job in (self.transcription, self.job, self._planner_check_task):
             if job and not job.done() and job != asyncio.current_task():
                 job.cancel()
                 await asyncio.gather(job, return_exceptions=True)
@@ -3104,7 +3179,7 @@ class Session:
                     if not self.stop_barrier_enabled or source_generation == self.generation:
                         await self.label("Listening")
             case "decide":
-                decider = get_decider(self.cfg.decider, self.cfg)
+                decider = get_decider(self._decision_spec(), self.cfg)
                 if not getattr(decider, "supports_images", False):
                     # It would answer about a screen it never saw.
                     raise ValueError(f"the decision model {decider.name} reads text only and cannot see the screen: "

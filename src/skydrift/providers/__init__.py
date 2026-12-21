@@ -79,4 +79,4 @@ class DisabledPlanner:
     supports_audio_in = False
 
     def stream(self, messages, *, images=(), tools=(), max_tokens=800):
-        raise RuntimeError("Cloud backup is off.")
+        raise RuntimeError("Planner is unconfigured.")

@@ -205,9 +205,9 @@ Use the existing OpenDive checkout and Python environment to serve the cached Li
 PYTHONPATH=../opendive ../opendive/.venv/bin/python scripts/serve-kinglet.py
 ```
 
-**Settings → Models** enables the local speech, timing, screen decision, and Pilot switches by default. Phonon turns speech into text. Engine checks whether a spoken request is ready. Parachute finds controls on screen through the local Kinglet vision server. Pilot checks the next step in a compiled workflow using current accessibility labels when available. Wings is experimental and has no runtime in the app.
+**Settings → Models** enables the local speech, timing, and screen decision switches by default. Phonon turns speech into text. Engine checks whether a spoken request is ready. Parachute finds controls on screen through the local Kinglet vision server. Wings is experimental and has no runtime in the app.
 
-The cloud planner starts off. Choose **As backup** to try local actions first, or **By default** to send submitted action requests to a configured cloud planner. Stop and exact dictation stay local. The app shows whether the local model servers are responding. A terminal brain can use the same local-only provider with `--provider none --decider local`.
+[Set up a cloud planner](cloud-planner.md) for general and multi-step requests. Stop, exact single commands, and literal dictation stay local. The app shows whether the local model servers are responding. A terminal brain can still use `--provider none --decider local`.
 
 ### Use Nano and Kinglet together
 
@@ -231,6 +231,6 @@ vision_decider = "systemone:http://127.0.0.1:8001?images=1"
 timing_gate_url = "http://127.0.0.1:8001"
 ```
 
-For “circle the Search button,” the local route checks the current Accessibility snapshot and can ask Kinglet to resolve the target from the screenshot. OpenSkyDiver drops the result if the displayed frame changes while Kinglet is deciding. Voice previews stay local. An optional backup model can handle a finalized request that the local route declines.
+For “circle the Search button,” the local route checks the current Accessibility snapshot and can ask Kinglet to resolve the target from the screenshot. OpenSkyDiver drops the result if the displayed frame changes while Kinglet is deciding. Voice previews stay local. A verified cloud planner handles general requests after submission.
 
 For a fresh checkout, run `scripts/setup-local-ai.sh` before `scripts/run-local-ai.sh`. The Local Gate Model uses the OpenDive 23M timing checkpoint, which downloads separately from Kinglet's action weights. The timing endpoint decides only readiness. If it is unavailable, OpenSkyDiver waits for the final transcript. Phonon Nano, OpenDive model weights, and the Liquid AI backbone keep their upstream terms.

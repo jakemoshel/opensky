@@ -20,7 +20,10 @@ struct OnboardingView: View {
                 Spacer()
                 Text("\(step + 1) / \(Self.steps)").font(Sky.data).foregroundStyle(Sky.ink2)
             }
-            ProgressView(value: Double(step + 1), total: Double(Self.steps)).tint(Sky.live)
+            .padding(.horizontal, Sky.Space.xl)
+            ProgressView(value: Double(step + 1), total: Double(Self.steps))
+                .tint(Sky.live)
+                .padding(.horizontal, Sky.Space.xl)
             ScrollView {
                 Group {
                     switch step {
@@ -56,10 +59,12 @@ struct OnboardingView: View {
                 main("Continue") { state.onboardingStep = 1 }
             } else {
                 main("Get started") {
+                    guard state.plannerReady else { return }
                     state.onboarded = true
                     state.onboardingStep = 0
                     finish()
                 }
+                .disabled(!state.plannerReady)
             }
         }
     }
@@ -129,64 +134,73 @@ private struct PermissionsStep: View {
 private struct BrainStep: View {
     @ObservedObject var state: AppState
 
-    private enum Choice: Hashable { case local, chatGPT, claude, other }
-    private var choice: Choice {
-        switch state.brainChoice {
-        case BrainCatalog.local: return .local
-        case BrainCatalog.chatGPT: return .chatGPT
-        case BrainCatalog.claude: return .claude
-        default: return .other
-        }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) {
-            Text("Local actions handle simple requests. A cloud planner can receive requests and screenshots when a task needs a plan.")
-                .font(Sky.body).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
-            SkySegments("Cloud planner", selection: Binding(get: { choice }, set: select),
-                        options: [(.local, "Off"), (.chatGPT, "Codex"), (.claude, "Claude API"), (.other, "Other")])
-            if choice != .local {
-                backupSetup
-            }
-            Label {
-                RowLabel(title: "Try “Open Calculator”",
-                         note: "Open the menu bar panel to type, or use \(state.shortcut.text) to speak. Press Esc twice to stop.")
-            } icon: {
-                Image(systemName: "viewfinder")
-                    .foregroundStyle(Sky.live).frame(width: 24)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(Sky.Space.m)
-            .skyCard()
+            PlannerSetup(state: state)
         }
+        .padding(.horizontal, Sky.Space.xl)
     }
+}
 
-    private var backupSetup: some View {
-        VStack(alignment: .leading, spacing: Sky.Space.m) {
-            switch choice {
-            case .local: EmptyView()
-            case .chatGPT: ChatGPTSetup(state: state)
-            case .claude: ClaudeSetup(state: state)
-            case .other:
-                SettingRow(title: "Service") {
-                    SkyMenu("Service", selection: Binding(get: { state.brainID }, set: { state.select(brain: BrainCatalog.choice(id: $0)) }),
-                            options: BrainCatalog.others.filter { $0 != BrainCatalog.claude && $0 != BrainCatalog.local }.map { ($0.id, $0.name) })
+struct PlannerSetup: View {
+    @ObservedObject var state: AppState
+    @State private var model = ""
+    @State private var confirmCheck = false
+
+    var body: some View {
+        SettingRow(title: "Cloud planner", note: "General requests and requests with multiple steps require cloud setup.") {
+            SkyMenu("Cloud planner", selection: Binding(get: { state.brainID }, set: { id in
+                guard let choice = BrainCatalog.planners.first(where: { $0.id == id }) else { return }
+                state.select(brain: choice)
+            }), options: [("", "Choose a provider")] + BrainCatalog.planners.map { ($0.id, $0.name) })
+        }
+        if state.selectedPlanner != nil {
+            if state.brainChoice == BrainCatalog.chatGPT {
+                Hairline()
+                ChatGPTSetup(state: state)
+                if let models = state.account?.models, !models.isEmpty {
+                    SettingRow(title: "Model") {
+                        SkyMenu("Model", selection: Binding(get: { state.model(for: state.brainChoice) },
+                            set: { state.pick(model: $0, for: state.brainChoice) }), options: models.map { ($0, $0) })
+                    }
                 }
+            } else {
+                Hairline()
                 BrainSetup(state: state, brain: state.brainChoice)
+                SettingRow(title: "Model") {
+                    TextField("Model", text: $model, prompt: Text(state.model(for: state.brainChoice)))
+                        .onSubmit { state.pick(model: model, for: state.brainChoice) }
+                        .skyField()
+                        .frame(width: 220)
+                }
+            }
+            Hairline()
+            SettingRow(title: "Share task context with \(state.brainChoice.name)",
+                       note: "The provider can receive submitted text or the finalized transcript, relevant screenshots or crops, window and accessibility context, and selected text. Raw speech stays on this Mac during ordinary planning. Live video and audio use separate Gemini setup.") {
+                Toggle("Allow sharing with \(state.brainChoice.name)", isOn: Binding(get: { state.hasPlannerConsent },
+                    set: { state.setPlannerConsent($0) }))
+                    .toggleStyle(.switch).labelsHidden()
             }
         }
-        .padding(Sky.Space.l)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .skyCard()
-    }
-
-    private func select(_ choice: Choice) {
-        switch choice {
-        case .local: state.select(brain: BrainCatalog.local)
-        case .chatGPT: state.select(brain: BrainCatalog.chatGPT)
-        case .claude: state.select(brain: BrainCatalog.claude)
-        case .other:
-            if self.choice != .other { state.select(brain: BrainCatalog.choice(id: "openai")) }
+        Hairline()
+        SettingRow(title: state.plannerStatusText) {
+            Button(state.plannerStatus == "checking" ? "Checking…" : "Check status") {
+                if state.status != .connected { state.connect() }
+                else if state.brainChoice == BrainCatalog.chatGPT { state.refreshAccount() }
+                else if state.hasPlannerConsent, state.missingKey == nil, state.selectedPlanner != nil {
+                    confirmCheck = true
+                }
+            }
+            .disabled(state.plannerStatus == "checking" || state.selectedPlanner == nil)
+        }
+        .confirmationDialog("Verify cloud planner?", isPresented: $confirmCheck) {
+            Button("Send test request") {
+                guard state.hasPlannerConsent, state.missingKey == nil, let session = state.session else { return }
+                state.plannerStatus = "checking"
+                session.verifyCloudPlanner()
+            }
+        } message: {
+            Text("Send a fixed prompt and a synthetic red square to the chosen provider. No screen or task data is included. Your provider may charge for it.")
         }
     }
 }

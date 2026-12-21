@@ -54,13 +54,13 @@ Explain one permission at a time. On the first setup screen, choose **Allow** fo
 
 If a prompt was dismissed, use **Open Settings** beside that permission. In System Settings → Privacy & Security, enable the exact app that was launched. If missing, reveal the bundle with **Show in Finder** and add it where macOS offers a plus button. Follow the macOS relaunch prompt. Recheck **Permissions…** from the app menu. Do not quit an active task without the user's consent.
 
-Download speech recognition if voice is wanted. On the second screen the user can keep the local action mode or choose a cloud backup and enter credentials privately. Cloud providers can receive requests and screenshots. Do not collect credentials in chat, shell history, config commits or logs. The user can finish setup and choose a planner later in Settings → Models.
+Download speech recognition if voice is wanted. On the second screen, choose a cloud planner, connect an account or key, and confirm the disclosure. The planner must be ready to finish setup. Credentials belong in the app’s private connection flow.
 
 ## 4. Verify a first task
 
 Run `make doctor` locally. The terminal's grants may differ from the app's grants. Check the app's own permission rows. With the user's consent, try typing “Open Calculator” in the menu bar panel, then “Circle the black box” with a clear target visible. Confirm the mark appears without clicking it. Esc twice stops an active task. Check Settings → Model Logs for the route and duration. Do not paste private screen data or transcripts in issues.
 
-Optional accelerated decisions are described in [local MLX setup](docs/local-mlx.md). Ask before large downloads. Start the two servers before the app, verify both health responses and preserve existing config keys. These models handle bounded local actions. An optional cloud backup can handle finalized requests that require general planning.
+Optional accelerated decisions are described in [local MLX setup](docs/local-mlx.md). Ask before large downloads. Start the two servers before the app, verify both health responses and preserve existing config keys. These models handle bounded local actions. General and multi-step requests require a consented cloud planner.
 
 ## 5. Troubleshoot and hand back
 

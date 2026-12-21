@@ -207,37 +207,49 @@ import Testing
         withState { s in
             #expect(s.brainChoice == BrainCatalog.local)
             #expect(s.kingletEnabled)
-            #expect(s.localWorkflowEnabled)
             #expect(s.engineEnabled)
             #expect(s.phononEnabled)
-            #expect(!s.cloudFirst)
             #expect(!s.onboarded)
             #expect(s.onboardingStep == 0)
         }
     }
 
-    @Test func kingletAndCloudBackupAreIndependentAcrossRelaunch() {
+    @Test func managedClientRequiresPlannerPolicyBeforeAcceptingSession() {
+        var config = SessionConfig()
+        config.requiresAppPlannerPolicy = true
+        config.captureEnabled = false
+        let session = ClientSession(config: config)
+        defer { session.close() }
+
+        var rejected = false
+        session.events.disconnected = { _ in rejected = true }
+        session.handle(Envelope(type: EventType.sessionCreated, ts: 0, data: [
+            "session": "legacy", "model_configuration": ["workflow": "loopback"],
+        ]))
+        #expect(rejected)
+        #expect(session.sessionID == nil)
+
+        session.handle(Envelope(type: EventType.sessionCreated, ts: 0, data: [
+            "session": "managed", "app_planner_policy": 1, "planner_status": "setup_required",
+        ]))
+        #expect(session.sessionID == "managed")
+    }
+
+    @Test func cloudRequiresConsentAndProviderChangesRevokeIt() {
         withState { state in
             let gateway = BrainCatalog.choice(id: "vercel-ai-gateway")
             state.savedKeys.insert("AI_GATEWAY_API_KEY")
             state.select(brain: gateway)
-            state.cloudFirst = false
+            #expect(state.providerSpec == "none:")
+            #expect(!state.plannerReady)
+            state.setPlannerConsent(true)
             #expect(state.providerSpec == gateway.spec(model: ""))
-            #expect(state.brainEnvironment()["SKYDRIFT_KINGLET_ENABLED"] == "1")
-            #expect(state.brainEnvironment()[DecisionModel.variable] == "local")
-            #expect(state.brainEnvironment()["SKYDRIFT_CLOUD_FIRST"] == "0")
-
-            state.cloudFirst = true
-            state.kingletEnabled = false
+            #expect(!state.plannerReady)
             let relaunched = AppState(defaults: state.defaults, history: nil)
-            #expect(relaunched.brainChoice == gateway)
-            #expect(relaunched.brainEnvironment()["SKYDRIFT_KINGLET_ENABLED"] == "0")
-            #expect(relaunched.brainEnvironment()["SKYDRIFT_CLOUD_FIRST"] == "1")
-
-            relaunched.kingletEnabled = true
-            relaunched.select(brain: BrainCatalog.local)
+            #expect(relaunched.hasPlannerConsent)
+            relaunched.select(brain: BrainCatalog.chatGPT)
+            #expect(!relaunched.hasPlannerConsent)
             #expect(relaunched.providerSpec == "none:")
-            #expect(relaunched.brainEnvironment()["SKYDRIFT_KINGLET_ENABLED"] == "1")
         }
     }
 

@@ -202,10 +202,8 @@ struct PopoverView: View {
         let quota = state.brainChoice == BrainCatalog.chatGPT ? state.account?.quota : nil
         let cloud = state.brainChoice
         let cloudName = cloud == BrainCatalog.chatGPT ? state.account?.name ?? cloud.name : cloud.name
-        let usesCloudFirst = state.cloudFirst && cloud != BrainCatalog.local && !cloud.scripted && state.missingKey == nil
-        let name = usesCloudFirst ? cloudName : "Local actions"
-        let cloudRole = usesCloudFirst ? "Cloud default" : "Cloud backup"
-        let cloudHelp = cloud == BrainCatalog.local ? "Cloud planner is off. Open Models to choose a planner." : "\(cloudRole): \(cloudName)"
+        let name = state.plannerReady ? cloudName : state.plannerStatusText
+        let cloudHelp = state.plannerStatusText
         return Button { openSettings(.models) } label: {
             HStack(spacing: 5) {
                 Text(name).font(Sky.small).foregroundStyle(Sky.ink2).lineLimit(1)
