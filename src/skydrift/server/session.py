@@ -1712,7 +1712,7 @@ class Session:
                 observed_app = str(self.state.get("frontmost_app") or "").strip() or observed_app
             if url:
                 choices = workflow_choices(request, commands, index)
-                with model_call(self.log, "Local workflow planner", "workflow_next", base_url=url) as call:
+                with model_call(self.log, "Pilot", "workflow_next", base_url=url) as call:
                     selected = await select_workflow_command(
                         url, request, f"Frontmost app: {observed_app}. Only the listed commands are available.",
                         confirmed, choices,

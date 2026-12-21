@@ -53,7 +53,7 @@ flowchart LR
     B --> C["Single prebuilt command"]
     B --> D["2–4 prebuilt workflow steps"]
     D --> F["Verify order and the active app"]
-    D -.-> E["Optional local model checks the next command ID"]
+    D -.-> E["Pilot checks the next command ID when enabled"]
     E -.-> F
     B --> G["Resolve a screen control"]
     B --> H["Optional cloud planner"]
@@ -66,9 +66,9 @@ flowchart LR
 
 Phonon transcribes speech locally and Engine checks readiness on supported partial requests. Exact shortcuts can run through the native command list directly. Nano ranks Accessibility labels and Kinglet resolves visible controls when the text route cannot. Parachute is a separate post-trained screen-decision checkpoint.
 
-For supported multi-step requests, OpenSkyDiver compiles the same prebuilt Mac commands and runs them in order. It verifies the active app and waits for each result before advancing. An optional local model can check each step using text and command IDs over loopback. Requests outside the local paths can use a configured cloud planner.
+For supported multi-step requests, OpenSkyDiver compiles the same prebuilt Mac commands and runs them in order. It verifies the active app and waits for each result before advancing. Pilot is an optional local model that can check each step using text and command IDs over loopback. Requests outside the local paths can use a configured cloud planner.
 
-[Set up the local workflow planner](docs/local-workflow-planner.md)
+[Local workflow and Pilot setup](docs/local-workflow-planner.md)
 
 ## Speed
 

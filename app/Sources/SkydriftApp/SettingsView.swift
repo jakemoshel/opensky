@@ -276,8 +276,8 @@ private struct ModelsPane: View {
         }
         .task(id: state.kingletEnabled) { await watchKinglet() }
         Card {
-            SettingRow(title: "Local workflow planner", note: "Chains prebuilt commands. Requires the local server on port 18045.") {
-                Toggle("Local workflow planner", isOn: $state.localWorkflowEnabled)
+            SettingRow(title: "Pilot", note: "Optional local model that checks the next workflow step. Requires the local server on port 18045.") {
+                Toggle("Pilot", isOn: $state.localWorkflowEnabled)
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()
                     .disabled(!state.modelPreferenceScope.appliesNow)
             }
