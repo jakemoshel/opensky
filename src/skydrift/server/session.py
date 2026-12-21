@@ -1686,14 +1686,10 @@ class Session:
                 await self.label("Listening")
         return outcomes
 
-    async def _run_local_workflow(self, request: str, gen: int, app: str) -> bool:
+    async def _run_local_workflow(
+        self, request: str, gen: int, app: str, commands: list[Command],
+    ) -> bool:
         url = workflow_endpoint(self.cfg.workflow_planner_url)
-        if len(request) > 800:
-            return False
-        app = app or self.current_app()
-        commands = compile_workflow(request, app)
-        if not commands:
-            return False
 
         confirmed = []
         observed_app = app
@@ -2341,6 +2337,11 @@ class Session:
         if not task_running:
             self._bind_utterance(item)
         answering = self._consume_asked(item.get("arrived_at", self.clock.now()))
+        workflow_app = app_name or self.current_app()
+        workflow = []
+        if (not local_only and self.live is None and not self.cloud_first
+                and focused_role != SECURE_ROLE and len(rewritten) <= 800):
+            workflow = compile_workflow(rewritten, workflow_app)
         t0 = time.perf_counter()
         still_typing = self._still_typing(item)
         self._routing = True
@@ -2358,6 +2359,7 @@ class Session:
                 has_paused_task=bool(self.paused_task),
                 task_running=task_running,
                 dictating=still_typing,
+                prebuilt_workflow=bool(workflow),
             )
         finally:
             self._routing = False
@@ -2424,9 +2426,8 @@ class Session:
         if gen != self.generation:
             return
 
-        if not local_only and self.live is None and not self.cloud_first and focused_role != SECURE_ROLE:
-            if await self._run_local_workflow(rewritten, gen, app_name):
-                return
+        if workflow and await self._run_local_workflow(rewritten, gen, workflow_app, workflow):
+            return
 
         if self.live is None and (navigation := self.fastpath.browser_navigation(rewritten)) is not None:
             self.log("path", path="local rule", kind="browser navigation", commands=[navigation.raw])

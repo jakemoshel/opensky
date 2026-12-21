@@ -24,7 +24,7 @@ def test_compiles_only_complete_prebuilt_sequences():
     (['open_app "Notes"', "press cmd+a"], ['open_app "Notes"', "press cmd+a"], True),
     (["press cmd+a"], [], True),
     ([None], [], False),
-    (None, ['open_app "Notes"', "press cmd+a"], True),
+    (None, ['type "abc"', "press cmd+a"], True),
     (['open_app "Notes"', None], ['open_app "Notes"'], True),
 ])
 def test_workflow_cannot_skip_or_retry_steps(monkeypatch, picks, executed, handled):
@@ -58,11 +58,15 @@ def test_workflow_cannot_skip_or_retry_steps(monkeypatch, picks, executed, handl
         try:
             if picks is None:
                 await s._process_utterance(
-                    {"text": "open Notes then select all", "app_name": "Finder", "explicit": True},
+                    {"text": 'type "abc" then select all', "app_name": "Finder",
+                     "focused_is_text": True, "focused_is_address_bar": True, "explicit": True},
                     s.generation,
                 )
             else:
-                assert await s._run_local_workflow("open Notes then select all", s.generation, "Finder") == handled
+                request = "open Notes then select all"
+                assert await s._run_local_workflow(
+                    request, s.generation, "Finder", compile_workflow(request, "Finder"),
+                ) == handled
             assert dispatched == executed
         finally:
             await s.close()
@@ -86,10 +90,12 @@ def test_open_ack_cannot_replace_frontmost_telemetry(monkeypatch):
 
         monkeypatch.setattr(s, "_run_direct_commands", step)
         try:
-            await s._run_local_workflow("open Notes then select all", s.generation, "Finder")
+            request = "open Notes then select all"
+            await s._run_local_workflow(request, s.generation, "Finder", compile_workflow(request, "Finder"))
             assert dispatched == [("open_app", None)]
             s.state.update(frontmost_app="Notes", frontmost_pid=456)
-            await s._run_local_workflow("select all then copy", s.generation, "Notes")
+            request = "select all then copy"
+            await s._run_local_workflow(request, s.generation, "Notes", compile_workflow(request, "Notes"))
             assert dispatched[-2:] == [("press", 456), ("press", 456)]
         finally:
             await s.close()

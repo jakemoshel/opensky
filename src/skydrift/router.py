@@ -321,6 +321,7 @@ async def route_utterance(
     timeout_s: float = 1.5,
     task_running: bool = False,
     dictating: bool = False,
+    prebuilt_workflow: bool = False,
 ) -> RouteDecision:
     """Bystander filter + 4-way intent router (`dictate | shortcut | ax_click | vision_cua`).
 
@@ -341,6 +342,8 @@ async def route_utterance(
     # Before the idle bystander filter, which would drop "keep scrolling" or "one more".
     # It matches whole phrases only and refuses negations, so talk does not pass.
     fp = fastpath or FastPath()
+    if prebuilt_workflow:
+        return RouteDecision(addressed=True, mode="shortcut", text=raw, reason="prebuilt_workflow")
     if fp.is_shortcut_like(raw, has_paused_task=has_paused_task, app=app_name):
         return RouteDecision(addressed=True, mode="shortcut", text=raw, reason="tier0_shortcut")
 
