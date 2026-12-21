@@ -49,7 +49,6 @@ public enum VoiceModelVersion: String, CaseIterable, Sendable {
 public struct VoiceModels: Sendable {
     public var detector: any SpeechDetecting
     public var transcriber: any SpeechTranscribing
-    var earlybird: LocalSpeechWorker?
     public init(detector: any SpeechDetecting, transcriber: any SpeechTranscribing) {
         self.detector = detector
         self.transcriber = transcriber
@@ -170,7 +169,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
     var onFinalControl: ((String) -> Bool)?
     /// Long utterances only check their recent audio for an explicitly addressed Stop.
     var onAddressedControlPartial: ((String) -> Void)?
-    /// Sends an Earlybird preview only during a deliberate utterance.
+    /// Sends a transcription preview only during a deliberate utterance.
     public var onSpeechPreview: ((String, BoundApp?, String, Bool, FocusedElement) -> Void)?
     public var onSpeechPreviewCancelled: (() -> Void)?
     /// A separate, strictly bounded path for stable, wake-addressed shortcuts.
@@ -200,8 +199,6 @@ public final class ParakeetVoiceEngine: ObservableObject {
     static let partialStep = 3 * VoiceAudio.chunk
     static let maxPartialSamples = 15 * VoiceAudio.sampleRate
     static let controlTailSamples = 3 * VoiceAudio.sampleRate
-    static let earlybirdStep = VoiceAudio.sampleRate * 80 / 1000
-    static let earlybirdConfidence = 0.9
 
     private enum Input: Sendable { case samples([Float]), released, commit, resetDetector }
 
@@ -599,22 +596,14 @@ public final class ParakeetVoiceEngine: ObservableObject {
         // visible, sample each audio chunk to confirm the command sooner.
         let step = rollingControl ? 2 * VoiceAudio.chunk :
             (usesNano || heldEnabled || checkStop || (wakeEnabled && u.wakeAddressed)
-             ? VoiceAudio.chunk : models.earlybird == nil ? Self.partialStep : Self.earlybirdStep)
+             ? VoiceAudio.chunk : Self.partialStep)
         guard u.samples.count - u.partialSamples >= step else { return }
         utterance?.partialSamples = u.samples.count
         let (mine, epoch) = (session, cancelEpoch)
         let samples = rollingControl ? Array(u.samples.suffix(Self.controlTailSamples)) : u.samples
         partialUtterance = u.id
         partial = Task { [weak self] in
-            let text: String?
-            var confidence: Double?
-            if !rollingControl, let earlybird = models.earlybird,
-               let preview = try? await earlybird.update(samples, utterance: u.id, final: false) {
-                text = preview.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                confidence = preview.confidence
-            } else {
-                text = try? await models.transcriber.transcribe(samples).trimmingCharacters(in: .whitespacesAndNewlines)
-            }
+            let text = try? await models.transcriber.transcribe(samples).trimmingCharacters(in: .whitespacesAndNewlines)
             guard let self else { return }
             defer {
                 if self.partialUtterance == u.id {
@@ -633,12 +622,11 @@ public final class ParakeetVoiceEngine: ObservableObject {
                 return
             }
             let previousWords = self.utterance?.confidentPreview?.split(whereSeparator: \.isWhitespace) ?? []
-            if usesNano || confidence != nil {
-                // Nano returns text without confidence. Require two matching readings.
-                let candidate = usesNano || (confidence ?? 0) >= Self.earlybirdConfidence ? text : nil
-                let stable = self.utterance?.confidentPreview == candidate
-                self.utterance?.latestPartial = stable ? candidate : nil
-                self.utterance?.confidentPreview = candidate
+            if usesNano {
+                // Require two matching readings before treating a partial as stable.
+                let stable = self.utterance?.confidentPreview == text
+                self.utterance?.latestPartial = stable ? text : nil
+                self.utterance?.confidentPreview = text
             } else {
                 self.utterance?.latestPartial = text
                 self.utterance?.confidentPreview = nil
@@ -672,7 +660,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
             let sentPrediction = self.utterance?.sentPrediction
             // Start on the first usable result. Revise after two matching
             // readings, so changing words don't restart inference on every chunk.
-            let eligible = (usesNano || (confidence ?? 0) >= Self.earlybirdConfidence)
+            let eligible = usesNano
                 && (sentPrediction == nil || self.utterance?.latestPartial == text)
             let words = text.split(whereSeparator: \.isWhitespace)
             let stablePrefix = zip(previousWords, words).prefix { $0.0 == $0.1 }.map { $0.1 }.joined(separator: " ")
@@ -762,13 +750,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
         let text: String
         let asked = ContinuousClock.now
         do {
-            if u.samples.count <= Self.maxPartialSamples, let earlybird = models.earlybird,
-               let final = try? await earlybird.update(u.samples, utterance: u.id, final: true),
-               (final.confidence ?? 0) >= Self.earlybirdConfidence, !final.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                text = final.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            } else {
-                text = try await models.transcriber.transcribe(u.samples).trimmingCharacters(in: .whitespacesAndNewlines)
-            }
+            text = try await models.transcriber.transcribe(u.samples).trimmingCharacters(in: .whitespacesAndNewlines)
         } catch {
             if epoch == cancelEpoch { onError?("Transcription failed: \(error.localizedDescription)") }
             return nil

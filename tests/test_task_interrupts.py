@@ -90,7 +90,16 @@ def test_while_a_task_runs_the_decision_model_judges_questions_and_requests():
             assert await is_addressed_to_agent(text, decider=Judge(0.2))  # idle: as before
             assert not await is_addressed_to_agent(text, decider=Judge(0.2), task_running=True)
             assert await is_addressed_to_agent(text, decider=Judge(0.9), task_running=True)
-            assert await is_addressed_to_agent(text, decider=Judge(None), task_running=True)  # no model: the word rules
+            assert not await is_addressed_to_agent(text, decider=Judge(None), task_running=True)
+    run(go())
+
+
+def test_midrun_shortcuts_and_dictation_need_addressing():
+    async def go():
+        for text in ("scroll down", "type hello"):
+            context = dict(task_running=True, focused_is_text=True, app_name="Notes")
+            assert not (await route_utterance(text, decider=Judge(0.1), **context)).addressed
+            assert (await route_utterance(text, decider=Judge(0.1), explicit=True, **context)).addressed
     run(go())
 
 

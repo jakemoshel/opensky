@@ -104,16 +104,19 @@ final class PermissionsModel: ObservableObject {
         timer = nil
     }
 
-    func asked(_ kind: Kind) -> Bool { defaults.bool(forKey: "asked.\(kind.rawValue)") }
+    private func asked(_ kind: Kind) -> Bool { defaults.bool(forKey: "asked.\(kind.rawValue)") }
 
-    /// The macOS prompt the first time, which also lists Skydrift in System
-    /// Settings; the exact Settings pane after that, since macOS asks once.
+    func opensSettings(for kind: Kind) -> Bool {
+        if kind == .microphone { return Permissions.microphoneStatus != .notDetermined }
+        return asked(kind)
+    }
+
     func allow(_ kind: Kind) {
         guard !sample else { return }
-        let first = kind == .microphone ? Permissions.microphoneStatus == .notDetermined : !asked(kind)
+        let openSettings = opensSettings(for: kind)
         objectWillChange.send()
         defaults.set(true, forKey: "asked.\(kind.rawValue)")
-        guard first else {
+        if openSettings {
             NSWorkspace.shared.open(kind.pane)
             if kind == .accessibility || kind == .screen { helper.show(for: kind, permissions: self) }
             return
@@ -121,10 +124,8 @@ final class PermissionsModel: ObservableObject {
         switch kind {
         case .accessibility:
             Permissions.requestAccessibilityAccess()
-            helper.show(for: kind, permissions: self)
         case .screen:
             Permissions.requestScreenRecordingAccess()
-            helper.show(for: kind, permissions: self)
         case .microphone:
             Task {
                 _ = await Permissions.requestMicrophoneAccess()
@@ -192,7 +193,7 @@ struct PermissionButton: View {
             Button("Relaunch") { PermissionsModel.relaunch() }
                 .help("macOS applies this permission when OpenSkyDiver starts again")
         } else {
-            let title = permissions.asked(kind) ? "Open Settings" : "Allow"
+            let title = permissions.opensSettings(for: kind) ? "Open Settings" : "Allow"
             Button(title) { permissions.allow(kind) }
                 .accessibilityLabel("\(title) for \(kind.rawValue)")
         }

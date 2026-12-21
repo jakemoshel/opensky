@@ -1,6 +1,6 @@
 # How to Contribute
 
-You can help improve OpenSkyDrive by fixing a bug, adding a test, or making an instruction easier to follow. This guide works whether you write the patch yourself or work with a coding agent. The same review standards apply either way.
+You can help improve OpenSkyDiver by fixing a bug, adding a test, or making an instruction easier to follow. This guide works whether you write the patch yourself or work with a coding agent. The same review standards apply either way.
 
 ## 1. Pick a change you can verify
 

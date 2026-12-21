@@ -42,7 +42,7 @@ def test_disabled_planner_stops_without_calling_the_screen_verifier():
     brain.provider = DisabledPlanner()
     result = asyncio.run(brain.run("What are my messages?"))
     assert result.status == "error"
-    assert "Cloud backup is off" in result.error
+    assert result.error == "Planner is off. Choose one in Settings → Models."
     assert result.turns == 0 and result.commands == 0
     assert not backend.posted
 

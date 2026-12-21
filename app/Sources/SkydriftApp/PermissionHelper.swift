@@ -7,13 +7,16 @@ struct PermissionRescueRow: View {
     var body: some View {
         if PermissionsModel.canRelaunch {
             HStack(spacing: Sky.Space.s) {
-                Button("Show in Finder") {
+                Button {
                     NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                } label: {
+                    Label("OpenSkyDiver.app", systemImage: "app")
                 }
-                .help("Find the installed OpenSkyDiver app to add in System Settings")
+                .onDrag { NSItemProvider(object: Bundle.main.bundleURL as NSURL) }
+                .help("Drag into System Settings or click to show the app in Finder")
                 Spacer(minLength: 0)
                 Button("Reopen OpenSkyDiver") { PermissionsModel.relaunch() }
-                    .help("Restart OpenSkyDiver so it can read the current macOS permissions")
+                    .help("Quit and reopen OpenSkyDiver to check permissions again")
             }
         }
     }
@@ -167,7 +170,7 @@ struct PermissionHelperView: View {
                 .help("Close permission helper")
             }
             if !allowed {
-                Text("Turn on OpenSkyDiver in the list. If it’s missing, use + to add the app from Finder.")
+                Text("Turn on OpenSkyDiver in the list. If it’s missing, drag the app below into the list or add it with +. Reopen when macOS asks.")
                     .font(Sky.body).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
                 PermissionRescueRow()
             } else {

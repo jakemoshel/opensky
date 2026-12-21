@@ -1,4 +1,4 @@
-# OpenSkyDrive responsiveness: what to measure
+# OpenSkyDiver responsiveness: what to measure
 
 The capture sender holds at most one screenshot pair in flight and one fresh waiting frame. It does not queue speech or control messages behind a list of obsolete screenshots. A frame already on the socket still has to finish.
 
@@ -8,8 +8,8 @@ A good interaction isn't one number. Measure **time to first intended action**, 
 
 | Example | What a good run does | Negative test |
 | --- | --- | --- |
-| “Hey OpenSkyDrive, open Notes” in hands-free Drive mode | On repeated, matching local partials, the explicit wake and exact built-in app name can route a single reversible action while audio and capture continue. No new planner/timing-model call is needed. | Normal conversation, unknown apps, secure/text focus, no Drive consent, stale display or unsupported servers do not take the early path. |
-| “Hey OpenSkyDrive, scroll down” in hands-free Drive mode | A bounded local scroll runs only with a current, suitable window on the intended display; the same final utterance does not repeat it. | Switch apps, change displays, or change the phrase before the queued command. The stale scroll must not land elsewhere. |
+| “Hey OpenSkyDiver, open Notes” in hands-free Drive mode | On repeated, matching local partials, the explicit wake and exact built-in app name can route a single reversible action while audio and capture continue. No new planner/timing-model call is needed. | Normal conversation, unknown apps, secure/text focus, no Drive consent, stale display or unsupported servers do not take the early path. |
+| “Hey OpenSkyDiver, scroll down” in hands-free Drive mode | A bounded local scroll runs only with a current, suitable window on the intended display; the same final utterance does not repeat it. | Switch apps, change displays, or change the phrase before the queued command. The stale scroll must not land elsewhere. |
 | Hold to Talk while a task is running | The old run yields immediately to deliberate input. With a negotiated local shortcut lane, holding the key is the explicit address: two matching exact shortcuts can start before release without an optional timing model. The rest of the request is routed after release with current app context. | Press to speak, stay silent, or change your mind before releasing; late callbacks must not revive the previous task. |
 | “Stop” or corrective “no” while a task is active | The Mac's existing hard stop cancels the current and queued commands as soon as a local partial identifies the stop. A deliberate held “no, open Notes instead” can preserve only that utterance, then requires the exact supported final, the matching stop acknowledgment, and current safe context. Otherwise use a fresh request to redirect. | “Open Stopwatch” and “type no” aren't stops. No leftover click, held modifier, repeat action, or old approval should survive a stop. The spoken route is for on-device voice; Esc twice is the universal fallback. |
 | Open an app, then act in it | Show “Opened” only when a window was observed; otherwise show an honest status. Later action uses fresh app/window context, not the previous app's screen. | Slow start, minimized/no window, separate display, app not found, or activation redirected to another app must not turn into a blind click or keystroke. |

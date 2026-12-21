@@ -159,7 +159,7 @@ extension AppState {
         let refused = answering && ConfirmPrompt.isRefusal(text)
         answering = false
         if session?.finishSpokenCorrection(text, context: context) == true { return }
-        if session?.consumeSpokenStop(text) == true { return }
+        if session?.consumeSpokenStop(text, deliberate: context.deliberate) == true { return }
         guard !refused else {
             AppLog.shared.write("a spoken no answered the question")
             overlay.model.answerConfirm(false)

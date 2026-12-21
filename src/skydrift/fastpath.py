@@ -86,6 +86,7 @@ OPEN_APP_RE = re.compile(
     r"^(?:open(?:\s+up)?|launch|switch\s+(?:over\s+)?to|focus\s+app)\s+(.+?)$",
     re.I,
 )
+GO_TO_APP_RE = re.compile(r"^go\s+to\s+(.+)$", re.I)
 APP_SUFFIX_RE = re.compile(r"\s+(?:app|browser|application)$", re.I)
 NAV_LEADIN_RE = re.compile(r"^\s*(?:(?:first|now|then|okay|ok|hey|so)\b\s*,?\s*)+", re.I)
 CLICK_TARGET_RE = re.compile(
@@ -132,8 +133,13 @@ APP_ALIASES: dict[str, str] = {
     "vscode": "Visual Studio Code",
     "vs code": "Visual Studio Code",
     "imessage": "Messages",
+    "i message": "Messages",
+    "imessages": "Messages",
+    "messages": "Messages",
     "my imessages": "Messages",
+    "my text": "Messages",
     "my texts": "Messages",
+    "terminal": "Terminal",
 }
 
 WELL_KNOWN_SITES: dict[str, str] = {
@@ -590,6 +596,29 @@ class FastPath:
             return text, None
         return m.group("head").strip(), browser
 
+    def browser_navigation(self, text: str) -> Command | None:
+        """Resolve a named browser and a known site or explicit URL before planning."""
+        norm = self._strip_nav_leadin(strip_utterance(text))
+        if self.has_negation(norm):
+            return None
+        browser = None
+        if chain := re.fullmatch(
+            r"(?:open|launch)\s+(.+?)[,;]?\s+(?:and(?:\s+then)?|then)\s+(.+)", norm, re.I,
+        ):
+            browser = self._resolve_browser_alias(chain[1])
+            if browser is None:
+                return None
+            norm = chain[2]
+        if not re.match(r"^(?:go\s+to|navigate\s+to|visit)\s+", norm, re.I):
+            return None
+        destination = self._parse_open_url(norm)
+        if destination is None:
+            return None
+        url, requested_browser = destination
+        if browser and requested_browser and browser != requested_browser:
+            return None
+        return open_url_command(url, browser or requested_browser)
+
     def _parse_open_url(self, norm: str) -> tuple[str, str | None] | None:
         s = self._strip_nav_leadin(SITE_LEADIN_RE.sub("", self._strip_nav_leadin(norm)))
         s = SITE_VERB_RE.sub("open ", s)
@@ -677,7 +706,11 @@ class FastPath:
         s = self._strip_nav_leadin(norm)
         m = OPEN_APP_RE.match(s)
         if not m:
-            return None
+            navigation = GO_TO_APP_RE.match(s)
+            if navigation is None:
+                return None
+            target = self._norm_alias(navigation[1])
+            return APP_ALIASES.get(target) or APP_ALIASES.get(re.sub(r"^(?:the|my)\s+", "", target))
         raw_candidate = m.group(1).strip().strip("\"'“”")
         if not raw_candidate:
             return None

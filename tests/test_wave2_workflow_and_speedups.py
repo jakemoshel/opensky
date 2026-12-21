@@ -59,7 +59,7 @@ def test_workflow_tier0_open_app_targets(utterance, expected_app):
     ("open github.com", "https://github.com", None),
     ("open my github", "https://github.com", None),
     ("open my github in Dia", "https://github.com", "Dia"),
-    ("open github.com/Heman10x-NGU", "https://github.com/Heman10x-NGU", None),
+    ("open github.com/Example-Org", "https://github.com/Example-Org", None),
     ("go to github.com/pulls", "https://github.com/pulls", None),
 ])
 def test_workflow_tier0_open_url_and_search_variants(utterance, expected_url, expected_app):

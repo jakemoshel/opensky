@@ -47,7 +47,10 @@ public enum BrainCatalog {
 
     public static let all = [local, chatGPT] + others.filter { $0 != local }
 
-    public static func choice(id: String?) -> BrainChoice { all.first { $0.id == id } ?? local }
+    public static func choice(id: String?) -> BrainChoice {
+        guard let id else { return chatGPT }
+        return all.first { $0.id == id } ?? local
+    }
 
     /// Names, defaults and hints that `BrainLaunch` already has.
     private static func choice(_ vendor: String, name: String) -> BrainChoice {

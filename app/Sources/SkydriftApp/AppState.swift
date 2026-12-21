@@ -162,7 +162,7 @@ final class AppState: ObservableObject {
         asksFirst = defaults.object(forKey: "asksFirst") as? Bool ?? true
         liveVideo = false
         kingletEnabled = defaults.object(forKey: "kingletEnabled") as? Bool ?? true
-        cloudFirst = defaults.bool(forKey: "cloudFirst")
+        cloudFirst = defaults.object(forKey: "cloudFirst") as? Bool ?? true
         brainID = BrainCatalog.choice(id: defaults.string(forKey: "backupActionModel")).id
         models = defaults.dictionary(forKey: "models") as? [String: String] ?? [:]
         brainURL = defaults.string(forKey: "brainURL") ?? Skydrift.defaultBrainURL

@@ -60,12 +60,12 @@ def post(line):
 
 
 @pytest.mark.parametrize("said", [
-    "tweet hey, I am tweeting from Hemant's Mac", "Open Twitter and tweet, hey, I am tweeting from Hemant's Mac.",
-    "post on X saying hey, I am tweeting from Hemant's Mac", "make a tweet that says hey, I am tweeting from Hemant's Mac",
-    'open X and post a tweet saying "hey, I am tweeting from Hemant\'s Mac"', "Open Twitter and tweet that hey, I am tweeting from Hemant's Mac"])
+    "tweet hey, I am tweeting from Sam's Mac", "Open Twitter and tweet, hey, I am tweeting from Sam's Mac.",
+    "post on X saying hey, I am tweeting from Sam's Mac", "make a tweet that says hey, I am tweeting from Sam's Mac",
+    'open X and post a tweet saying "hey, I am tweeting from Sam\'s Mac"', "Open Twitter and tweet that hey, I am tweeting from Sam's Mac"])
 def test_a_tweet_is_filled_in_and_not_sent(said):
     (line,) = lines(said)
-    assert post(line) == "Hey, I am tweeting from Hemant's Mac"
+    assert post(line) == "Hey, I am tweeting from Sam's Mac"
 
 
 @pytest.mark.parametrize("said", ["tweet about my launch", "tweet this", "post on X that", "tweet a joke about cats"])

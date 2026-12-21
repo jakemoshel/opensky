@@ -92,7 +92,7 @@ private struct PermissionsStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) {
             Text(state.permissions.missing
-                 ? "Choose Allow, then turn on OpenSkyDiver in macOS if prompted. You can change access later in Settings."
+                 ? "Choose Allow to ask macOS for access. If a row says Open Settings, turn on OpenSkyDiver there."
                  : "All permissions are on. You can change them in System Settings under Privacy & Security.")
                 .font(Sky.body).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
             VStack(spacing: Sky.Space.s) {
@@ -102,7 +102,7 @@ private struct PermissionsStep: View {
                 }
                 if PermissionsModel.canRelaunch && (!state.permissions.granted.contains(.accessibility) || !state.permissions.granted.contains(.screen)) {
                     Hairline()
-                    DisclosureGroup("Can’t find the app or still waiting for access?") {
+                    DisclosureGroup("Add the app or recheck permissions") {
                         PermissionRescueRow().padding(.top, Sky.Space.s)
                     }
                     .font(Sky.body)
@@ -141,9 +141,9 @@ private struct BrainStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) {
-            Text("Kinglet handles local screen decisions when its server is running. An optional backup can receive requests and screenshots when local actions need help.")
+            Text("Local actions handle simple requests. A cloud planner can receive requests and screenshots when a task needs a plan.")
                 .font(Sky.body).foregroundStyle(Sky.ink2).fixedSize(horizontal: false, vertical: true)
-            SkySegments("Cloud backup", selection: Binding(get: { choice }, set: select),
+            SkySegments("Cloud planner", selection: Binding(get: { choice }, set: select),
                         options: [(.local, "Off"), (.chatGPT, "Codex"), (.claude, "Claude API"), (.other, "Other")])
             if choice != .local {
                 backupSetup

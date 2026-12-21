@@ -37,10 +37,10 @@ extension ClientSession {
                 self.endSpokenCorrection(warn: false)
                 return true
             }
-            return self.consumeSpokenStop(text)
+            return self.consumeSpokenStop(text, deliberate: self.deliberateSpeech != nil)
         }
         voice.onAddressedControlPartial = { [weak self] text in
-            guard let self, SpokenRunStop.isAddressedAbort(text) else { return }
+            guard let self, SpokenRunStop.isAddressedAbort(text) || SpokenRunStop.isRepeatedAbort(text) else { return }
             if self.spokenCorrection != nil { self.endSpokenCorrection(warn: false) }
             else if self.hasVoiceInterruptibleWork { self.userStop() }
         }
@@ -80,9 +80,13 @@ extension ClientSession {
     /// Recognize a spoken abort locally, before waiting for a final transcript
     /// or sending anything to a decision model. The same hard stop releases
     /// input and rejects late commands; a fresh request can steer afterwards.
-    @discardableResult public func consumeSpokenStop(_ text: String) -> Bool {
-        guard hasVoiceInterruptibleWork,
-              SpokenRunStop.matches(text) else { return false }
+    @discardableResult public func consumeSpokenStop(_ text: String, deliberate: Bool = false) -> Bool {
+        guard hasVoiceInterruptibleWork else { return false }
+        guard (deliberate && SpokenRunStop.matches(text)) || SpokenRunStop.isAddressedAbort(text)
+                || SpokenRunStop.isRepeatedAbort(text) else {
+            // An unaddressed final control must not fall through to the brain as a new task.
+            return SpokenRunStop.matches(text) || SpokenRunStop.isRepeatPrefix(text)
+        }
         voiceInterruptedRun = false
         voicePreviewDispatched = false
         userStop()
@@ -92,6 +96,10 @@ extension ClientSession {
     /// A leading No during an active hold stops the old request just as Stop
     /// does. Only this utterance may finish, and only its final can redirect.
     @discardableResult public func consumeSpokenPartialStop(_ text: String) -> Bool {
+        if SpokenRunStop.isRepeatedAbort(text) {
+            if spokenCorrection != nil { endSpokenCorrection(warn: false); return true }
+            return consumeSpokenStop(text)
+        }
         if spokenCorrection != nil {
             if SpokenRunStop.isLeadingStop(text) { endSpokenCorrection(warn: false) }
             return true
@@ -115,7 +123,9 @@ extension ClientSession {
             }
             return true
         }
-        return consumeSpokenStop(text)
+        let deliberate = deliberateSpeech != nil
+        guard deliberate || SpokenRunStop.isAddressedAbort(text) else { return false }
+        return consumeSpokenStop(text, deliberate: deliberate)
     }
 
     /// Do not let a protected final fall through to dictation or offline
@@ -396,6 +406,22 @@ enum SpokenRunStop {
 
     static func isAddressedAbort(_ text: String) -> Bool {
         text.range(of: spokenAddress + trailingAbort, options: .regularExpression) != nil
+    }
+
+    private static func repetition(_ text: String) -> (word: Substring, count: Int)? {
+        let words = text.lowercased().split { $0.isWhitespace || $0.isPunctuation }
+        guard let word = words.first, word == "stop" || word == "no",
+              words.allSatisfy({ $0 == word }) else { return nil }
+        return (word, words.count)
+    }
+
+    static func isRepeatedAbort(_ text: String) -> Bool {
+        guard let repeatPhrase = repetition(text) else { return false }
+        return repeatPhrase.count >= (repeatPhrase.word == "stop" ? 4 : 3)
+    }
+
+    static func isRepeatPrefix(_ text: String) -> Bool {
+        repetition(text) != nil
     }
 
     static func isLeadingNo(_ text: String) -> Bool {

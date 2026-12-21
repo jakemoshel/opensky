@@ -2,6 +2,14 @@
 
 OpenSkyDiver is a menu bar app for voice control and on-screen guidance. Swift handles permissions, speech, screen capture, Accessibility and overlays. The Python service handles planning, routing and safety checks. Some internal names still use Skydrift.
 
+## Required local update after code changes
+
+After changing the app, its Python brain, or runtime configuration, rebuild and update the OpenSkyDiver copy Jake actually uses on this Mac before handing back. This applies to local working-tree changes and merged changes. A passing test, a source-only patch, or a staged preview does not satisfy this requirement.
+
+1. Identify the active bundle, its signing identity, and the registered brain. Preserve the previous bundle for rollback and keep existing settings and permissions.
+2. Finish any active task, quit the app normally, install the verified replacement at its existing path, and reopen that copy. For a source install, register the updated brain. For a bundled install, update its embedded brain too.
+3. Verify the installed signature, the running bundle path, the connected brain and the changed behavior. In the handoff, state what was installed and verified. If an active task, system permission prompt, signing issue or other concrete blocker prevents completion, identify the exact remaining step and why.
+
 ## 1. Check the Mac and the checkout
 
 Run these in the repo root. If you still need the source, clone https://github.com/jakemoshel/opensky.git into a stable, space-free local path outside synced folders. Do not replace a working checkout.

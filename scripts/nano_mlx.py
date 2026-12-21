@@ -14,8 +14,8 @@ SOURCE = ROOT / "hub/models--manjunathshiva--opendecider-nano/snapshots" / REVIS
 
 
 class Tokens:
-    def __init__(self):
-        self.tokenizer = Tokenizer.from_file(str(SOURCE / "tokenizer.json"))
+    def __init__(self, source):
+        self.tokenizer = Tokenizer.from_file(str(source / "tokenizer.json"))
         self.tokenizer.encode_special_tokens = True
         self.tokenizer.no_padding()
         self.tokenizer.no_truncation()
@@ -29,16 +29,23 @@ class Tokens:
 class Nano:
     device = "mlx"
 
-    def __init__(self, bits):
+    def __init__(self, bits, source=SOURCE):
         self.bits = bits
-        self.tokens = Tokens()
-        self.config = json.loads((SOURCE / "config.json").read_text())
-        self.weights = mx.load(str(SOURCE / "model.safetensors"))
-        self.head = mx.load(str(SOURCE / "head.safetensors"))
-        for key, weight in self.weights.items():
-            if weight.ndim == 2 and key.startswith("layers.") and bits < 16:
+        self.tokens = Tokens(source)
+        self.config = json.loads((source / "config.json").read_text())
+        self.weights = mx.load(str(source / "model.safetensors"))
+        self.head = mx.load(str(source / "head.safetensors"))
+        for key, weight in list(self.weights.items()):
+            if not key.endswith(".weight"):
+                continue
+            prefix = key.removesuffix(".weight")
+            if prefix + ".scales" in self.weights:
+                self.weights[key] = (weight, self.weights.pop(prefix + ".scales"),
+                                     self.weights.pop(prefix + ".biases"))
+            elif weight.ndim == 2 and key.startswith("layers.") and bits < 16:
                 self.weights[key] = mx.quantize(weight, group_size=64, bits=bits)
-            elif bits == 32:
+        if bits == 32:
+            for key, weight in self.weights.items():
                 self.weights[key] = weight.astype(mx.float32)
         mx.eval(self.weights, self.head)
         mx.clear_cache()
@@ -99,9 +106,10 @@ class Nano:
         return result
 
 
-def load(bits):
+def load(bits, source=SOURCE):
     mx.set_cache_limit(32 << 20)
-    return OpenDecider(Nano(bits), json.loads((SOURCE / "opendecider.json").read_text()))
+    meta = json.loads((source / "opendecider.json").read_text())
+    return OpenDecider(Nano(meta.get("quantization_bits", bits), source), meta)
 
 
 if __name__ == "__main__":
@@ -111,8 +119,9 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--weights", type=Path, default=SOURCE)
     args = parser.parse_args()
     settings = Settings.from_env(model="manjunathshiva/opendecider-nano", revision=REVISION,
                                  host="127.0.0.1", port=args.port)
-    app = create_app(model=load(8), settings=settings)
+    app = create_app(model=load(8, args.weights), settings=settings)
     uvicorn.run(app, host=settings.host, port=settings.port, log_level=settings.log_level)

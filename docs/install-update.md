@@ -1,6 +1,6 @@
 # Install or update OpenSkyDiver
 
-OpenSkyDiver runs on Apple Silicon with macOS 14 or newer. Releases are previews. Check the version in the [Releases list](https://github.com/jakemoshel/opensky/releases), which includes prereleases. On GitHub, use **Watch → Custom → Releases** for email or GitHub notifications. Updates are manual. For an older release, use the app and disk image filenames listed on that release page.
+OpenSkyDiver runs on Apple Silicon with macOS 14 or newer. Choose **Check for Updates…** in the app menu or right-click the menu bar icon. The check includes published previews and links to their release notes. Follow the install steps below to apply an update. You can also check the [public releases](https://github.com/jakemoshel/openskydiver/releases) or use **Watch → Custom → Releases** on GitHub for notifications. For an older release, use the app and disk image filenames listed on that release page.
 
 ## Build locally
 

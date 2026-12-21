@@ -77,6 +77,43 @@ def test_uncertain_circle_uses_local_vision_and_drops_stale_result(monkeypatch):
     asyncio.run(run())
 
 
+def test_black_box_uses_native_controls_before_rectangle_detection(monkeypatch):
+    async def run():
+        s = Session(Config(provider="none", decider="local"))
+        s.ring.push(Frame(b"jpg", 640, 480, 0, meta={"display": 1}))
+        snapshot = {"display": 1, "frame": [640, 480], "elements": [
+            {"role": "AXButton", "title": "Black box", "x": 10, "y": 20, "w": 80, "h": 30},
+        ]}
+        ink = []
+
+        async def emit(kind, /, **data):
+            if kind == "ink.draw":
+                ink.append(data["rect"])
+            return True
+
+        detector_calls = []
+
+        def detect(_):
+            detector_calls.append(True)
+            return [100, 200, 80, 30]
+
+        monkeypatch.setattr("skydrift.server.session.dark_rectangle", detect)
+        monkeypatch.setattr(s, "emit", emit)
+        try:
+            request = {"text": "circle the black box", "explicit": True, "ax_snapshot": snapshot}
+            await s._process_utterance(request, s.generation)
+            assert ink == [[10, 20, 80, 30]]
+            assert not detector_calls
+            request["ax_snapshot"] = {**snapshot, "elements": []}
+            await s._process_utterance(request, s.generation)
+            assert ink[-1] == [100, 200, 80, 30]
+            assert len(detector_calls) == 1
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
 def test_plain_language_task_uses_the_same_local_circle(monkeypatch):
     async def run():
         s = Session(Config(decider="local"))

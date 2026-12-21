@@ -20,9 +20,7 @@ public enum FluidVoice {
         case .unified:
             let manager = UnifiedAsrManager()
             try await manager.loadModels(to: folder, progressHandler: report)
-            var voice = VoiceModels(detector: SileroDetector(detector), transcriber: UnifiedTranscriber(manager: manager))
-            voice.earlybird = await LocalSpeechWorker.configured(in: folder)
-            return voice
+            return VoiceModels(detector: SileroDetector(detector), transcriber: UnifiedTranscriber(manager: manager))
         case .v3:
             // FluidAudio stores the files next to the folder name it is given.
             let models = try await AsrModels.downloadAndLoad(to: folder.appendingPathComponent(version.modelEntry), version: .v3, progressHandler: report)
@@ -96,15 +94,40 @@ public final class MicrophoneSource: VoiceAudioSource {
         var errorDescription: String? { "no input device" }
     }
 
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
+    private let voiceProcessing: Bool
     private var onSamples: (@Sendable ([Float]) -> Void)?
     private var observer: NSObjectProtocol?
 
-    public init() {}
+    public init(voiceProcessing: Bool = false) {
+        self.voiceProcessing = voiceProcessing
+    }
 
     public func start(_ onSamples: @escaping @Sendable ([Float]) -> Void) throws {
         self.onSamples = onSamples
-        try open()
+        do {
+            if voiceProcessing {
+                let input = engine.inputNode
+                try input.setVoiceProcessingEnabled(true)
+                input.voiceProcessingOtherAudioDuckingConfiguration = .init(
+                    enableAdvancedDucking: false, duckingLevel: .min
+                )
+            }
+            try open()
+        } catch {
+            guard voiceProcessing else {
+                self.onSamples = nil
+                throw error
+            }
+            NSLog("Skydrift: using standard microphone capture: %@", error.localizedDescription)
+            engine = AVAudioEngine()
+            do {
+                try open()
+            } catch {
+                self.onSamples = nil
+                throw error
+            }
+        }
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             guard let self, self.onSamples != nil else { return }
             self.engine.inputNode.removeTap(onBus: 0)
