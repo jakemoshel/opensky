@@ -6,7 +6,7 @@
 
 Ask OpenSkyDiver to open an app, find a control, or mark where to click. On Apple Silicon, the local voice and screen models can prepare supported actions while you speak. General and multi-step requests require a verified cloud planner and your consent.
 
-[Install, update, or roll back](docs/install-update.md) · [Set up local models](docs/decision-models.md#kinglet-2b-on-apple-silicon) · [Preview releases](https://github.com/jakemoshel/opensky/releases)
+[Install, update, or roll back](docs/install-update.md) · [Set up local models](docs/decision-models.md#kinglet-2b-on-apple-silicon) · [Preview releases](https://github.com/jakemoshel/openskydiver/releases)
 
 ## Things to say
 
@@ -25,8 +25,8 @@ Ask OpenSkyDiver to open an app, find a control, or mark where to click. On Appl
 An agent can run the commands below on an Apple Silicon Mac with macOS 14+, Apple's Command Line Tools, Git, and Python 3.11+ or uv. Clone into a local development directory outside file-sync folders.
 
 ```bash
-git clone https://github.com/jakemoshel/opensky.git
-cd opensky
+git clone https://github.com/jakemoshel/openskydiver.git
+cd openskydiver
 make app
 open app/build/OpenSkyDiver.app
 ```
@@ -125,7 +125,7 @@ Open **Settings → Model Logs** to see recent calls, filter by **Local** or **C
 
 ## Status
 
-Report bugs in [OpenSkyDiver issues](https://github.com/jakemoshel/opensky/issues). Include your macOS version, build and a minimal reproduction. Remove private text, screenshots, tokens and paths. Use [private reporting](SECURITY.md) for vulnerabilities.
+Report bugs in [OpenSkyDiver issues](https://github.com/jakemoshel/openskydiver/issues). Include your macOS version, build and a minimal reproduction. Remove private text, screenshots, tokens and paths. Use [private reporting](SECURITY.md) for vulnerabilities.
 
 To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md) and run `make test`. More detail is in [decision models](docs/decision-models.md) and [latency](docs/latency.md).
 
@@ -133,4 +133,4 @@ To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md) and run `make test`. More
 
 [MIT](LICENSE). Notices for third-party code are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). OpenSkyDiver is an independent project and is not affiliated with OpenAI.
 
-<p align="center"><b>If you like the repo, <a href="https://github.com/jakemoshel/opensky">give it a star ⭐</a></b><br>It helps other people find it.</p>
+<p align="center"><b>If you like the repo, <a href="https://github.com/jakemoshel/openskydiver">give it a star ⭐</a></b><br>It helps other people find it.</p>
