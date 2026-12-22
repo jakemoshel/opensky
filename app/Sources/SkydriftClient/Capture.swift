@@ -278,6 +278,10 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
     /// The display capture shows or is moving to. Nil while none is known.
     public var captured: DisplayGeometry? { lock.withLock { upcoming?.full } }
 
+    var needsDisplayRecovery: Bool {
+        lock.withLock { !switcher.isStopped && switcher.current == nil && switcher.pending == nil }
+    }
+
     /// The mapping the next frames will have: that of the display capture is
     /// moving to, else the current one.
     public var expectedMapping: Mapping? {
@@ -467,14 +471,19 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
         restarts += 1
         queue.asyncAfter(deadline: .now() + Self.restartDelay) { [weak self] in
             guard let self, !self.stopped, self.stream == nil, self.lock.withLock({ self.switcher.pending }) == nil else { return }
-            if !self.follow(self.restartDisplay()) { self.scheduleRestart(why) }
+            guard let display = self.restartDisplay(), self.follow(display) else {
+                self.scheduleRestart(why)
+                return
+            }
         }
     }
 
-    private func restartDisplay() -> CGDirectDisplayID {
-        if options.targetApp != nil { return Displays.target(for: bound?.pid).id }
-        if displays().contains(where: { $0.id == fullDisplay.id }) { return fullDisplay.id }
-        return Displays.target(for: Apps.lastNonSelfFrontmostApp?.pid).id
+    private func restartDisplay() -> CGDirectDisplayID? {
+        let active = displays()
+        guard !active.isEmpty else { return nil }
+        if options.targetApp == nil, active.contains(where: { $0.id == fullDisplay.id }) { return fullDisplay.id }
+        let pid = options.targetApp != nil ? bound?.pid : Apps.lastNonSelfFrontmostApp?.pid
+        return Displays.target(window: pid.flatMap(Displays.frontWindow), displays: active).id
     }
 
     /// Whole-display capture started before this app had any window, so the

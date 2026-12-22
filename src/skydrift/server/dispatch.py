@@ -754,7 +754,7 @@ class SessionBrain(Brain):
             if operation != "plan":
                 raise PlannerBlocked("Submit a new request to use the cloud planner.")
             if len(images) != 1:
-                raise PlannerBlocked("The cloud planner needs one screen frame. Check Screen Recording access.")
+                raise PlannerBlocked("The cloud planner needs a current screen frame. Check the capture status and try again.")
             await self._check_cloud_frame(images[0], planning=True)
         async with aclosing(super().provider_stream(messages, images, operation, max_tokens=max_tokens)) as stream:
             async for chunk in stream:

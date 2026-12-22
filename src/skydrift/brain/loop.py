@@ -822,7 +822,7 @@ class Brain:
             prewarm(system_prompt(self.space, pointer=self.pointer is not None))
         first = await self.ring.wait_first(timeout=5.0)
         if first is None:
-            return RunResult("error", error="no frames captured (Screen Recording permission?)")
+            return RunResult("error", error="No screen frame arrived. Check that a display is active and OpenSkyDiver can capture it.")
         if self.transcript:
             await self.ground_target(self.transcript[-1], first)
         else:

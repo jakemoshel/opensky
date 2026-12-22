@@ -29,6 +29,19 @@ import Testing
         #expect(model.pillRect == nil)
     }
 
+    @Test func aReplyAppearsInThePillUntilTheNextRequest() {
+        model.transcript("What changed?")
+        model.setLabel("Thinking")
+        model.say("The file was saved.")
+        #expect(model.pill != .reply("The file was saved."))
+        model.setLabel("Listening")
+        #expect(model.pill == .reply("The file was saved."))
+        #expect(model.pill.icon == .on)
+
+        model.speechStarted()
+        #expect(model.pill != .reply("The file was saved."))
+    }
+
     @Test func everyStateHasItsSizeLineAndIcon() {
         let ask = PillState.confirm(ConfirmPrompt(summary: "click 1 1 [Send]"))
         let table: [(PillState, CGFloat?, LineShape, PillState.Icon)] = [

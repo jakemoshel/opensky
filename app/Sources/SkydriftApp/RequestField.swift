@@ -115,7 +115,7 @@ struct CommandBar: View {
         case .idle, .listening: return nil
         case .hearing(let words): return words
         case .heard(let words): return "“\(words)”"
-        case .preparing, .acting, .confirm, .stopped, .control: return buddy.pill.text
+        case .preparing, .acting, .confirm, .reply, .stopped, .control: return buddy.pill.text
         }
     }
 }

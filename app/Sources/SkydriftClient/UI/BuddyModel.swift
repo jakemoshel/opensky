@@ -171,8 +171,9 @@ public final class BuddyModel: ObservableObject {
         if let notice { return notice.state }
         if state == .working { return .acting(acting ?? labelText) }
         if let hearing { return .hearing(hearing) }
+        if state == .thinking { return .heard(heard?.text ?? labelText) }
+        if let bubble { return .reply(bubble.text) }
         if let heard { return .heard(heard.text) }
-        if state == .thinking { return .heard(labelText) }
         if micOn, let preparing { return .preparing(preparing) }
         // skydrift-client has no switch: sound arriving means its microphone is on.
         if micOn || (state == .listening && (levels.last ?? 0) > 0) { return .listening }

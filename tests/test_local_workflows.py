@@ -10,7 +10,7 @@ from skydrift.types import Frame
 
 @pytest.mark.parametrize("explicit", [True, False])
 @pytest.mark.parametrize("ready", [True, False])
-@pytest.mark.parametrize("snapshot", [True, False])
+@pytest.mark.parametrize("snapshot", [True, False, "interrupted"])
 def test_multi_step_app_request_never_executes_a_local_first_step(monkeypatch, explicit, ready, snapshot):
     async def run():
         spec = "codex:fixture"
@@ -59,9 +59,13 @@ def test_multi_step_app_request_never_executes_a_local_first_step(monkeypatch, e
         frame = Frame(b"fixture", 80, 60, s.clock.now(), meta={"display": 1})
         s.ring.push(frame)
         original_wait = s.ring.wait_for
+        snapshot_waiting = asyncio.Event()
 
         async def fresh_frame(predicate, timeout):
             if timeout == 3:
+                if snapshot == "interrupted" and len(review_requests) == 1:
+                    snapshot_waiting.set()
+                    await asyncio.Future()
                 seq = s.ring.newest().seq + 1
                 meta = {"display": 1}
                 if snapshot:
@@ -80,6 +84,17 @@ def test_multi_step_app_request_never_executes_a_local_first_step(monkeypatch, e
         try:
             if ready:
                 await s._process_utterance(data, s.generation)
+                if snapshot == "interrupted":
+                    await asyncio.wait_for(snapshot_waiting.wait(), timeout=1)
+                    first_job = s.job
+                    next_request = {**data, "text": "open Calendar then press cmd+n"}
+                    await asyncio.wait_for(s._process_utterance(next_request, s.generation), timeout=1)
+                    assert first_job.done()
+                    first = s.tasks.list()[0]
+                    assert first.status == "done"
+                    assert s.tasks.notes(first.id)[-1] == "Could not verify the result."
+                    assert len(s.tasks.list()) == 2
+                    return
                 await asyncio.wait_for(s.job, timeout=1)
                 await asyncio.wait_for(review_started.wait(), timeout=1)
                 first = s.tasks.list()[0]

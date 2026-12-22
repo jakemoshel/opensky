@@ -13,6 +13,7 @@ public enum PillState: Equatable {
     /// A request was understood and nothing has acted on it yet.
     case heard(String)
     case acting(String)
+    case reply(String)
     case confirm(ConfirmPrompt)
     /// "Stopped", or why OpenSkyDiver stopped by itself.
     case stopped(String)
@@ -49,7 +50,7 @@ public enum PillState: Equatable {
         case .idle: return CGSize(width: 72, height: Self.height)
         case .listening: return CGSize(width: 148, height: Self.height)
         case .hearing: return CGSize(width: Self.hearingWidth, height: Self.height)
-        case .preparing(let text), .stopped(let text): return fit(text, in: 148...Self.widest)
+        case .preparing(let text), .reply(let text), .stopped(let text): return fit(text, in: 148...Self.widest)
         case .control: return fit(text, in: 148...Self.widest)
         case .heard(let text): return fit(text, extra: Layout.mark + Layout.gap, in: 220...Self.widest)
         case .acting(let text):
@@ -66,7 +67,7 @@ public enum PillState: Equatable {
         switch self {
         case .idle: return ""
         case .listening: return "Listening"
-        case .preparing(let t), .hearing(let t), .heard(let t), .acting(let t), .stopped(let t): return t
+        case .preparing(let t), .hearing(let t), .heard(let t), .acting(let t), .reply(let t), .stopped(let t): return t
         case .confirm(let p): return p.question
         case .control: return "You have control"
         }
@@ -76,7 +77,7 @@ public enum PillState: Equatable {
     public func line(remaining: Double = 1) -> LineShape {
         switch self {
         case .idle, .preparing: return .dotted
-        case .heard: return .flat
+        case .heard, .reply: return .flat
         case .listening, .hearing: return .ripple
         case .acting: return .sweep
         case .confirm: return .broken(remaining: remaining)
@@ -87,7 +88,7 @@ public enum PillState: Equatable {
     public var lineColor: Color {
         switch self {
         case .idle, .preparing: return Sky.wave
-        case .listening, .hearing, .heard, .acting: return Sky.live
+        case .listening, .hearing, .heard, .acting, .reply: return Sky.live
         case .confirm: return Sky.live
         case .stopped, .control: return Sky.ink
         }
@@ -99,7 +100,7 @@ public enum PillState: Equatable {
     public var icon: Icon {
         switch self {
         case .idle: return .off
-        case .preparing, .listening, .hearing, .heard, .acting: return .on
+        case .preparing, .listening, .hearing, .heard, .acting, .reply: return .on
         case .confirm: return .confirming
         case .stopped, .control: return .stopped
         }

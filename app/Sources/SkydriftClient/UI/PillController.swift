@@ -136,8 +136,8 @@ public final class PillController: NSObject, NSPopoverDelegate {
         let text: String
         if case .stopped(let notice) = model.pill, notice != "Stopped" {
             text = notice
-        } else if let reply = model.bubble {
-            text = reply.text
+        } else if case .reply(let reply) = model.pill {
+            text = reply
         } else {
             onToggle?()
             return

@@ -391,6 +391,10 @@ public final class ClientSession {
         }
         watch(.default, NSApplication.didChangeScreenParametersNotification) { [weak self] _ in self?.screensChanged() }
         guard config.targetApp == nil else { return }
+        watch(NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification) { [weak self] _ in
+            guard let self, self.capturer?.needsDisplayRecovery == true else { return }
+            self.screensChanged()
+        }
         watch(NSWorkspace.shared.notificationCenter, NSWorkspace.didActivateApplicationNotification) { [weak self] n in
             guard let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
             self?.activated(app.processIdentifier)
@@ -420,9 +424,17 @@ public final class ClientSession {
 
     /// The captured display was unplugged, mirrored, moved or resized.
     func screensChanged() {
-        guard let capturer, let shown = capturer.captured else { return }
+        guard let capturer else { return }
         let displays = executor.displays()
-        guard !displays.contains(shown) else { return }
+        guard !displays.isEmpty else { return }
+        if !capturing, capturer.stopped, connection.isOpen {
+            capturer.stop()
+            startCapture()
+            return
+        }
+        guard !capturer.stopped,
+              capturer.needsDisplayRecovery || capturer.captured.map({ !displays.contains($0) }) == true
+        else { return }
         let pid = config.targetApp != nil ? capturer.bound?.pid : utteranceApp()?.pid
         let id = Displays.target(window: pid.flatMap(executor.frontWindow), displays: displays).id
         events.log("displays changed, capturing display \(id)")
@@ -793,6 +805,9 @@ public final class ClientSession {
             if let c = try? env.payload(ClockReport.self) { events.clock(c) }
         case EventType.error:
             if let e = try? env.payload(ErrorEvent.self) {
+                if e.code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }) {
+                    events.log("brain error: \(e.code)")
+                }
                 overlay?.model.showError(e.message)
                 events.error(e)
             }

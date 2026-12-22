@@ -366,6 +366,7 @@ class Session:
         self.audio = bytearray()
         self.job = None
         self._capturing_completion = False
+        self._completion_snapshot: asyncio.Task | None = None
         self._completion_reviews: set[asyncio.Task] = set()
         self._voice_stream_retirement = PlannerStreamRetirement()
         self.current = None
@@ -1433,11 +1434,21 @@ class Session:
                 self.tasks.done(t.id)
                 self.current = None
                 self.tasks.note("Checking result in background.", t.id)
-                await self._publish_task(self.tasks.get(t.id))
-                await self.label("Listening")
+                snapshot = asyncio.create_task(b.capture_completion())
+                self._completion_snapshot = snapshot
                 try:
-                    review_frame = await b.capture_completion()
+                    await self._publish_task(self.tasks.get(t.id))
+                    await self.label("Listening")
+                    try:
+                        review_frame = await snapshot
+                    except asyncio.CancelledError:
+                        if asyncio.current_task().cancelling():
+                            raise
                 finally:
+                    self._completion_snapshot = None
+                    if not snapshot.done():
+                        snapshot.cancel()
+                        await asyncio.gather(snapshot, return_exceptions=True)
                     if review_frame is None:
                         self.tasks.note("Could not verify the result.", t.id)
             if result.status not in ("done", "asked"):
@@ -2389,8 +2400,10 @@ class Session:
         if gen != self.generation or not decision.addressed or decision.mode == "ignore":
             return
 
-        # Speech can route while the final frame is captured. Its actions wait for that snapshot.
+        # A new request takes priority over an optional completion screenshot.
         if self._capturing_completion and self.job is not None:
+            if self._completion_snapshot is not None:
+                self._completion_snapshot.cancel()
             await asyncio.gather(asyncio.shield(self.job), return_exceptions=True)
             if gen != self.generation:
                 return
