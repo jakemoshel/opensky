@@ -43,6 +43,9 @@ struct OnboardingView: View {
         .buttonStyle(SkyButton())
         .onAppear(perform: entered)
         .onChange(of: step) { _, _ in entered() }
+        .onChange(of: state.plannerReady) { _, ready in
+            if ready && step > 0 { finishSetup() }
+        }
     }
 
     private var buttons: some View {
@@ -59,14 +62,18 @@ struct OnboardingView: View {
                 main("Continue") { state.onboardingStep = 1 }
             } else {
                 main("Get started") {
-                    guard state.plannerReady else { return }
-                    state.onboarded = true
-                    state.onboardingStep = 0
-                    finish()
+                    finishSetup()
                 }
                 .disabled(!state.plannerReady)
             }
         }
+    }
+
+    private func finishSetup() {
+        guard state.plannerReady else { return }
+        state.onboarded = true
+        state.onboardingStep = 0
+        finish()
     }
 
     private func main(_ title: String, action: @escaping () -> Void) -> some View {
@@ -146,8 +153,11 @@ struct PlannerSetup: View {
     @ObservedObject var state: AppState
     var canDisconnect = false
     @State private var model = ""
-    @State private var confirmCheck = false
-    @State private var confirmPlanner = false
+    private var disclosure: String {
+        let screen = "Planning and final review send full screenshots of the active display to \(state.brainChoice.name). Planning can also send relevant accessibility context and selected text."
+        if state.brainChoice == BrainCatalog.chatGPT { return screen }
+        return screen + " The app checks the connection with a synthetic image. Your provider may charge for these checks."
+    }
 
     var body: some View {
         SettingRow(title: "Cloud planner", note: "General requests and requests with multiple steps require cloud setup.") {
@@ -168,8 +178,12 @@ struct PlannerSetup: View {
                 }
             } else {
                 Hairline()
-                BrainSetup(state: state, brain: state.brainChoice)
-                SettingRow(title: "Model") {
+                if let account = state.brainChoice.keyAccount {
+                    KeyField(state: state, account: account,
+                             hint: state.savedKeys.contains(account) ? state.brainChoice.hint : disclosure,
+                             connectsPlanner: true)
+                }
+                DisclosureGroup("Model") {
                     TextField("Model", text: $model, prompt: Text(state.model(for: state.brainChoice)))
                         .onSubmit { state.pick(model: model, for: state.brainChoice) }
                         .skyField()
@@ -178,34 +192,16 @@ struct PlannerSetup: View {
             }
         }
         Hairline()
-        SettingRow(title: state.plannerStatusText) {
-            if state.selectedPlanner != nil && !state.hasPlannerConsent {
-                Button("Finish setup") { confirmPlanner = true }
-            } else {
-                Button(state.plannerStatus == "checking" ? "Checking…" : "Check status") {
-                    if state.status != .connected { state.connect() }
-                    else if state.brainChoice == BrainCatalog.chatGPT { state.refreshAccount() }
-                    else if state.missingKey == nil, state.selectedPlanner != nil {
-                        confirmCheck = true
-                    }
+        let canConnect = state.selectedPlanner != nil && state.missingKey == nil &&
+            state.modelPreferenceScope.appliesNow && !state.plannerReady &&
+            state.plannerStatus != "checking" && state.status != .connecting
+        SettingRow(title: state.plannerStatusText, note: canConnect ? disclosure : nil) {
+            if canConnect {
+                Button(state.hasPlannerConsent ? "Retry connection" : "Connect") {
+                    state.connectCloudPlanner()
                 }
-                .disabled(state.plannerStatus == "checking" || state.selectedPlanner == nil)
+                .buttonStyle(SkyButton(fill: Sky.live, pill: true))
             }
-        }
-        .alert("Enable cloud planner?", isPresented: $confirmPlanner) {
-            Button("Enable cloud planner") { state.setPlannerConsent(true) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Planning and final review each send a screenshot of the entire active display to \(state.brainChoice.name). Planning can also send relevant accessibility context and selected text. Raw speech stays on this Mac.")
-        }
-        .confirmationDialog("Verify cloud planner?", isPresented: $confirmCheck) {
-            Button("Send test request") {
-                guard state.hasPlannerConsent, state.missingKey == nil, let session = state.session else { return }
-                state.plannerStatus = "checking"
-                session.verifyCloudPlanner()
-            }
-        } message: {
-            Text("Send a fixed prompt and a synthetic red square to the chosen provider. No screen or task data is included. Your provider may charge for it.")
         }
         if canDisconnect && state.hasPlannerConsent {
             SettingRow(title: "Cloud access") {

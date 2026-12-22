@@ -275,7 +275,7 @@ final class AppState: ObservableObject {
     var plannerStatusText: String {
         if !modelPreferenceScope.appliesNow { return "An app-managed brain is required." }
         if selectedPlanner == nil { return "Choose a cloud planner." }
-        if !hasPlannerConsent { return "Finish setup for \(brainChoice.name)." }
+        if !hasPlannerConsent { return "Connect \(brainChoice.name)." }
         if let missingKey { return missingKey }
         if status == .connecting { return "Connecting…" }
         if let missingChatGPTSetup { return missingChatGPTSetup }
@@ -298,8 +298,11 @@ final class AppState: ObservableObject {
         }
     }
 
+    private static let automaticPlannerCheck = "automaticCloudPlannerCheck"
+
     func setPlannerConsent(_ accepted: Bool) {
         guard !accepted || selectedPlanner != nil else { return }
+        if !accepted { defaults.removeObject(forKey: Self.automaticPlannerCheck) }
         plannerConsent = accepted ? selectedPlanner : nil
         defaults.set(plannerConsent, forKey: "fullDisplayPlanningAndReviewConsent")
         applyModelPreference()
@@ -334,11 +337,35 @@ final class AppState: ObservableObject {
 
     static let liveKey = "GEMINI_API_KEY"
 
+    func connectCloudPlanner() {
+        guard let selectedPlanner, missingKey == nil else { return }
+        defaults.set(selectedPlanner, forKey: Self.automaticPlannerCheck)
+        if hasPlannerConsent, status == .connected, let session, brainChoice != BrainCatalog.chatGPT, plannerStatus != "ready" {
+            plannerStatus = "checking"
+            session.verifyCloudPlanner()
+        } else {
+            setPlannerConsent(true)
+        }
+    }
+
+    func checkCloudPlannerOnConnect() {
+        guard hasPlannerConsent, brainChoice != BrainCatalog.chatGPT,
+              defaults.string(forKey: Self.automaticPlannerCheck) == selectedPlanner,
+              plannerStatus == "verification_required", let session else { return }
+        plannerStatus = "checking"
+        session.verifyCloudPlanner()
+    }
+
     /// False when macOS refused. The brain restarts with the new key.
-    func save(key: String, account: String) -> Bool {
+    func save(key: String, account: String, connectsPlanner: Bool = false) -> Bool {
         guard KeychainStore.save(key, account: account) else { return false }
         savedKeys.insert(account)
-        restartBrain()
+        if connectsPlanner {
+            if let selectedPlanner { defaults.set(selectedPlanner, forKey: Self.automaticPlannerCheck) }
+            setPlannerConsent(true)
+        } else {
+            restartBrain()
+        }
         return true
     }
 

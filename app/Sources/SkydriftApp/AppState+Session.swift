@@ -156,6 +156,7 @@ extension AppState {
         modelConfiguration = payload.modelConfiguration
         status = .connected
         plannerStatus = payload.planner_status
+        checkCloudPlannerOnConnect()
         if live { session?.startLive(provider: LiveProviders.appDefault) }
         refreshAccount()
         syncPill()

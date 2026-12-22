@@ -136,6 +136,7 @@ struct KeyField: View {
     @ObservedObject var state: AppState
     let account: String
     let hint: String
+    var connectsPlanner = false
     @State private var value = ""
     @State private var failed = false
 
@@ -150,9 +151,9 @@ struct KeyField: View {
                     Button("Remove", role: .destructive) { state.removeKey(account: account) }
                 } else {
                     SecureField("API key", text: $value, prompt: Text("API key")).labelsHidden().onSubmit(save).skyField()
-                    Button("Save", action: save)
+                    Button(connectsPlanner ? "Connect" : "Save", action: save)
                         .buttonStyle(SkyButton(fill: Sky.live, pill: true))
-                        .disabled(key.isEmpty)
+                        .disabled(key.isEmpty || (connectsPlanner && !state.modelPreferenceScope.appliesNow))
                 }
             }
             Text(failed ? "macOS did not save the key. Unlock your login keychain and try again." : hint)
@@ -168,7 +169,7 @@ struct KeyField: View {
 
     private func save() {
         guard !key.isEmpty else { return }
-        failed = !state.save(key: key, account: account)
+        failed = !state.save(key: key, account: account, connectsPlanner: connectsPlanner)
         if !failed { value = "" }
     }
 }
@@ -288,23 +289,5 @@ struct ClaudeSetup: View {
             }
         }
         .onAppear { command = BrainLaunch.mcpCommand(install: BrainProcess.readInstall()) }
-    }
-}
-
-/// Key or note for a brain that is not ChatGPT.
-struct BrainSetup: View {
-    @ObservedObject var state: AppState
-    let brain: BrainChoice
-
-    var body: some View {
-        Group {
-            if let account = brain.keyAccount {
-                KeyField(state: state, account: account, hint: brain.hint)
-            } else if brain == BrainCatalog.local {
-                Text(brain.hint).font(Sky.small).foregroundStyle(Sky.ink2)
-            } else {
-                Text("Plans with a fixed script. It clicks nothing.").font(Sky.small).foregroundStyle(Sky.ink2)
-            }
-        }
     }
 }
