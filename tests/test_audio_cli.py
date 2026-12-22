@@ -2,10 +2,14 @@ import array
 import asyncio
 import json
 import math
+from types import SimpleNamespace
+
+import pytest
 
 from skydrift.audio import EnergyVAD, FakeSTT, VoicePipeline, read_wav, write_wav
 from skydrift.audio.sources import resample, wav_chunks
-from skydrift.cli import build_parser, main
+from skydrift.cli import _voice_start, build_parser, main
+from skydrift.config import Config
 from skydrift.decide.fake import FakeDecider
 
 RATE = 16000
@@ -87,3 +91,33 @@ def test_cli_parser_and_replay(tmp_path, capsys):
     assert main(["replay", str(run)]) == 0
     out = capsys.readouterr().out
     assert "click 1 1" in out and "done: ok" in out and "400" in out
+
+
+def test_voice_start_reports_a_failed_audio_source(tmp_path):
+    args = SimpleNamespace(voice_file=str(tmp_path / "missing.wav"))
+
+    async def go():
+        brain = SimpleNamespace(add_utterance=lambda text: None)
+        await asyncio.wait_for(_voice_start(args, Config(stt="fake:hello"), FakeDecider({}), brain, lambda line: None), 5)
+
+    with pytest.raises(FileNotFoundError):
+        asyncio.run(go())
+
+
+def test_run_with_a_missing_voice_file_exits_with_a_message(tmp_path, monkeypatch, capsys):
+    from skydrift.capture import backends, displays
+
+    class Screen:
+        name = "fixture"
+
+        def grab(self, *_args, **_kwargs):
+            raise RuntimeError("no screen in tests")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SKYDRIFT_STT", "fake:hello")
+    monkeypatch.setenv("SKYDRIFT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(backends, "make_backend", lambda *_: Screen())
+    monkeypatch.setattr(displays, "pick_display", lambda *_: SimpleNamespace(display_id=1, width_pt=10, height_pt=10, scale=1))
+    args = ["run", "--voice-file", "missing.wav", "--no-tap", "--provider", "fake:scripted", "--decider", "local"]
+    assert main(args) == 2
+    assert "voice unavailable: FileNotFoundError" in capsys.readouterr().out
