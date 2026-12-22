@@ -171,8 +171,15 @@ def _is_focused_rule_command(text: str) -> bool:
 DISFLUENCY_RE = re.compile(r"\b(?:um+|uh+|er+|ah+|hmm+)\b(?:[,\s]+|$)", re.I)
 LEADING_FILLER_RE = re.compile(r"^\s*(?:you\s+know|like)\s*,\s*", re.I)
 SCRATCH_THAT_RE = re.compile(r"\bscratch\s+that\b[,.!?\s]*", re.I)
+# These phrases are also ordinary prose ("I'm sorry for being late", "let's make that happen"), and a
+# wrong match deletes the speaker's words. So a correction needs a pause on both sides ("5, sorry, 6"),
+# or a pause and then a number ("5, make that 6"). After "sorry" and "I mean", the new words must also
+# start with a number or be one last word: "Thanks Tom, sorry, I was late" corrects nothing.
 SELF_CORRECTION_RE = re.compile(
-    r"^(.*?)(\b[\w'-]+)\s*[,;—-]?\s*\b(?:wait\s+no|no\s+wait|actually\s+no|actually\s+make\s+that|make\s+that|i\s+mean|sorry)\b\s*[,;—-]?\s*(.+)$",
+    r"^(.*?)(\b[\w'-]+)\s*[,;—-]\s*(?:"
+    r"(?:wait\s+no|no\s+wait|actually\s+no|(?:actually\s+)?make\s+that)(?:\s*[,;—-]\s*|\s+(?=\d))|"
+    r"(?:i\s+mean|sorry)\s*[,;—-]\s*(?=\d|[\w'-]+[.!?]*$)"
+    r")(.+)$",
     re.I,
 )
 
@@ -210,7 +217,7 @@ def clean_dictation(text: str) -> str:
         s = " ".join(p for p in kept if p).strip()
 
     # Handle single-token / short-phrase self-corrections like "meet at 5, wait no, 6"
-    # or "go to lunch, I mean dinner".
+    # or "go to lunch, I mean, dinner".
     m = SELF_CORRECTION_RE.match(s)
     if m:
         prefix, _old, replacement = m.group(1), m.group(2), m.group(3).strip()
