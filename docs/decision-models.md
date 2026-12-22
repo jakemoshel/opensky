@@ -232,4 +232,6 @@ timing_gate_url = "http://127.0.0.1:8001"
 
 For “circle the Search button,” the local route checks the current Accessibility snapshot and can ask Kinglet to resolve the target from the screenshot. OpenSkyDiver drops the result if the displayed frame changes while Kinglet is deciding. Voice previews stay local. A verified cloud planner handles general requests after submission.
 
+To install or repair only Phonon Nano, run `scripts/setup-local-ai.sh --voice-only` from your checkout. Then start a new voice session in the app.
+
 For a fresh checkout, run `scripts/setup-local-ai.sh` before `scripts/run-local-ai.sh`. The Local Gate Model uses the OpenDive 23M timing checkpoint, which downloads separately from Kinglet's action weights. The timing endpoint decides only readiness. If it is unavailable, OpenSkyDiver waits for the final transcript. Phonon Nano, OpenDive model weights, and the Liquid AI backbone keep their upstream terms.

@@ -6,6 +6,10 @@ import Foundation
 /// Parakeet transcription, both CoreML on the Neural Engine.
 public enum FluidVoice {
     public static let load: VoiceModelLoader = { version, folder, progress in
+        let phononManifest = folder.appendingPathComponent(VoiceModelVersion.phononNano.modelEntry)
+        if version == .phononNano, !FileManager.default.fileExists(atPath: phononManifest.path) {
+            throw MissingPhononInstall()
+        }
         try prepareModelDirectory(folder)
         let detector = try await VadManager(config: VadConfig(defaultThreshold: 0.90), modelDirectory: folder)
         let report: ProgressHandler = { p in
@@ -15,7 +19,7 @@ public enum FluidVoice {
         }
         switch version {
         case .phononNano:
-            let worker = try await LocalSpeechWorker.load(folder.appendingPathComponent("phonon-nano.json"))
+            let worker = try await LocalSpeechWorker.load(phononManifest)
             return VoiceModels(detector: SileroDetector(detector), transcriber: worker)
         case .unified:
             let manager = UnifiedAsrManager()
@@ -27,6 +31,12 @@ public enum FluidVoice {
             let manager = AsrManager(config: .default)
             try await manager.loadModels(models)
             return VoiceModels(detector: SileroDetector(detector), transcriber: ParakeetTranscriber(manager: manager))
+        }
+    }
+
+    private struct MissingPhononInstall: LocalizedError {
+        var errorDescription: String? {
+            "Phonon Nano is missing. In the OpenSkyDiver checkout, run scripts/setup-local-ai.sh --voice-only."
         }
     }
 

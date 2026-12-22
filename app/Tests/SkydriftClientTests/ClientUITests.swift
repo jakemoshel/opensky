@@ -338,6 +338,17 @@ import Testing
         #expect(!files.fileExists(atPath: oldCache.path))
     }
 
+    @Test func missingPhononInstallExplainsHowToRestoreItBeforePreparingModels() async {
+        let models = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        do {
+            _ = try await FluidVoice.load(.phononNano, models) { _ in }
+            Issue.record("Expected a missing Phonon installation error")
+        } catch {
+            #expect(error.localizedDescription.contains("scripts/setup-local-ai.sh --voice-only"))
+        }
+        #expect(!FileManager.default.fileExists(atPath: models.path))
+    }
+
     @Test func theVoiceModelIsFoundWhereItIsKept() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("voice-test-\(UUID().uuidString)")
         #expect(!ParakeetVoiceEngine.onDisk(.unified, in: folder))
