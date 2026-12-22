@@ -365,6 +365,8 @@ class Session:
         self._voice_correction_ack: tuple[str, int] | None = None
         self.audio = bytearray()
         self.job = None
+        self._capturing_completion = False
+        self._completion_reviews: set[asyncio.Task] = set()
         self._voice_stream_retirement = PlannerStreamRetirement()
         self.current = None
         self.stopping = False
@@ -1140,13 +1142,15 @@ class Session:
         if stop_id is not None:
             self._cancel_pending_actions_before(generation)
         self._barge_in_asked()
-        self._save_paused_task()
+        if not self._capturing_completion:
+            self._save_paused_task()
         if self._shortcut_probe is None and self._early_action is None:
             # An ordinary final can finish transcribing after the next sound
             # starts; arming alone must not discard it.
             self._shortcut_speech = None
         try:
-            await self.stop()
+            if not self._capturing_completion:
+                await self.stop(cancel_reviews=False)
         except BaseException:
             if stop_id is not None:
                 self._stop_acks.pop(stop_id, None)
@@ -1198,18 +1202,13 @@ class Session:
 
     async def publish_tasks(self):
         for t in self.tasks.list():
-            notes = self.tasks.notes(t.id)
-            snap = (t.status, t.title, tuple(notes), t.id in self.stopped)
-            if self._published_tasks.get(t.id) == snap:
-                continue
-            if await self.emit(
-                "task.updated",
-                task_id=t.id,
-                title=t.title,
-                state="stopped" if t.id in self.stopped else t.status,
-                notes=notes,
-            ):
-                self._published_tasks[t.id] = snap
+            await self._publish_task(t)
+
+    async def _publish_task(self, task):
+        snapshot = self.describe(task)
+        snap = (task.status, task.title, tuple(snapshot["notes"]), task.id in self.stopped)
+        if self._published_tasks.get(task.id) != snap and await self.emit("task.updated", **snapshot):
+            self._published_tasks[task.id] = snap
 
     def pointer(self):
         """The pointer lane (a separate pointer model) is not part of Skydrift.
@@ -1396,9 +1395,11 @@ class Session:
         try:
             await self._plan(b, t, exchange)
         finally:
+            self._capturing_completion = False
             self._restore_mode()
 
     async def _plan(self, b, t, exchange=None):
+        review_frame = None
         try:
             if self.planner_policy is not None:
                 self.planner_policy.require(self.cfg, b.provider.name)
@@ -1424,6 +1425,18 @@ class Session:
             if exchange is not None:
                 exchange.status = result.status
                 exchange.outcome = summary
+            if result.status == "done" and self.planner_policy is not None and not b.cfg.dry_run:
+                self._capturing_completion = True
+                self.tasks.done(t.id)
+                self.current = None
+                self.tasks.note("Checking result in background.", t.id)
+                await self._publish_task(self.tasks.get(t.id))
+                await self.label("Listening")
+                try:
+                    review_frame = await b.capture_completion()
+                finally:
+                    if review_frame is None:
+                        self.tasks.note("Could not verify the result.", t.id)
             if result.status not in ("done", "asked"):
                 self.stopped.add(t.id)
                 await self.emit(
@@ -1448,10 +1461,29 @@ class Session:
         finally:
             if self._active_exchange is exchange:
                 self._active_exchange = None
-        self.tasks.done(t.id)
-        self.current = None
+        if self.current == t.id:
+            self.tasks.done(t.id)
+            self.current = None
         await self.publish_tasks()
-        await self.label("Listening")
+        if self.status != "Listening":
+            await self.label("Listening")
+        if review_frame is not None and not self.stopping:
+            review = asyncio.create_task(self._record_completion_review(b, t.id, summary, review_frame))
+            self._completion_reviews.add(review)
+            review.add_done_callback(self._completion_reviews.discard)
+
+    async def _record_completion_review(self, brain, task_id, summary, frame):
+        verdict = "unknown"
+        try:
+            verdict = await brain.review_completion(summary, frame)
+        finally:
+            self.tasks.note({
+                "confirmed": "Result verified.",
+                "contradicted": "Needs attention: the screenshot contradicts the reported result.",
+                "unknown": "Could not verify the result.",
+            }[verdict], task_id)
+        if (task := self.tasks.get(task_id)) is not None:
+            await self._publish_task(task)
 
     # ------------------------------------------------------- utterance worker
     def _save_paused_task(self):
@@ -2354,13 +2386,19 @@ class Session:
         if gen != self.generation or not decision.addressed or decision.mode == "ignore":
             return
 
+        # Speech can route while the final frame is captured. Its actions wait for that snapshot.
+        if self._capturing_completion and self.job is not None:
+            await asyncio.gather(asyncio.shield(self.job), return_exceptions=True)
+            if gen != self.generation:
+                return
+
         # 3. Interrupt any running task and remember it in 1-slot resume memory.
         # The "Paused" label makes the app drop what is left of it and aim at
         # the new utterance. A direct command cut off midway left only a label.
         if self._task_running() or self.current is not None or self.stopping or self.status not in ("Listening", "Paused"):
             if not self.fastpath.is_resume(rewritten):
                 self._save_paused_task()
-            await self.stop(require_fresh=False)
+            await self.stop(require_fresh=False, cancel_reviews=False)
             if gen != self.generation:
                 return
 
@@ -3058,7 +3096,7 @@ class Session:
     def _task_running(self) -> bool:
         return self.job is not None and not self.job.done()
 
-    async def stop(self, notify=True, require_fresh=True):
+    async def stop(self, notify=True, require_fresh=True, *, cancel_reviews=True):
         if self._task_running():
             self.log("task_stopped", task_id=self.current)
         self.stopping = True
@@ -3069,7 +3107,8 @@ class Session:
             self.live.cancel_tools()
         if require_fresh:
             self.fresh_after = self.clock.now()
-        for job in (self.transcription, self.job, self._planner_check_task):
+        reviews = tuple(self._completion_reviews) if cancel_reviews else ()
+        for job in (self.transcription, self.job, self._planner_check_task, *reviews):
             if job and not job.done() and job != asyncio.current_task():
                 job.cancel()
                 await asyncio.gather(job, return_exceptions=True)

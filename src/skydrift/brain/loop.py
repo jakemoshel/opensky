@@ -809,9 +809,6 @@ class Brain:
         self.print(f"step_done p={p:.2f} ({answers[0].backend}, {answers[0].latency_ms:.0f} ms)")
         return p
 
-    async def review_completion(self, summary: str) -> str:
-        return "unknown"
-
     # -------------------------------------------------------------------- run
     async def run(self, task: str) -> RunResult:
         if isinstance(self.provider, DisabledPlanner):
@@ -910,12 +907,7 @@ class Brain:
             if self._done_summary is not None:
                 summary = self._done_summary
                 if self.cfg.cloud_completion_review:
-                    review = await self.review_completion(summary)
-                    if self.killswitch.stopped:
-                        result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
-                    else:
-                        result.status = "done" if review == "confirmed" else "unverified"
-                        result.summary = summary
+                    result.status, result.summary = "done", summary
                     break
                 p = await self._verify_done(summary) if self.cfg.verify_done else None
                 if self.killswitch.stopped:

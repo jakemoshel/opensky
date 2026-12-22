@@ -20,6 +20,8 @@ def test_multi_step_app_request_never_executes_a_local_first_step(monkeypatch, e
         s.modes.add("drive")
         s.consent = True
         calls = []
+        review_started = asyncio.Event()
+        release_review = asyncio.Event()
 
         class Provider:
             name = spec
@@ -27,7 +29,15 @@ def test_multi_step_app_request_never_executes_a_local_first_step(monkeypatch, e
 
             async def stream(self, messages, *, images, max_tokens):
                 calls.append((messages, images))
-                yield 'done "Fixture complete"\n' if len(calls) == 1 else "confirmed"
+                if messages[0].content.startswith("Review the final screenshot"):
+                    if not review_started.is_set():
+                        review_started.set()
+                        await release_review.wait()
+                        yield "contradicted"
+                    else:
+                        yield "confirmed"
+                else:
+                    yield 'done "Fixture complete"\n'
 
         def local_action(*_args, **_kwargs):
             raise AssertionError("No local workflow may execute.")
@@ -40,7 +50,7 @@ def test_multi_step_app_request_never_executes_a_local_first_step(monkeypatch, e
 
         async def fresh_frame(predicate, timeout):
             if timeout == 3:
-                final_frame = Frame(b"final fixture", 80, 60, s.clock.now(), seq=2)
+                final_frame = Frame(b"final fixture", 80, 60, s.clock.now(), seq=s.ring.newest().seq + 1)
                 s.ring.push(final_frame)
             return await original_wait(predicate, timeout)
 
@@ -50,7 +60,12 @@ def test_multi_step_app_request_never_executes_a_local_first_step(monkeypatch, e
         try:
             if ready:
                 await s._process_utterance(data, s.generation)
-                await s.job
+                await asyncio.wait_for(s.job, timeout=1)
+                await asyncio.wait_for(review_started.wait(), timeout=1)
+                first = s.tasks.list()[0]
+                assert first.status == "done"
+                assert s.status == "Listening"
+                assert s.tasks.notes(first.id)[-1] == "Checking result in background."
                 assert len(calls) == 2
                 assert request in calls[0][0][-1].content
                 assert calls[0][1] == [frame]
@@ -58,6 +73,25 @@ def test_multi_step_app_request_never_executes_a_local_first_step(monkeypatch, e
                 assert calls[1][1][0] is not frame
                 assert calls[1][1][0].t > frame.t
                 assert "Review the final screenshot" in calls[1][0][0].content
+                await s._barge_in({"deliberate": explicit})
+                assert s._completion_reviews
+                second_frame = Frame(b"next request", 80, 60, s.clock.now(), seq=3)
+                s.ring.push(second_frame)
+                second = {**data, "text": "open Calendar then press cmd+n"}
+                s._enqueue_utterance(second, explicit=explicit)
+                async with asyncio.timeout(1):
+                    while len(calls) < 4 or s._task_running():
+                        await asyncio.sleep(0)
+                assert not release_review.is_set()
+                assert second["text"] in calls[2][0][-1].content
+                assert calls[2][1] == [second_frame]
+                assert len(calls[3][1]) == 1 and calls[3][1][0].seq == 4
+                release_review.set()
+                await asyncio.gather(*s._completion_reviews)
+                second_task = s.tasks.list()[1]
+                assert s.tasks.notes(first.id)[-1].startswith("Needs attention")
+                assert s.tasks.notes(second_task.id)[-1] == "Result verified."
+                assert s.status == "Listening"
             else:
                 with pytest.raises(PlannerBlocked, match="Finish cloud planner setup"):
                     await s._process_utterance(data, s.generation)
