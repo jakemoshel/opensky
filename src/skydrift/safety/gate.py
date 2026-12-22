@@ -31,8 +31,14 @@ _PIPE_INTERPRETERS = (
     r"(?:(?:/[^\s|]*/)?(?:env\s+)?)?"
     r"(?:(?:ba|z|da|k)?sh|python\d*(?:\.\d+)?|node|perl|ruby|php|osascript)\b"
 )
+# `rm` with a recursive flag anywhere among its arguments: -rf, -r -f, -R, --recursive.
+# Arguments stop at a line end or ; | &, so a flag of the next command does not count.
+# A raw `type` line writes a line break as \n, so "rm" may follow that "n" directly.
+_RECURSIVE_RM = (
+    r"(?:\b|(?<=\\[nt]))rm(?:(?:[ \t]|\\\n)+[^\s;|&]+)*?(?:[ \t]|\\\n)+(?:-[a-z]*r[a-z]*|--r[a-z]*)\b"
+)
 DENY_TEXT = re.compile(
-    r"(rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|\bsudo\b|\bmkfs\b|\bdd\s+if=|:\(\)\s*\{|"
+    rf"({_RECURSIVE_RM}|\bsudo\b|\bmkfs\b|\bdd\s+if=|:\(\)\s*\{{|"
     rf"(?:curl|wget)[^|]*\|\s*{_PIPE_INTERPRETERS}|\bdiskutil\s+erase|csrutil\s+disable)",
     re.I,
 )
