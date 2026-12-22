@@ -159,3 +159,13 @@ def test_input_monitor_logic():
     assert not ks.stopped
     mon.handle("key_down", ESC_KEYCODE, tagged=False, now=3.2)
     assert ks.stopped and killed == [1]
+
+
+def test_typed_text_is_split_by_utf16_units():
+    def units(text):
+        return len(text.encode("utf-16-le")) // 2
+
+    for text in ("🎉" * 45, "a" * 19 + "🎉" * 3 + "end", "a" * 41, "café 🎉 " * 9, "🎉"):
+        chunks = [e.text for e in plan(f'type "{text}"')]
+        assert "".join(chunks) == text
+        assert all(0 < units(c) <= 20 for c in chunks)
