@@ -164,17 +164,23 @@ extension AppState {
 
     // MARK: - Requests
 
-    /// Typed in the popover or in onboarding.
-    func ask(_ text: String) {
+    /// Typed in the popover. The words stay in the box until they are sent.
+    func sendDraft() {
+        if ask(draft) { draft = "" }
+    }
+
+    /// False when there is no brain to send the words to yet.
+    private func ask(_ text: String) -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
+        guard !t.isEmpty else { return true }
         heard(t, spoken: false)
         overlay.model.transcript(t)
         if let session, status == .connected {
             session.sendText(t)  // also resumes input after a stop
-        } else {
-            send(later: t)
+            return true
         }
+        send(later: t)
+        return false
     }
 
     /// Sent once the session is up (the brain may take a few seconds to start).

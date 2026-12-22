@@ -203,6 +203,18 @@ import Testing
         body(AppState(defaults: defaults, history: nil))
     }
 
+    @Test func aTypedRequestStaysInTheBoxUntilTheBrainIsConnected() {
+        withState { s in
+            s.status = .connecting
+            s.draft = "Reply to Priya that Thursday works"
+            s.sendDraft()
+            #expect(s.draft == "Reply to Priya that Thursday works")
+            s.draft = "  \n"
+            s.sendDraft()
+            #expect(s.draft.isEmpty)
+        }
+    }
+
     @Test func aFreshInstallUsesLocalModelsAndStartsAtPermissions() {
         withState { s in
             #expect(s.brainChoice == BrainCatalog.local)

@@ -107,11 +107,7 @@ struct PopoverView: View {
         .frame(height: 24)
     }
 
-    private func send() {
-        let text = state.draft
-        state.draft = ""
-        state.ask(text)
-    }
+    private func send() { state.sendDraft() }
 
     private func openSettings(_ pane: SettingsView.Pane) {
         state.settingsPane = pane
