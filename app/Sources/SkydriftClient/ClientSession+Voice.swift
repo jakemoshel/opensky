@@ -75,7 +75,6 @@ extension ClientSession {
         voiceInterruptedRun = working || overlay?.model.confirm != nil
         voicePreviewDispatched = false
         if working, !deliberate { voice.flush() } else { bargeIn(app: app, deliberate: deliberate, utteranceID: utteranceID) }
-        if let utteranceID = deliberateSpeech?.id { prepareSnapshot(utteranceID: utteranceID) }
     }
 
     /// Recognize a spoken abort locally, before waiting for a final transcript
@@ -238,6 +237,9 @@ extension ClientSession {
         }
         if let redirect { info["stop_id"] = .string(redirect) }
         send(EventType.inputBargeIn, info)
+        if deliberate, config.requiresAppPlannerPolicy, connection.isOpen, !stopped {
+            capturer?.requestFreshFrame(on: display)
+        }
     }
 
     /// Read `app`'s elements while the user is still speaking.

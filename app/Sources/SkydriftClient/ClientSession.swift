@@ -579,18 +579,17 @@ public final class ClientSession {
         }
     }
 
-    func prepareSnapshot(reviewID: String? = nil, reviewDisplay: UInt32? = nil, utteranceID: Int? = nil) {
+    func prepareReviewSnapshot(reviewID: String, reviewDisplay: UInt32) {
         guard config.requiresAppPlannerPolicy, connection.isOpen, let capturer,
               let sessionID, let display = captureDisplay, !stopped,
-              reviewDisplay == nil || reviewDisplay == display else { return }
+              reviewDisplay == display else { return }
         let epoch = captureSendEpoch
         Task { @MainActor [weak self] in
             guard var frame = await capturer.snapshot(on: display), let self,
                   self.sessionID == sessionID, self.captureSendEpoch == epoch,
                   self.connection.isOpen, !self.stopped, self.capturer === capturer,
                   self.captureDisplay == display, self.expectedMapping == frame.mapping,
-                  self.clock.now() - frame.ts < 1.5,
-                  utteranceID == nil || self.deliberateSpeech?.id == utteranceID else { return }
+                  self.clock.now() - frame.ts < 1.5 else { return }
             frame.reviewID = reviewID
             self.sendFrame(frame)
         }
@@ -773,7 +772,7 @@ public final class ClientSession {
             }
         case "capture.review":
             if let request = try? env.payload([String: String].self), let id = request["review_id"], let display = request["display"].flatMap(UInt32.init) {
-                prepareSnapshot(reviewID: id, reviewDisplay: display)
+                prepareReviewSnapshot(reviewID: id, reviewDisplay: display)
             }
         case EventType.axQuery:
             if let q = try? env.payload(AXQuery.self) { answerAX(q) }

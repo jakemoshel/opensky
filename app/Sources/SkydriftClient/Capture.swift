@@ -317,9 +317,9 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
         return true
     }
 
-    /// Favor one already-arriving complete frame after a confirmed native
-    /// open. No new stream or capture is started, even when the display is
-    /// changing or WindowServer sends only idle samples.
+    /// Favor one already-arriving complete frame after a native open or
+    /// deliberate speech. If the display is switching or only idle samples
+    /// arrive, the usual capture feed continues.
     func requestFreshFrame(on id: CGDirectDisplayID) {
         let after = mach_absolute_time()
         let deadline = clock.now() + Self.freshFrameWait
