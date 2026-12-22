@@ -782,3 +782,30 @@ def test_fastpath_polish_period_before_then_and_browser_phrases():
     res_in_dia = fp.match("open youtube.com in the Dia browser")
     assert res_in_dia is not None and res_in_dia.commands[0].verb == "open_url"
     assert res_in_dia.commands[0].args == {"url": "https://youtube.com", "app": "Dia"}
+
+
+@pytest.mark.parametrize("cmd_text", [
+    "rm -rf build", "rm -fr build", "rm -Rf build", "rm -r -f build", "rm -f -r build", "rm -v -f -r build",
+    "rm -R build", "rm -r build", "rm --recursive --force build", "rm --force --recursive build", "rm --rec build",
+    "rm build -rf", "/bin/rm -r build", "\\rm -r build", "cd /tmp && rm -r -f build", "echo hi\nrm -r -f build",
+    "rm \\\n -r build",
+])
+def test_deny_text_blocks_every_recursive_rm(cmd_text):
+    gate = SafetyGate(FakeDecider({"risk": 0}))
+    assert run(gate.assess(Command("type", {"text": cmd_text}, raw="type", app="Notes"))).action == "deny"
+    if "\\\n" not in cmd_text:  # the escaped raw line alone is enough too
+        assert DENY_TEXT.search(f"type {json.dumps(cmd_text)}")
+
+
+@pytest.mark.parametrize("safe_text", [
+    "rm notes.txt", "rm -f notes.txt", "rm --force notes.txt", "rm -i my-report.txt", "rm --interactive a",
+    "rm a.txt; ls -r", "rm a.txt && ls -lR", "rm a.txt\nls -r", "farm -r", "confirm -r", "the rm command is risky",
+])
+def test_deny_text_allows_plain_rm_and_prose(safe_text):
+    assert DENY_TEXT.search(safe_text) is None
+
+
+def test_deny_text_stays_fast_on_long_text():
+    start = time.perf_counter()
+    assert DENY_TEXT.search("rm a " * 2000) is None
+    assert time.perf_counter() - start < 2
