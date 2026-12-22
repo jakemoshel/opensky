@@ -75,6 +75,7 @@ extension ClientSession {
         voiceInterruptedRun = working || overlay?.model.confirm != nil
         voicePreviewDispatched = false
         if working, !deliberate { voice.flush() } else { bargeIn(app: app, deliberate: deliberate, utteranceID: utteranceID) }
+        if let utteranceID = deliberateSpeech?.id { prepareSnapshot(utteranceID: utteranceID) }
     }
 
     /// Recognize a spoken abort locally, before waiting for a final transcript
@@ -312,6 +313,7 @@ extension ClientSession {
     }
 
     public func cancelSpeechPreview() {
+        deliberateSpeech = nil
         if spokenCorrection != nil { return rejectSpokenCorrection() }
         voicePreviewDispatched = false
         guard supportsSpeechPreviews, connection.isOpen else { return }

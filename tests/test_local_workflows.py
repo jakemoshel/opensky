@@ -10,7 +10,8 @@ from skydrift.types import Frame
 
 @pytest.mark.parametrize("explicit", [True, False])
 @pytest.mark.parametrize("ready", [True, False])
-def test_multi_step_app_request_never_executes_a_local_first_step(monkeypatch, explicit, ready):
+@pytest.mark.parametrize("snapshot", [True, False])
+def test_multi_step_app_request_never_executes_a_local_first_step(monkeypatch, explicit, ready, snapshot):
     async def run():
         spec = "codex:fixture"
         policy = PlannerPolicy(spec if ready else "")
@@ -20,6 +21,17 @@ def test_multi_step_app_request_never_executes_a_local_first_step(monkeypatch, e
         s.modes.add("drive")
         s.consent = True
         calls = []
+        review_requests = []
+
+        if snapshot:
+            s.capabilities.add("review_snapshot")
+
+        async def emit(kind, **data):
+            if kind == "capture.review":
+                review_requests.append(data)
+            return True
+
+        monkeypatch.setattr(s, "emit", emit)
         review_started = asyncio.Event()
         release_review = asyncio.Event()
 
@@ -44,14 +56,22 @@ def test_multi_step_app_request_never_executes_a_local_first_step(monkeypatch, e
 
         monkeypatch.setattr(s, "_run_direct_commands", local_action)
         monkeypatch.setattr(session, "get_provider", lambda *_: Provider())
-        frame = Frame(b"fixture", 80, 60, s.clock.now())
+        frame = Frame(b"fixture", 80, 60, s.clock.now(), meta={"display": 1})
         s.ring.push(frame)
         original_wait = s.ring.wait_for
 
         async def fresh_frame(predicate, timeout):
             if timeout == 3:
-                final_frame = Frame(b"final fixture", 80, 60, s.clock.now(), seq=s.ring.newest().seq + 1)
-                s.ring.push(final_frame)
+                seq = s.ring.newest().seq + 1
+                meta = {"display": 1}
+                if snapshot:
+                    review = review_requests[-1]
+                    assert review["display"] == "1"
+                    meta["review_id"] = review["review_id"]
+                    assert not predicate(Frame(b"feed", 80, 60, s.clock.now(), seq=seq, meta={"display": 1}))
+                    assert not predicate(Frame(b"wrong display", 80, 60, s.clock.now(), seq=seq,
+                                               meta={**meta, "display": 2}))
+                s.ring.push(Frame(b"final fixture", 80, 60, s.clock.now(), seq=seq, meta=meta))
             return await original_wait(predicate, timeout)
 
         monkeypatch.setattr(s.ring, "wait_for", fresh_frame)
@@ -75,7 +95,7 @@ def test_multi_step_app_request_never_executes_a_local_first_step(monkeypatch, e
                 assert "Review the final screenshot" in calls[1][0][0].content
                 await s._barge_in({"deliberate": explicit})
                 assert s._completion_reviews
-                second_frame = Frame(b"next request", 80, 60, s.clock.now(), seq=3)
+                second_frame = Frame(b"next request", 80, 60, s.clock.now(), seq=3, meta={"display": 1})
                 s.ring.push(second_frame)
                 second = {**data, "text": "open Calendar then press cmd+n"}
                 s._enqueue_utterance(second, explicit=explicit)

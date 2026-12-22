@@ -146,6 +146,7 @@ public final class ClientSession {
             lastState = nil
         }
     }
+    private var lastCaptureWasSnapshot = false
     private var captureSends = LatestCaptureQueue<CapturedFrame>()
     private var captureSendEpoch = UUID()
 
@@ -262,7 +263,7 @@ public final class ClientSession {
 
     // Only this native sender promises the ordered image and metadata pair.
     // Keep the generic SessionCreate contract compatible with other clients.
-    static let sessionCapabilities = Skydrift.capabilities + ["paired_frame_meta", "guarded_draft"]
+    static let sessionCapabilities = Skydrift.capabilities + ["paired_frame_meta", "guarded_draft", "review_snapshot"]
 
     func opened() {
         spokenCorrection = nil
@@ -566,6 +567,23 @@ public final class ClientSession {
         }
     }
 
+    func prepareSnapshot(reviewID: String? = nil, reviewDisplay: UInt32? = nil, utteranceID: Int? = nil) {
+        guard config.requiresAppPlannerPolicy, connection.isOpen, let capturer,
+              let sessionID, let display = captureDisplay, !stopped,
+              reviewDisplay == nil || reviewDisplay == display else { return }
+        let epoch = captureSendEpoch
+        Task { @MainActor [weak self] in
+            guard var frame = await capturer.snapshot(on: display), let self,
+                  self.sessionID == sessionID, self.captureSendEpoch == epoch,
+                  self.connection.isOpen, !self.stopped, self.capturer === capturer,
+                  self.captureDisplay == display, self.expectedMapping == frame.mapping,
+                  self.clock.now() - frame.ts < 1.5,
+                  utteranceID == nil || self.deliberateSpeech?.id == utteranceID else { return }
+            frame.reviewID = reviewID
+            self.sendFrame(frame)
+        }
+    }
+
     func sendFrame(_ captured: CapturedFrame) {
         guard connection.isOpen, let ready = captureSends.offer(captured) else { return }
         sendCapturePair(ready)
@@ -577,7 +595,7 @@ public final class ClientSession {
         // changedRect refers to the immediately preceding capture, not
         // necessarily the preceding delivery. Never claim it is a heartbeat
         // or that only a small region moved when an intermediate image was dropped.
-        if ready.coalesced { f.changedRect = nil }
+        if ready.coalesced || lastCaptureWasSnapshot { f.changedRect = nil }
         guard let data = try? JSONValue.from(f.meta) else {
             captureSends.reset()
             return
@@ -593,6 +611,7 @@ public final class ClientSession {
             if let next = self.captureSends.completed() { self.sendCapturePair(next) }
         }
         guard accepted else { captureSends.reset(); return }
+        lastCaptureWasSnapshot = ready.frame.isSnapshot
         remember(f)
         events.frame(f)
     }
@@ -739,6 +758,10 @@ public final class ClientSession {
                     overlay?.model.set(state: .done)
                 }
                 events.task(t)
+            }
+        case "capture.review":
+            if let request = try? env.payload([String: String].self), let id = request["review_id"], let display = request["display"].flatMap(UInt32.init) {
+                prepareSnapshot(reviewID: id, reviewDisplay: display)
             }
         case EventType.axQuery:
             if let q = try? env.payload(AXQuery.self) { answerAX(q) }

@@ -18,6 +18,8 @@ public struct CapturedFrame: Sendable {
     /// `Mapping` works unchanged.
     public var display: DisplayGeometry
     public var changedRect: [Int]?
+    var isSnapshot = false
+    var reviewID: String?
     public var cropped = false
     /// Target-app capture: how many of the app's windows the frame shows.
     public var windows: Int?
@@ -26,8 +28,11 @@ public struct CapturedFrame: Sendable {
 
     public var mapping: Mapping { Mapping(shotW: width, shotH: height, display: display) }
     public var meta: FrameMeta {
-        FrameMeta(seq: seq, width: width, height: height, display: display.id, scale: display.scale, changedRect: changedRect,
-                  region: cropped ? [display.x, display.y, display.widthPt, display.heightPt] : nil, windows: windows)
+        var meta = FrameMeta(seq: seq, width: width, height: height, display: display.id, scale: display.scale,
+                             changedRect: changedRect,
+                             region: cropped ? [display.x, display.y, display.widthPt, display.heightPt] : nil, windows: windows)
+        meta.review_id = reviewID
+        return meta
     }
 }
 
@@ -322,6 +327,35 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
             self.freshFrameRequest = FreshCaptureRequest(stream: ObjectIdentifier(stream), display: id,
                                                          afterHostTime: after, deadline: deadline)
         }
+    }
+
+    /// Use the same scope and size as the active whole-display stream.
+    func snapshot(on id: CGDirectDisplayID) async -> CapturedFrame? {
+        guard options.targetApp == nil, let current = queue.sync(execute: { snapshotStream(on: id) }) else { return nil }
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            guard let screen = content.displays.first(where: { $0.displayID == id }) else { return nil }
+            let geometry = Displays.geometry(for: id)
+            let (filter, _) = try filter(for: screen, in: content, app: nil)
+            guard !Task.isCancelled else { return nil }
+            let timestamp = clock.now()
+            let image = try await SCScreenshotManager.captureImage(
+                contentFilter: filter, configuration: configuration(for: geometry, in: geometry)
+            )
+            guard !Task.isCancelled, queue.sync(execute: { snapshotStream(on: id) === current }),
+                  Displays.geometry(for: id) == geometry,
+                  let jpeg = Self.jpeg(image, quality: options.jpegQuality) else { return nil }
+            return CapturedFrame(jpeg: jpeg, seq: 0, ts: timestamp, width: image.width, height: image.height,
+                                 display: geometry, changedRect: nil, isSnapshot: true, image: image)
+        } catch {
+            return nil
+        }
+    }
+
+    private func snapshotStream(on id: CGDirectDisplayID) -> SCStream? {
+        guard !stopped, fullDisplay.id == id, display == fullDisplay, pending == nil,
+              lock.withLock({ switcher.pending == nil }) else { return nil }
+        return stream
     }
 
     private func shown(on full: DisplayGeometry) -> Shown {

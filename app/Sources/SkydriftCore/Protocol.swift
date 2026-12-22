@@ -407,6 +407,7 @@ public struct FrameMeta: Codable, Equatable, Sendable {
     public var height: Int
     public var display: UInt32
     public var scale: Double
+    public var review_id: String?
     public var changed_rect: [Int]?  // [x, y, w, h] in frame pixels; [] = unchanged (heartbeat)
     /// Screen area the frame shows, `[x, y, w, h]` in global points, when it is
     /// a crop (the target app's windows) rather than the whole display.

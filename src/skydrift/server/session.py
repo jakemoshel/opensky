@@ -798,6 +798,9 @@ class Session:
                 raise ValueError("invalid frame change region")
             meta["changed_rect"] = rect
 
+        review_id = data.get("review_id")
+        if "review_snapshot" in self.capabilities and isinstance(review_id, str) and len(review_id) == 32:
+            meta["review_id"] = review_id
         self._paired_metadata[seq] = (w, h, meta)
         self._publish_paired_frame()
         while len(self._paired_metadata) > PAIRED_METADATA_LIMIT:

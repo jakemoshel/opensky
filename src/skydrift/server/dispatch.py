@@ -670,7 +670,20 @@ class SessionBrain(Brain):
         if self.cfg.dry_run or self.killswitch.stopped or session.guard_tripped():
             return None
         finished_at = session.clock.now()
-        frame = await session.ring.wait_for(lambda frame: frame.t > finished_at, timeout=3)
+        if "review_snapshot" in session.capabilities:
+            before = session.ring.newest()
+            if before is None or before.meta.get("display") is None:
+                return None
+            display = before.meta["display"]
+            review_id = uuid.uuid4().hex
+            if not await session.emit("capture.review", review_id=review_id, display=str(display)):
+                return None
+            frame = await session.ring.wait_for(
+                lambda f: f.t > finished_at and f.meta.get("review_id") == review_id
+                and f.meta.get("display") == display, timeout=3,
+            )
+        else:
+            frame = await session.ring.wait_for(lambda f: f.t > finished_at, timeout=3)
         if frame is None or self.killswitch.stopped:
             return None
         try:
