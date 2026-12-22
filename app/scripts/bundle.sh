@@ -94,6 +94,13 @@ make_app() {
   cp "$BIN/$exe" "$app/Contents/MacOS/$name"
   if [ "$CONFIG" = release ]; then strip -S "$app/Contents/MacOS/$name"; fi  # debug info names the folders on this Mac
   cp "$plist" "$app/Contents/Info.plist"
+  if [ "$name" = "OpenSkyDiver" ]; then
+    version="${SKYDRIFT_RELEASE_VERSION:-$(git tag --points-at HEAD --sort=-version:refname |
+      sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' | head -n 1)}"
+    if [ -n "$version" ]; then
+      /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Contents/Info.plist"
+    fi
+  fi
   printf 'APPL????' > "$app/Contents/PkgInfo"
   if [ -n "$icon" ]; then cp "$icon" "$app/Contents/Resources/AppIcon.icns"; fi
   if [ "$name" = OpenSkyDiver ]; then
