@@ -153,6 +153,11 @@ struct PlannerSetup: View {
     @ObservedObject var state: AppState
     var canDisconnect = false
     @State private var model = ""
+    private var gateway: Bool { state.brainChoice.id == "vercel-ai-gateway" }
+    private var connectsFromPicker: Bool {
+        gateway && state.missingKey == nil && state.modelPreferenceScope.appliesNow
+    }
+
     private var disclosure: String {
         let screen = "Planning and final review send full screenshots of the active display to \(state.brainChoice.name). Planning can also send relevant accessibility context and selected text."
         if state.brainChoice == BrainCatalog.chatGPT { return screen }
@@ -183,12 +188,14 @@ struct PlannerSetup: View {
                              hint: state.savedKeys.contains(account) ? state.brainChoice.hint : disclosure,
                              connectsPlanner: true)
                 }
-                if state.brainChoice.id == "vercel-ai-gateway" {
+                if gateway {
                     SettingRow(title: "Model") {
                         GatewayModelPicker(selection: Binding(
                             get: { state.model(for: state.brainChoice) },
-                            set: { state.pick(model: $0, for: state.brainChoice) }
-                        ))
+                            set: { state.pick(model: $0, for: state.brainChoice, connectsPlanner: connectsFromPicker) }
+                        ), connectDisclosure: connectsFromPicker
+                            ? "Choosing a model connects it to Vercel AI Gateway. Planning and review send full screenshots. Planning may include accessibility context and selected text. The synthetic-image connection check may incur a charge."
+                            : nil)
                     }
                 } else {
                     DisclosureGroup("Model") {
@@ -200,21 +207,27 @@ struct PlannerSetup: View {
                 }
             }
         }
+        if !connectsFromPicker || state.hasPlannerConsent {
+            connectionStatus
+        }
+        if canDisconnect && state.hasPlannerConsent {
+            SettingRow(title: "Cloud access") {
+                Button("Turn off planner") { state.setPlannerConsent(false) }
+            }
+        }
+    }
+
+    @ViewBuilder private var connectionStatus: some View {
         Hairline()
         let canConnect = state.selectedPlanner != nil && state.missingKey == nil &&
             state.modelPreferenceScope.appliesNow && !state.plannerReady &&
             state.plannerStatus != "checking" && state.status != .connecting
-        SettingRow(title: state.plannerStatusText, note: canConnect ? disclosure : nil) {
+        SettingRow(title: state.plannerStatusText, note: canConnect && !connectsFromPicker && !state.hasPlannerConsent ? disclosure : nil) {
             if canConnect {
                 Button(state.hasPlannerConsent ? "Retry connection" : "Connect") {
                     state.connectCloudPlanner()
                 }
                 .buttonStyle(SkyButton(fill: Sky.live, pill: true))
-            }
-        }
-        if canDisconnect && state.hasPlannerConsent {
-            SettingRow(title: "Cloud access") {
-                Button("Turn off planner") { state.setPlannerConsent(false) }
             }
         }
     }

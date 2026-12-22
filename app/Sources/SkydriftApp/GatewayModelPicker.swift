@@ -21,6 +21,7 @@ struct GatewayModelPicker: View {
     }
 
     @Binding var selection: String
+    var connectDisclosure: String?
     @State private var isOpen = false
     @State private var query = ""
 
@@ -67,6 +68,12 @@ struct GatewayModelPicker: View {
                         .foregroundStyle(Sky.ink2)
                         .padding(.vertical, Sky.Space.s)
                 }
+                if let connectDisclosure {
+                    Text(connectDisclosure)
+                        .font(Sky.small)
+                        .foregroundStyle(Sky.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 ForEach(matches, id: \.self) { model in
                     Button {
                         choose(model)
@@ -78,10 +85,11 @@ struct GatewayModelPicker: View {
                         }
                     }
                     .buttonStyle(SkyButton())
+                    .accessibilityLabel(connectDisclosure == nil ? model : "Connect \(model)")
                     .accessibilityAddTraits(model == selection ? .isSelected : [])
                 }
                 if let customID {
-                    Button("Use \(customID)") { choose(customID) }
+                    Button(connectDisclosure == nil ? "Use \(customID)" : "Connect \(customID)") { choose(customID) }
                         .buttonStyle(SkyButton())
                 }
             }

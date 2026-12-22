@@ -382,11 +382,17 @@ final class AppState: ObservableObject {
     }
 
     /// An empty name goes back to the default.
-    func pick(model name: String, for brain: BrainChoice) {
+    func pick(model name: String, for brain: BrainChoice, connectsPlanner: Bool = false) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard name != model(for: brain) else { return }
+        let changed = name != model(for: brain)
+        guard changed || (connectsPlanner && !plannerReady) else { return }
         models[brain.id] = name.isEmpty || name == brain.defaultModel && brain != BrainCatalog.chatGPT ? nil : name
-        if brain == brainChoice { setPlannerConsent(false) }
+        guard brain == brainChoice else { return }
+        if connectsPlanner, modelPreferenceScope.appliesNow, missingKey == nil {
+            connectCloudPlanner()
+        } else if changed {
+            setPlannerConsent(false)
+        }
     }
 
     var modelPreferenceScope: BrainLaunch.ModelPreferenceScope {

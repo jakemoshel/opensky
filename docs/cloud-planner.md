@@ -6,6 +6,6 @@ For a general or multi-step request, choose **Whole screen** in the command pane
 
 Stop, exact single commands, and literal dictation remain available locally. Engine can prepare the session while you speak. A partial transcript never starts a cloud plan. If the provider is unavailable, address the reported issue and submit the request again explicitly. Check the app before repeating a request that may already have acted.
 
-To withdraw consent, choose **Turn off planner** in **Settings → Models**. The managed brain closes the session to stop new calls and cancel active work where possible. Revoking consent cannot recall transmitted data. Changing the provider or model requires fresh approval.
+To withdraw consent, choose **Turn off planner** in **Settings → Models**. The managed brain closes the session to stop new calls and cancel active work where possible. Revoking consent cannot recall transmitted data. Changing the provider or model requires fresh approval. With a saved Vercel AI Gateway key, choosing a model in the picker approves and checks that choice in one step.
 
 When the planner reports completion, the Mac takes one fresh screenshot of the entire active display and sends it to the same provider for a final visual review. It reports completion only on confirmation. Uncertain, contradicted, interrupted, or unavailable reviews end the task without further actions. Existing planner consent must be renewed to include the final image.

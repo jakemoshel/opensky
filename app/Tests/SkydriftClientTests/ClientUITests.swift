@@ -284,6 +284,28 @@ import Testing
         }
     }
 
+    @Test func choosingAGatewayModelCanApproveAndVerifyItInOneAction() {
+        withState { state in
+            let gateway = BrainCatalog.choice(id: "vercel-ai-gateway")
+            state.select(brain: gateway)
+            let flash = "zai/glm-5.3-flash"
+            state.pick(model: flash, for: gateway, connectsPlanner: true)
+            #expect(!state.hasPlannerConsent)
+
+            state.savedKeys.insert("AI_GATEWAY_API_KEY")
+            state.pick(model: flash, for: gateway, connectsPlanner: true)
+            #expect(state.providerSpec == gateway.spec(model: flash))
+            #expect(state.defaults.string(forKey: "automaticCloudPlannerCheck") == state.providerSpec)
+            #expect(!state.plannerReady)
+
+            let other = "moonshotai/kimi-k3.1-pro"
+            state.pick(model: other, for: gateway, connectsPlanner: true)
+            #expect(state.providerSpec == gateway.spec(model: other))
+            #expect(state.defaults.string(forKey: "automaticCloudPlannerCheck") == state.providerSpec)
+            #expect(!state.plannerReady)
+        }
+    }
+
     @Test func relaunchUsesDefaultBackupWhenNoCurrentPreferenceWasSaved() {
         withState { previous in
             let defaults = previous.defaults
