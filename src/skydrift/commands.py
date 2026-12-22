@@ -580,10 +580,10 @@ def format_command(cmd: Command) -> str:
     if cmd.verb == "circle":
         return f"circle {a['x']} {a['y']} {a['w']} {a['h']}"
     if cmd.verb == "box":
-        tail = f" {json.dumps(a['text'])}" if a.get("text") else ""
+        tail = f" {json.dumps(a['text'], ensure_ascii=False)}" if a.get("text") else ""
         return f"box {a['x']} {a['y']} {a['w']} {a['h']}{tail}"
     if cmd.verb == "label":
-        return f"label {a['x']} {a['y']} {json.dumps(a['text'])}"
+        return f"label {a['x']} {a['y']} {json.dumps(a['text'], ensure_ascii=False)}"
     if cmd.verb == "copy_region":
         return f"copy_region {a['x']} {a['y']} {a['w']} {a['h']}"
     return cmd.raw

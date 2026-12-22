@@ -2435,7 +2435,7 @@ class Session:
             cmd = Command(
                 "type",
                 {"text": cleaned},
-                raw=f"type {json.dumps(cleaned)}",
+                raw=f"type {json.dumps(cleaned, ensure_ascii=False)}",
                 role=focused_role,
                 app=app_name,
             )
@@ -2599,7 +2599,7 @@ class Session:
                         cmd = Command(
                             "type",
                             {"text": cleaned},
-                            raw=f"type {json.dumps(cleaned)}",
+                            raw=f"type {json.dumps(cleaned, ensure_ascii=False)}",
                             role=focused_role,
                             app=app_name,
                         )
