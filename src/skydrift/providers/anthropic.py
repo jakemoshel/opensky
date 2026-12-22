@@ -30,7 +30,7 @@ def build_payload(model: str, messages: list[Message], images: Sequence[Frame], 
             {"type": "image", "source": {"type": "base64", "media_type": f.mime, "data": f.b64()}} for f in images
         ]
         # Images before the text of the last user turn, as Anthropic recommends.
-        convo[-1]["content"] = blocks + convo[-1]["content"]
+        convo[-1]["content"] = blocks + [part for part in convo[-1]["content"] if part["text"]]
     payload = {"model": model, "max_tokens": max_tokens, "messages": convo, "stream": True}
     if model.endswith("-5-5"):
         payload["max_tokens"] += THINKING_ROOM

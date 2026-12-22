@@ -665,6 +665,21 @@ class WireSink(Executor):
 
 
 class SessionBrain(Brain):
+    async def _observe_action(self, after: float, previous: Frame) -> bool:
+        session = self.executor.s
+        newest = session.ring.newest()
+        if newest is not None and newest.t > after and not newest.same_view(previous):
+            return True
+        if "review_snapshot" in session.capabilities and not session.guard_tripped():
+            # A still display may only produce idle stream samples. Request a
+            # fresh capture from the same whole-screen lane while the stream runs.
+            current = session.want_display if session.want_display is not None else session.display
+            if current is None:
+                current = previous.meta.get("display")
+            if current is not None:
+                await session.emit("capture.review", review_id=uuid.uuid4().hex, display=str(current))
+        return await super()._observe_action(after, previous)
+
     async def capture_completion(self):
         session = self.executor.s
         if self.cfg.dry_run or self.killswitch.stopped or session.guard_tripped():

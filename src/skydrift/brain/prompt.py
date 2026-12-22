@@ -89,6 +89,19 @@ point "Click the \\"Apply\\" button"   (one short mouse step: click, double clic
 """
 
 
+OBSERVED_TURNS_MARKER = "observe_after_action"
+
+OBSERVED_TURNS_PROMPT = f"""
+For an open-ended task whose next step depends on seeing the result, such as playing a chess game
+or setting up an app through multiple screens, put {OBSERVED_TURNS_MARKER} alone on the first
+line of your first reply. Follow it with one command. Once enabled, write exactly one command
+per reply and stop. You will receive a fresh screenshot after the action, with the original task
+and recent command results still in context. Check the new screen before choosing another
+action. Use wait MS if the screen shows that you need to wait for an external event, such as
+the opponent's move. Use done only when the goal is reached, or say with a question if you need
+the user. For a fixed task that doesn't need this feedback, use the ordinary command format.
+"""
+
 def system_prompt(space: str = "pixels", *, pointer: bool = False) -> str:
     """The planner prompt in the coordinate space the model writes.
 

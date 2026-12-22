@@ -1,6 +1,6 @@
 import asyncio
 
-from skydrift.act.executor import Executor
+from skydrift.act.executor import ExecResult, Executor
 from skydrift.act.quartz import DryRunBackend
 from skydrift.brain import Brain, BrainConfig, timing_table
 from skydrift.capture.ring import FrameRing
@@ -35,6 +35,82 @@ def make(script, decider=None, delay=0.0, **cfg):
         printer=lambda msg: None,
     )
     return brain, provider, backend, decider
+
+
+def test_open_ended_task_observes_each_action_and_runs_past_the_normal_limit(monkeypatch):
+    async def run():
+        moves = 24
+        brain, _, _, _ = make("", dry_run=False, cloud_completion_review=True)
+        initial = brain.ring.newest()
+        actions = []
+        observed = []
+
+        class Planner:
+            name = "fixture"
+            supports_images = True
+
+            async def stream(self, messages, *, images, max_tokens):
+                step = len(observed)
+                assert len(images) == 1
+                assert images[0].seq == initial.seq + step
+                assert "Win this chess game" in messages[1].content
+                observed.append(images[0])
+                if step:
+                    assert messages[-1].role == "user" and messages[-1].content == ""
+                    assert "click 5 5 (ok)" in messages[1].content
+                    assert "Post-action observation is enabled" in messages[1].content
+                if step == moves:
+                    yield 'done "Checkmate"\n'
+                else:
+                    if step == 0:
+                        yield "observe_after_"
+                        yield "action\n"
+                    yield "click 5 5\nclick 99 99\n"
+                    raise AssertionError("An opted-in turn must close after its first action.")
+
+        async def execute(command, frame):
+            posted = brain.clock.now()
+            if command.verb == "click":
+                assert command.args["x"] == 5 and frame is observed[-1]
+                actions.append(command)
+                brain.ring.push(Frame(f"board-{len(actions)}".encode(), frame.width, frame.height, posted - 0.01))
+                await asyncio.sleep(0)
+                brain.ring.push(Frame(f"updated-{len(actions)}".encode(), frame.width, frame.height, brain.clock.now()),
+                                seq=frame.seq + 1)
+            return ExecResult(command, posted_t=posted)
+
+        brain.provider = Planner()
+        monkeypatch.setattr(brain.executor, "execute", execute)
+        async with asyncio.timeout(brain.cfg.max_seconds) as deadline:
+            brain.task_timeout = deadline
+            start_deadline = deadline.when()
+            result = await brain.run("Win this chess game")
+            assert deadline.when() > start_deadline + 1000
+        assert result.status == "done"
+        assert len(actions) == moves
+        assert result.turns == moves + 1
+        assert all(frame.jpeg.startswith(b"updated-") for frame in observed[1:])
+
+    asyncio.run(run())
+
+
+def test_open_ended_task_never_resends_a_pre_action_frame(monkeypatch):
+    async def run():
+        brain, provider, _, _ = make("observe_after_action\nclick 5 5\n",
+                                     dry_run=False, cloud_completion_review=True, app_response_timeout_s=0.01)
+
+        async def execute(command, frame):
+            posted = brain.clock.now()
+            brain.ring.push(Frame(b"late delivery, captured earlier", frame.width, frame.height, posted - 0.01))
+            return ExecResult(command, posted_t=posted)
+
+        monkeypatch.setattr(brain.executor, "execute", execute)
+        result = await brain.run("Configure this app")
+        assert result.status == "error"
+        assert result.error == "No fresh screen frame arrived after the last action."
+        assert len(provider.calls) == 1
+
+    asyncio.run(run())
 
 
 def test_disabled_planner_stops_without_calling_the_screen_verifier():

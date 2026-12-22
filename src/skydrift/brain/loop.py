@@ -32,9 +32,12 @@ from ..safety.killswitch import KillSwitch
 from ..tasks import TaskStore
 from ..telemetry import Telemetry, model_call
 from ..types import Frame
-from .prompt import build_context, system_prompt
+from .prompt import OBSERVED_TURNS_MARKER, OBSERVED_TURNS_PROMPT, build_context, system_prompt
 from .stream_retirement import PlannerStreamRetirement
 
+OBSERVED_MAX_TURNS = 240
+OBSERVED_MAX_SECONDS = 45 * 60
+OBSERVED_ACTIONS = MUTATING | {"move", "release", "open_app", "tile", "highlight", "wait"}
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
 
 
@@ -101,6 +104,7 @@ class FrameSource(Protocol):
     def latest(self, n: int = 1) -> list[Frame]: ...
     def newest(self) -> Frame | None: ...
     async def wait_first(self, timeout: float = 5) -> Frame | None: ...
+    async def wait_for(self, predicate: Callable[[Frame], bool], timeout: float) -> Frame | None: ...
     async def wait_change_after(self, t: float, timeout: float) -> Frame | None: ...
 
 
@@ -167,6 +171,10 @@ class Brain:
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
         self._turn_mutated = False
+        self._observed_turns = False
+        self._observe_after: tuple[float, Frame] | None = None
+        self._observed_line = ""
+        self.task_timeout: asyncio.Timeout | None = None
         self.last_point = None  # PointResult of the last `point` line
 
     # ------------------------------------------------------------------ utils
@@ -313,6 +321,9 @@ class Brain:
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
         if cmd.verb in MUTATING and res.error in (None, "ax_uncertain"):  # any other error changed nothing to wait for
             self._last_dispatch_t = timing.dispatched_t
+        if self._observed_turns and cmd.verb in OBSERVED_ACTIONS and res.error in (None, "ax_uncertain"):
+            after = self.clock.now() if cmd.verb == "wait" else timing.dispatched_t
+            self._observe_after = (after, frame)
         status = "ok" if res.error is None else f"error: {res.error}"
         if self.cfg.dry_run and res.events:
             status = "ok, simulated"
@@ -493,10 +504,32 @@ class Brain:
                 async for chunk in stream:
                     yield chunk
 
+    @property
+    def turn_limit(self) -> int:
+        return max(self.cfg.max_turns, OBSERVED_MAX_TURNS) if self._observed_turns else self.cfg.max_turns
+
+    @property
+    def time_limit(self) -> float:
+        return max(self.cfg.max_seconds, OBSERVED_MAX_SECONDS) if self._observed_turns else self.cfg.max_seconds
+
+    def _enable_observed_turns(self) -> None:
+        self._observed_turns = True
+        if self.task_timeout is not None and (deadline := self.task_timeout.when()) is not None:
+            self.task_timeout.reschedule(deadline + self.time_limit - self.cfg.max_seconds)
+        self._log("observed_turns_enabled")
+
+    async def _observe_action(self, after: float, previous: Frame) -> bool:
+        changed = await self.ring.wait_for(
+            lambda frame: frame.t > after and not frame.same_view(previous),
+            self.cfg.app_response_timeout_s,
+        )
+        newest = changed or self.ring.newest()
+        return newest is not None and newest.t > after
+
     # ------------------------------------------------------------------- turn
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
-        frames = self.ring.recent_views(self.cfg.frames_per_turn)
+        frames = self.ring.recent_views(1 if self._observed_turns else self.cfg.frames_per_turn)
         frame = frames[-1]
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
@@ -512,7 +545,7 @@ class Brain:
             task=self.task,
             frame=frame,
             turn=turn,
-            max_turns=self.cfg.max_turns,
+            max_turns=self.turn_limit,
             held=self.executor.held.describe(),
             confirmed=self.confirmed,
             feedback=self.feedback,
@@ -527,12 +560,20 @@ class Brain:
         )
         has_feedback = bool(self.feedback)
         self.feedback = []
-        images = list(frames) + self.extra_images
+        images = list(frames) if self._observed_turns else list(frames) + self.extra_images
         self.extra_images = []
         if len(frames) > 1:
             context += f"\nThe first {len(frames)} images are recent screen frames in chronological order. Use the last of those for current coordinates."
-        messages = [Message("system", system_prompt(self.space, pointer=self.pointer is not None)),
-                    Message("user", context)]
+        offers_observed_turns = self.cfg.cloud_completion_review and not self.cfg.dry_run
+        prompt = system_prompt(self.space, pointer=self.pointer is not None)
+        if offers_observed_turns:
+            prompt += OBSERVED_TURNS_PROMPT
+        if self._observed_turns:
+            context += "\nPost-action observation is enabled. Reply with one command for the attached screen."
+        messages = [Message("system", prompt), Message("user", context)]
+        if self._observed_turns:
+            messages += [Message("assistant", self._observed_line), Message("user", "")]
+
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
             f"{frame.width}x{frame.height}, {len(frame.jpeg) // 1024} KB -> {self.provider.name}"
@@ -588,6 +629,8 @@ class Brain:
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     continue
+                if self._observed_turns and n_cmds:
+                    break
                 if terminal and not (p.verb == "say" and is_question(p.args["text"])):
                     continue
                 if p.verb == "wait":
@@ -616,6 +659,8 @@ class Brain:
                     p.typed_before = turn_typed
                     turn_typed = p.args.get("text", "") if p.verb == "type" else ""
                 n_cmds += 1
+                if self._observed_turns:
+                    self._observed_line = p.as_written
                 t = ActionTiming(
                     turn=turn,
                     index=n_cmds,
@@ -644,8 +689,16 @@ class Brain:
                 if line_start is None and chunk.strip():
                     line_start = now
                 if "\n" in chunk:
+                    if turn == 1 and offers_observed_turns and not self._observed_turns and not n_cmds:
+                        first = "".join(text_parts).partition("\n")[0].strip()
+                        if first == OBSERVED_TURNS_MARKER:
+                            self._enable_observed_turns()
                     parsed = parser.feed(chunk)
                     handle(parsed, now, line_start)
+                    if self._observed_turns and n_cmds:
+                        # Close the unused tail while the single action runs.
+                        await stream.aclose()
+                        break
                     if terminal:
                         # A trailing clarification can supersede done. Never wait for a slow stream tail.
                         grace = asyncio.timeout(0.1)
@@ -829,12 +882,12 @@ class Brain:
             await self.ground_target(task, first)
         result = RunResult("max_turns")
         turn = 0
-        while turn < self.cfg.max_turns:
+        while turn < self.turn_limit:
             if self.killswitch.stopped:
                 result.status = "stopped"
                 result.summary = self.killswitch.reason or "stopped"
                 break
-            if self.clock.now() - start > self.cfg.max_seconds:
+            if self.clock.now() - start > self.time_limit:
                 result.status = "timeout"
                 break
             if self.interrupted.is_set():
@@ -932,8 +985,16 @@ class Brain:
                     break
                 result.status, result.summary = "done", summary
                 break
-            # Let the screen react before the next observation.
-            await self._settle()
+            if self._observe_after is not None:
+                after, previous = self._observe_after
+                self._observe_after = None
+                if not await self._observe_action(after, previous):
+                    result.status = "error"
+                    result.error = "No fresh screen frame arrived after the last action."
+                    break
+            else:
+                # Let the screen react before the next observation.
+                await self._settle()
         result.turns = turn
         # Clocks still waiting for a screen change are not worth waiting for.
         for w in self._watchers:

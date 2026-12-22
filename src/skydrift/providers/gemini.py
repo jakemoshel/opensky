@@ -33,7 +33,7 @@ def build_payload(messages: list[Message], images: Sequence[Frame], max_tokens: 
         if not contents or contents[-1]["role"] != "user":
             contents.append({"role": "user", "parts": []})
         parts = [{"inline_data": {"mime_type": f.mime, "data": f.b64()}} for f in images]
-        contents[-1]["parts"] = parts + contents[-1]["parts"]
+        contents[-1]["parts"] = parts + [part for part in contents[-1]["parts"] if part["text"]]
     gen: dict = {"maxOutputTokens": max_tokens, "temperature": 0.2}
     if thinking:
         gen["thinkingConfig"] = dict(thinking)

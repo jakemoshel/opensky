@@ -1414,7 +1414,8 @@ class Session:
                 self.planner_policy.require(self.cfg, b.provider.name)
             await self.publish_tasks()
             await self.label("Thinking")
-            async with asyncio.timeout(self.cfg.max_seconds):
+            async with asyncio.timeout(self.cfg.max_seconds) as deadline:
+                b.task_timeout = deadline
                 await self.fresh()
                 display_ready = await self.on_display()
                 if not display_ready:
