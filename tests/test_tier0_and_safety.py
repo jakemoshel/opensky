@@ -817,3 +817,10 @@ def test_clean_dictation_applies_a_set_off_correction(spoken, typed):
 def test_typing_an_apology_keeps_every_word():
     decision = run(route_utterance("type I'm sorry for being late", focused_is_text=True, focused_role="AXTextArea", app_name="Notes"))
     assert decision.mode == "dictate" and decision.text == "I'm sorry for being late"
+
+
+@pytest.mark.parametrize("meaning", [r"C:\Users\me", r"\1", r"\g<0>", r"a\nb"])
+def test_preference_meaning_is_plain_text(meaning):
+    fp = FastPath()
+    fp.preferences["home"] = meaning
+    assert fp.apply_preferences("open home") == f"open {meaning}"
