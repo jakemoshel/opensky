@@ -23,10 +23,12 @@ actor LocalSpeechWorker: SpeechTranscribing {
         case invalidReply, stopped, timedOut
     }
 
-    private let process: Process
-    private let input: FileHandle
-    private let output: FileHandle
+    private let install: Install
+    private var process: Process
+    private var input: FileHandle
+    private var output: FileHandle
     private var buffered = Data()
+    private var failed = false  // a terminated process can still count as running for a moment
 
     static func load(_ manifest: URL) async throws -> LocalSpeechWorker {
         let worker = try LocalSpeechWorker(JSONDecoder().decode(Install.self, from: Data(contentsOf: manifest)))
@@ -35,6 +37,11 @@ actor LocalSpeechWorker: SpeechTranscribing {
     }
 
     private init(_ install: Install) throws {
+        self.install = install
+        (process, input, output) = try Self.launch(install)
+    }
+
+    private static func launch(_ install: Install) throws -> (Process, FileHandle, FileHandle) {
         let p = Process()
         let stdin = Pipe()
         let stdout = Pipe()
@@ -45,9 +52,19 @@ actor LocalSpeechWorker: SpeechTranscribing {
         p.standardError = FileHandle.nullDevice
         p.environment = ["PATH": "/usr/bin:/bin", "HF_HUB_OFFLINE": "1"]
         try p.run()
-        process = p
-        input = stdin.fileHandleForWriting
-        output = stdout.fileHandleForReading
+        return (p, stdin.fileHandleForWriting, stdout.fileHandleForReading)
+    }
+
+    /// A worker that timed out or crashed is replaced on the next call, so one bad call does not end voice input.
+    private func restartIfNeeded() throws {
+        guard failed || !process.isRunning else { return }
+        failed = true  // stays set if the new worker does not get ready
+        try? input.close()
+        if process.isRunning { process.terminate() }
+        buffered.removeAll()
+        (process, input, output) = try Self.launch(install)
+        try checkReady()
+        failed = false
     }
 
     deinit {
@@ -60,7 +77,7 @@ actor LocalSpeechWorker: SpeechTranscribing {
     }
 
     func transcribe(_ audio: [Float]) throws -> String {
-        guard process.isRunning else { throw WorkerError.stopped }
+        try restartIfNeeded()
         let pcm = audio.withUnsafeBytes { Data($0) }
         var line = try JSONEncoder().encode(Request(utterance: 0, samples: pcm, final: true))
         line.append(0x0A)
@@ -68,6 +85,7 @@ actor LocalSpeechWorker: SpeechTranscribing {
             try input.write(contentsOf: line)
             return try JSONDecoder().decode(Hypothesis.self, from: readLine(timeout: .seconds(2))).text
         } catch {
+            failed = true
             if process.isRunning { process.terminate() }
             throw error
         }
