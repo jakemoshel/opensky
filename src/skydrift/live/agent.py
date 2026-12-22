@@ -30,6 +30,9 @@ from ..types import Frame, ToolSpec
 from .base import LiveBackend, LiveEvent, Usage
 from .resolve import Found, Resolver
 
+# The outcome closes a status line. The words before it are the command, typed text included.
+ACT_OK_RE = re.compile(r" \(ok(?:, [^()]*)?\)$")
+
 LIVE_PROMPT = """You are OpenSkyDiver, a voice and screen assistant on the user's Mac. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
 
 Act with tools as soon as the request is clear, even mid-sentence; harmless steps need no permission. Keep replies to a few words and never read out coordinates.
@@ -411,6 +414,8 @@ class LiveAgent:
                 status = out[-1] if out else "no result"
                 done.append(status)
                 self.last_act_t = self.s.clock.now()
+                if ACT_OK_RE.search(status):
+                    continue
                 if "denied" in status or "error" in status or "skipped" in status or "busy" in status:
                     return {"ok": False, "done": done, "error": status}
         return {"ok": True, "done": done}
