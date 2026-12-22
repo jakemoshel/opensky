@@ -272,3 +272,24 @@ def test_make_backend_specs():
         assert "unknown live provider" in str(exc)
     else:
         raise AssertionError
+
+
+def test_live_act_judges_the_outcome_not_the_typed_words():
+    async def run(status):
+        s, _ = local_session()
+        await s.live_start()
+
+        async def live_act(lines):
+            return [status.format(line=lines[0])]
+
+        s.live_act = live_act
+        try:
+            return await s.live.tool_act(['type "there was an error on my busy (denied) invoice"'])
+        finally:
+            await s.live_stop()
+
+    for ok in ("{line} (ok)", "{line} (ok, simulated)", "{line} (ok, simulated, would ask user)"):
+        assert asyncio.run(run(ok))["ok"], ok
+    for failed in ("{line} (error: stale_target)", "{line} (denied: dangerous shell text)", "{line} (skipped: interrupted)",
+                   "busy: a delegated task is running (task stop to cancel it)", "denied: not now"):
+        assert not asyncio.run(run(failed))["ok"], failed
