@@ -976,6 +976,11 @@ class Session:
                     self._cancel_speech_plan()
                 self._log_heard(d)
                 self._deliberate_preview = False
+                prepared = self._command_context
+                if prepared is not None and self.fastpath.extract_annotation_target(self._as_meant(d["text"])):
+                    # Transfer only completed work to the final utterance. Its view is rechecked before use.
+                    if prepared[3].done() and not prepared[3].cancelled() and prepared[3].exception() is None:
+                        d = {**d, "_prepared_annotation": prepared}
                 self._cancel_command_context()
                 early, self._early_action = self._early_action, None
                 if early is None and self._timing_probe is not None:
@@ -1878,15 +1883,6 @@ class Session:
             return None
         return strip_utterance(text[:match.start()]), text[match.end():].strip()
 
-    def _annotation_request(self, text):
-        circle = self.fastpath.extract_circle_target(text)
-        if circle is not None:
-            return "circle", circle
-        match = re.fullmatch(r"(?:draw (?:a )?box around|box)\s+(?:the\s+)?([^,;.!?]+)", strip_utterance(text), re.I)
-        if match and not self.fastpath.has_negation(text) and not re.search(r"\b(?:and|then|before|after)\b", match[1], re.I):
-            return "box", match[1].strip()
-        return None
-
     def _arm_shortcut_speech(self, data):
         utterance_id, pid = data.get("utterance_id"), data.get("app_pid")
         deliberate = data.get("deliberate")
@@ -2057,7 +2053,7 @@ class Session:
             return preparing_command
         if self.planner_policy is not None:
             return True  # preparation only; the finalized transcript owns the action
-        annotation = self._annotation_request(clause)
+        annotation = self.fastpath.extract_annotation_target(clause)
         app_open = self._early_open_app(clause, data)
         if app_open is None and re.match(r"^(?:open|go to)(?:$|\s)", clause, re.I):
             return True
@@ -2108,12 +2104,15 @@ class Session:
             previous, app, started, task = prepared
             snapshot = await asyncio.shield(task)
             frame = self.ring.newest()
-            if (
-                snapshot is not None and frame is not None and frame.same_view(previous)
-                and self.current_app() == app and self.clock.now() - started <= COMMAND_CONTEXT_MAX_AGE_S
-            ):
+            if snapshot is not None and self._command_context_matches(frame, previous, app, started):
                 return snapshot
         return await self._read_command_context()
+
+    def _command_context_matches(self, frame, previous, app, started):
+        return (
+            frame is not None and frame.same_view(previous)
+            and self.current_app() == app and self.clock.now() - started <= COMMAND_CONTEXT_MAX_AGE_S
+        )
 
     async def _timing_ready(self, url, text, labels, app):
         try:
@@ -2277,11 +2276,6 @@ class Session:
         if element is None and stripped != target:
             element = match_exact(stripped, exact)
         source = "exact name"
-        if element is None:
-            decider = self.ax_decider()
-            if is_loopback(getattr(decider, "base_url", "")):
-                element = await choose_element(decider, target, elements, timeout_s=0.35)
-                source = "local text"
         if element is None and gen == self.generation and target.casefold() in {"black box", "black rectangle"}:
             try:
                 rect = await asyncio.to_thread(dark_rectangle, frame)
@@ -2290,6 +2284,11 @@ class Session:
             if rect:
                 element = dict(zip(("x", "y", "w", "h"), rect))
                 source = "local rectangle detector"
+        if element is None and gen == self.generation:
+            decider = self.ax_decider()
+            if is_loopback(getattr(decider, "base_url", "")):
+                element = await choose_element(decider, target, elements, timeout_s=0.35)
+                source = "local text"
         if element is None and gen == self.generation and (vision := self.vision_decider()) is not None:
             element = await choose_element(
                 vision, target, elements, timeout_s=1.5, frame=frame,
@@ -2562,11 +2561,16 @@ class Session:
                         await self.start(rewritten, selected_text=selected_text, said=True, retire_voice_stream=retire_voice_stream)
                     return
 
-            annotation = self._annotation_request(rewritten)
+            annotation = self.fastpath.extract_annotation_target(rewritten)
             if annotation is not None:
                 verb, target = annotation
-                circle_snapshot = ax_snapshot if ax_snapshot is not None else await self._fetch_ax_snapshot()
-                if await self._circle_named_control(target, circle_snapshot, gen, rewritten, verb=verb):
+                if ax_snapshot is None and isinstance(prepared := item.get("_prepared_annotation"), tuple):
+                    previous, app, started, snapshot = prepared
+                    if self._command_context_matches(self.ring.newest(), previous, app, started):
+                        ax_snapshot = snapshot.result()
+                if ax_snapshot is None:
+                    ax_snapshot = await self._fetch_ax_snapshot()
+                if await self._circle_named_control(target, ax_snapshot, gen, rewritten, verb=verb):
                     return
 
             # Strict match_exact AX click (Tier 0) -> Tier 1 Decider AX choice
@@ -2671,7 +2675,7 @@ class Session:
             # A single-frame preview could not be reused for the rolling view.
             self._cancel_speech_plan()
             return
-        if self._annotation_request(text) is not None:
+        if self.fastpath.extract_annotation_target(text) is not None:
             # A named circle gets first refusal locally at key release.
             self._cancel_speech_plan()
             return

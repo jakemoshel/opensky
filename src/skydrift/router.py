@@ -374,6 +374,9 @@ async def route_utterance(
         if not addressed:
             return RouteDecision(addressed=False, mode="ignore", text=raw, reason="bystander")
 
+    if fp.extract_annotation_target(raw) is not None:
+        return RouteDecision(addressed=True, mode="shortcut", text=raw, reason="local_annotation")
+
     click_target = fp.extract_click_target(raw)
     if click_target is not None:
         if not (focused_is_text and not focused_is_address_bar) or _is_focused_click_command(raw, click_target):

@@ -150,7 +150,8 @@ def test_declined_confirmation_is_not_an_error_but_a_blocked_command_is():
     "draw a box around the total", "label the sidebar", "what's on my screen",
 ])
 def test_commands_said_into_a_text_field_are_not_typed(text):
-    expected = "shortcut" if text == "search the web for jev" else "vision_cua"
+    shortcuts = {"search the web for jev", "draw a box around the total"}
+    expected = "shortcut" if text in shortcuts else "vision_cua"
     assert run(route_utterance(text, focused_is_text=True, app_name="Notes")).mode == expected
 
 

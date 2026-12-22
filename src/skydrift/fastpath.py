@@ -93,7 +93,10 @@ CLICK_TARGET_RE = re.compile(
     r"^(?:click|press|tap|focus)(?:\s+on)?\s+(?:the\s+)?(.+)$",
     re.I,
 )
-CIRCLE_TARGET_RE = re.compile(r"^circle\s+(?:the\s+)?([^,;.!?]+)$", re.I)
+ANNOTATION_TARGETS = (
+    ("circle", re.compile(r"^(?:circle|draw\s+(?:a\s+)?circle\s+around)\s+(?:the\s+)?([^,;.!?]+)$", re.I)),
+    ("box", re.compile(r"^(?:box|draw\s+(?:a\s+)?(?:box|rectangle)\s+around)\s+(?:the\s+)?([^,;.!?]+)$", re.I)),
+)
 ROLE_SUFFIX_RE = re.compile(
     r"\s+(?:button|link|tab|field|box|checkbox|item|menu)$",
     re.I,
@@ -499,16 +502,21 @@ class FastPath:
         target = m.group(1).strip().strip("\"'“”")
         return target or None
 
-    def extract_circle_target(self, text: str) -> str | None:
+    def extract_annotation_target(self, text: str) -> tuple[str, str] | None:
         if self.has_negation(text):
             return None
-        match = CIRCLE_TARGET_RE.fullmatch(strip_utterance(text))
-        if not match:
-            return None
-        target = match[1].strip().strip("\"'“”")
-        if not target or re.search(r"\b(?:and|then|while|after|before|this|that|it|there|here)\b", target, re.I):
-            return None
-        return target
+        norm = strip_utterance(text)
+        for verb, pattern in ANNOTATION_TARGETS:
+            match = pattern.fullmatch(norm)
+            if match:
+                target = match[1].strip().strip("\"'“”")
+                if target and not re.search(r"\b(?:and|then|while|after|before|this|that|it|there|here)\b", target, re.I):
+                    return verb, target
+        return None
+
+    def extract_circle_target(self, text: str) -> str | None:
+        annotation = self.extract_annotation_target(text)
+        return annotation[1] if annotation and annotation[0] == "circle" else None
 
     def is_shortcut_like(self, text: str, *, has_paused_task: bool = False, app: str = "") -> bool:
         """True if `text` matches any non-AX Tier 0 pattern (without mutating state)."""

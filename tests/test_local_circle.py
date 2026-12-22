@@ -1,6 +1,8 @@
 import asyncio
+import json
 from io import BytesIO
 
+import pytest
 from PIL import Image
 
 from skydrift.config import Config
@@ -37,6 +39,52 @@ def test_named_circle_uses_ax_without_requesting_a_planner(monkeypatch):
             assert [(event["shape"], event["rect"]) for event in ink] == [
                 ("circleAnnotation", [10, 20, 80, 30]),
             ]
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("text", "shape"), [
+    ("Draw a circle around Search", "circleAnnotation"),
+    ("Draw a rectangle around Search", "rect"),
+])
+@pytest.mark.parametrize("view_changed", [False, True])
+def test_drawing_final_reuses_only_current_prepared_controls(monkeypatch, text, shape, view_changed):
+    async def run():
+        s = Session(Config(provider="none", decider="local"))
+        s.state["frontmost_app"] = "Fixture"
+        frame = s.ring.push(Frame(b"before", 640, 480, 0, meta={"display": 1}))
+        queries = []
+        done = asyncio.Event()
+        drawn = []
+
+        async def snapshot():
+            x = 10 if not queries else 50
+            queries.append(x)
+            return {"display": 1, "frame": [640, 480], "elements": [
+                {"role": "AXButton", "title": "Search", "x": x, "y": 20, "w": 80, "h": 30},
+            ]}
+
+        async def emit(kind, /, **data):
+            if kind == "ink.draw":
+                drawn.append((data["shape"], data["rect"]))
+                done.set()
+            return True
+
+        monkeypatch.setattr(s, "_fetch_ax_snapshot", snapshot)
+        monkeypatch.setattr(s, "emit", emit)
+        try:
+            s._prepare_command_context(frame)
+            await s._command_context[3]
+            if view_changed:
+                s.ring.push(Frame(b"after", 640, 480, 1, meta={"display": 1}))
+            await s.receive(json.dumps({"type": "input.text.final", "data": {
+                "text": text, "deliberate": True, "app_name": "Fixture", "display": 1,
+            }}))
+            await asyncio.wait_for(done.wait(), timeout=1)
+            assert queries == ([10, 50] if view_changed else [10])
+            assert drawn == [(shape, [queries[-1], 20, 80, 30])]
         finally:
             await s.close()
 
