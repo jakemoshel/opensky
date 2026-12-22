@@ -120,7 +120,12 @@ public final class MicStreamer {
         let fmt = input.outputFormat(forBus: 0)
         converter = PCMConverter(from: fmt)
         input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in self?.handle(buf) }
-        try engine.start()
+        do {
+            try engine.start()
+        } catch {
+            input.removeTap(onBus: 0)  // a second tap on the next try would crash the app
+            throw error
+        }
         running = true
     }
 
