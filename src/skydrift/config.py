@@ -6,14 +6,20 @@ Lookup order (later wins): defaults, ~/.config/skydrift/config.toml,
 API keys are never stored in config. Config only names the environment
 variable that holds each key, so your shell or secret manager can inject
 them without keys touching disk.
+
+./skydrift.toml may come from a repo you cloned, so it can only tune capture and
+turn limits (REPO_LOCAL_KEYS). Pass --config to use every setting in a file.
 """
 from __future__ import annotations
 
+import logging
 import os
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 # vendor -> env var names tried in order
 DEFAULT_KEY_ENVS: dict[str, list[str]] = {
@@ -60,6 +66,15 @@ CONFIG_PATHS = [
     Path("skydrift.toml"),
     Path("skydrift.toml"),
 ]
+
+
+# The only settings an auto-loaded ./skydrift.toml may change. Everything else could
+# send keys or screenshots elsewhere, turn on live input, or weaken the safety gate.
+REPO_LOCAL_KEYS = frozenset({
+    "max_edge", "fps", "jpeg_quality", "change_threshold", "heartbeat_s", "ring_size",
+    "max_turns", "max_seconds", "max_tokens", "frames_per_turn", "app_response_timeout_s",
+    "partial_every_s", "live_silence_ms",
+})
 
 
 @dataclass
@@ -166,23 +181,19 @@ def _is_repo_local_config(p: Path, *, explicit: bool) -> bool:
     return False
 
 
-def _apply(cfg: Config, data: dict[str, Any], *, allow_disable_risk: bool = True) -> None:
+def _apply(cfg: Config, data: dict[str, Any], *, repo_local: bool = False) -> None:
     names = {f.name for f in fields(cfg)}
     for key, value in data.items():
         key = key.replace("-", "_")
+        if repo_local and key not in REPO_LOCAL_KEYS:
+            log.warning("Ignored %r in ./skydrift.toml. Set it in ~/.config/skydrift/config.toml or pass --config.", key)
+            continue
         if key == "keys" and isinstance(value, dict):
             for vendor, env_name in value.items():
                 cfg.set_key_env(vendor, str(env_name))
         elif key == "base_urls" and isinstance(value, dict):
             cfg.base_urls.update({k: str(v) for k, v in value.items()})
         elif key in names:
-            if (
-                key == "risk_check"
-                and not allow_disable_risk
-                and isinstance(value, str)
-                and value.strip().lower() == "off"
-            ):
-                continue
             setattr(cfg, key, value)
 
 
@@ -205,7 +216,7 @@ def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None
     for p in paths:
         if p.is_file():
             with p.open("rb") as fh:
-                _apply(cfg, tomllib.load(fh), allow_disable_risk=not _is_repo_local_config(p, explicit=explicit))
+                _apply(cfg, tomllib.load(fh), repo_local=_is_repo_local_config(p, explicit=explicit))
     for f in fields(cfg):
         raw = os.environ.get(f"SKYDRIFT_{f.name.upper()}")
         if raw is None:
