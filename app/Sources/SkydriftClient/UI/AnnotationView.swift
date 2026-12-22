@@ -16,7 +16,9 @@ struct AnnotationView: NSViewRepresentable {
     let color: OverlayColor
 
     static var page: URL? {
-        Bundle.module.url(forResource: "index", withExtension: "html", subdirectory: "Annotations")
+        let packaged = Bundle.main.url(forResource: "Skydrift_SkydriftClient", withExtension: "bundle")
+            .flatMap { Bundle(url: $0) }
+        return (packaged ?? Bundle.module).url(forResource: "index", withExtension: "html", subdirectory: "Annotations")
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
