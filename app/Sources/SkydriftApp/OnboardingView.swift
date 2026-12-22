@@ -12,6 +12,13 @@ struct OnboardingView: View {
 
     private var step: Int { min(max(0, state.onboardingStep), Self.steps - 1) }
 
+    private var checking: Bool { state.plannerStatus == "checking" || state.status == .connecting }
+
+    private var canStart: Bool {
+        state.selectedPlanner != nil && state.missingKey == nil &&
+        state.missingChatGPTSetup == nil && state.modelPreferenceScope.appliesNow && !checking
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) {
             HStack {
@@ -34,6 +41,12 @@ struct OnboardingView: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             Hairline()
+            if step > 0, canStart, !state.hasPlannerConsent {
+                Text(PlannerSetup.disclosure(for: state.brainChoice))
+                    .font(Sky.body)
+                    .foregroundStyle(Sky.ink2)
+                    .padding(.horizontal, Sky.Space.xl)
+            }
             buttons
                 .padding(.horizontal, Sky.Space.xl)
         }
@@ -61,10 +74,14 @@ struct OnboardingView: View {
             if step == 0 {
                 main("Continue") { state.onboardingStep = 1 }
             } else {
-                main("Get started") {
-                    finishSetup()
+                main(checking ? "Connecting…" : "Get started") {
+                    if state.plannerReady {
+                        finishSetup()
+                    } else {
+                        state.connectCloudPlanner()
+                    }
                 }
-                .disabled(!state.plannerReady)
+                .disabled(!state.plannerReady && !canStart)
             }
         }
     }
@@ -143,7 +160,7 @@ private struct BrainStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Sky.Space.m) {
-            PlannerSetup(state: state)
+            PlannerSetup(state: state, connectsOnboarding: true)
         }
         .padding(.horizontal, Sky.Space.xl)
     }
@@ -152,15 +169,16 @@ private struct BrainStep: View {
 struct PlannerSetup: View {
     @ObservedObject var state: AppState
     var canDisconnect = false
+    var connectsOnboarding = false
     @State private var model = ""
     private var gateway: Bool { state.brainChoice.id == "vercel-ai-gateway" }
     private var connectsFromPicker: Bool {
-        gateway && state.missingKey == nil && state.modelPreferenceScope.appliesNow
+        !connectsOnboarding && gateway && state.missingKey == nil && state.modelPreferenceScope.appliesNow
     }
 
-    private var disclosure: String {
-        let screen = "Planning and final review send full screenshots of the active display to \(state.brainChoice.name). Planning can also send relevant accessibility context and selected text."
-        if state.brainChoice == BrainCatalog.chatGPT { return screen }
+    static func disclosure(for brain: BrainChoice) -> String {
+        let screen = "Planning and final review send full screenshots of the active display to \(brain.name). Planning can also send relevant accessibility context and selected text."
+        if brain == BrainCatalog.chatGPT { return screen }
         return screen + " The app checks the connection with a synthetic image. Your provider may charge for these checks."
     }
 
@@ -185,8 +203,9 @@ struct PlannerSetup: View {
                 Hairline()
                 if let account = state.brainChoice.keyAccount {
                     KeyField(state: state, account: account,
-                             hint: state.savedKeys.contains(account) ? state.brainChoice.hint : disclosure,
-                             connectsPlanner: true)
+                             hint: connectsOnboarding || state.savedKeys.contains(account)
+                                ? state.brainChoice.hint : Self.disclosure(for: state.brainChoice),
+                             connectsPlanner: !connectsOnboarding)
                 }
                 if gateway {
                     SettingRow(title: "Model") {
@@ -207,7 +226,12 @@ struct PlannerSetup: View {
                 }
             }
         }
-        if !connectsFromPicker || state.hasPlannerConsent {
+        if connectsOnboarding {
+            if state.hasPlannerConsent || !state.modelPreferenceScope.appliesNow {
+                Hairline()
+                SettingRow(title: state.plannerStatusText) { EmptyView() }
+            }
+        } else if !connectsFromPicker || state.hasPlannerConsent {
             connectionStatus
         }
         if canDisconnect && state.hasPlannerConsent {
@@ -222,7 +246,7 @@ struct PlannerSetup: View {
         let canConnect = state.selectedPlanner != nil && state.missingKey == nil &&
             state.modelPreferenceScope.appliesNow && !state.plannerReady &&
             state.plannerStatus != "checking" && state.status != .connecting
-        SettingRow(title: state.plannerStatusText, note: canConnect && !connectsFromPicker && !state.hasPlannerConsent ? disclosure : nil) {
+        SettingRow(title: state.plannerStatusText, note: canConnect && !connectsFromPicker && !state.hasPlannerConsent ? Self.disclosure(for: state.brainChoice) : nil) {
             if canConnect {
                 Button(state.hasPlannerConsent ? "Retry connection" : "Connect") {
                     state.connectCloudPlanner()
