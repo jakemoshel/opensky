@@ -483,7 +483,7 @@ class FastPath:
         out = text
         for trigger, meaning in self.preferences.items():
             pattern = re.compile(rf"(?<!\w){re.escape(trigger)}(?!\w)", re.I)
-            out = pattern.sub(meaning, out)
+            out = pattern.sub(lambda _: meaning, out)  # as written: a backslash is no regex escape
         return out
 
     def preference_instructions(self) -> list[str]:
