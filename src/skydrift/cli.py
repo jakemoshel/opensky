@@ -373,7 +373,11 @@ async def _run_async(args, cfg: Config) -> int:
     voice_task = None
     try:
         if args.voice or args.voice_file:
-            task_text = await _voice_start(args, cfg, decider, brain, out)
+            try:
+                task_text = await _voice_start(args, cfg, decider, brain, out)
+            except Exception as exc:
+                out(f"voice unavailable: {type(exc).__name__}: {exc}")
+                return 2
             if task_text is None:
                 out("no utterance addressed to the agent; nothing to do")
                 return 1
@@ -438,7 +442,14 @@ async def _voice_start(args, cfg: Config, decider, brain, out):
     out(f"voice: {'file ' + args.voice_file if args.voice_file else 'microphone'} -> VAD -> {stt.name}")
 
     async def run_pipe():
-        await pipe.run(source)
+        try:
+            await pipe.run(source)
+        except Exception as exc:
+            if first.done():
+                out(f"voice stopped: {type(exc).__name__}: {exc}")
+            else:
+                first.set_exception(exc)  # the caller waits on `first`, not on this task
+            return
         if not first.done():
             first.set_result(None)
 
