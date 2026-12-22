@@ -4,7 +4,7 @@ OpenSkyDiver can see your screen and control your mouse and keyboard. Treat it l
 
 ## Reporting a vulnerability
 
-Report privately: [open a private security advisory](https://github.com/jakemoshel/opensky/security/advisories/new) on this repository. Do not open a public issue for vulnerabilities.
+Report privately: [open a private security advisory](https://github.com/jakemoshel/openskydiver/security/advisories/new) on this repository. Do not open a public issue for vulnerabilities.
 
 ## What the project does to protect you
 

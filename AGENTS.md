@@ -16,7 +16,7 @@ After changing the app, its Python brain, or runtime configuration, rebuild and 
 
 ## 1. Check the Mac and the checkout
 
-Run these in the repo root. If you still need the source, clone https://github.com/jakemoshel/opensky.git into a stable, space-free local path outside synced folders. Do not replace a working checkout.
+Run these in the repo root. If you still need the source, clone https://github.com/jakemoshel/openskydiver.git into a stable, space-free local path outside synced folders. Do not replace a working checkout.
 
 ```sh
 uname -m

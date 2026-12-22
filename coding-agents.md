@@ -15,8 +15,8 @@ For a bug, record the version, steps to reproduce, what you expected, and what h
 Fork the project on GitHub if you need your own copy to push to. Clone the fork, then create a branch for one contribution.
 
 ```sh
-git clone https://github.com/YOUR-USERNAME/opensky.git
-cd opensky
+git clone https://github.com/YOUR-USERNAME/openskydiver.git
+cd openskydiver
 git remote add upstream https://github.com/jakemoshel/openskydiver.git
 git fetch upstream main
 git switch -c fix/setup-example upstream/main

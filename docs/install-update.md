@@ -7,8 +7,8 @@ OpenSkyDiver runs on Apple Silicon with macOS 14 or newer. Choose **Check for Up
 This path needs Git, Apple's developer tools with Swift 6, and [uv](https://docs.astral.sh/uv/) or Python 3.11 or newer. Run `xcode-select --install` if you need Apple's Command Line Tools. Use an up-to-date Xcode toolchain if the available tools lack Swift 6. Use a local checkout in a stable location, preferably with a short path and no spaces.
 
 ```sh
-git clone https://github.com/jakemoshel/opensky.git
-cd opensky
+git clone https://github.com/jakemoshel/openskydiver.git
+cd openskydiver
 make app
 codesign --verify --deep --strict app/build/OpenSkyDiver.app
 open app/build/OpenSkyDiver.app
@@ -25,7 +25,7 @@ git tag --list 'v*' --sort=-version:refname
 
 ## Install or update from a disk image
 
-1. On the [official Releases page](https://github.com/jakemoshel/opensky/releases), open the preview you want. Download both `OpenSkyDiver.dmg` and `OpenSkyDiver.dmg.sha256` into the same folder. Keep the original filenames.
+1. On the [official Releases page](https://github.com/jakemoshel/openskydiver/releases), open the preview you want. Download both `OpenSkyDiver.dmg` and `OpenSkyDiver.dmg.sha256` into the same folder. Keep the original filenames.
 2. In Terminal, change to that folder and run `shasum -a 256 -c OpenSkyDiver.dmg.sha256`. Continue if it says `OpenSkyDiver.dmg: OK`. If the files differ, download both again from the same release.
 3. Finish any running task and quit OpenSkyDiver. Open the image, then drag OpenSkyDiver to Applications. Finder offers to replace an existing copy with the same name. When upgrading from OpenSkyDrive, both app names can appear in Applications. Use the OpenSkyDiver copy and keep the old app available for rollback.
 4. The preview is ad hoc signed and unnotarized. If macOS shows an unidentified developer or verification warning, you can choose Apple's **System Settings → Privacy & Security → Open Anyway** for that app after attempting to launch it, if your Mac offers the option and you trust the download. Leave Gatekeeper enabled. If **Open Anyway** is unavailable, use the source build or contact your managed Mac administrator. Stop if macOS reports damage or malware. [Apple's guide to opening downloaded apps](https://support.apple.com/en-us/102445)
@@ -39,4 +39,4 @@ The image includes the Python service. Optional MLX decisions download separatel
 - If the app launches but cannot see or control the screen, check the grants for the actual copy of the app you opened. Some macOS permission changes require a relaunch.
 - If the disk image opens but the app cannot connect to its Python service, report whether you used the disk image or a source build and include the app version and a short, redacted error.
 
-Use [GitHub Issues](https://github.com/jakemoshel/opensky/issues) for install or update bugs and [CONTRIBUTING.md](../CONTRIBUTING.md) to send fixes.
+Use [GitHub Issues](https://github.com/jakemoshel/openskydiver/issues) for install or update bugs and [CONTRIBUTING.md](../CONTRIBUTING.md) to send fixes.
