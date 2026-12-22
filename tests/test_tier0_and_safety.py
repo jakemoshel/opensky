@@ -753,3 +753,37 @@ def test_mcp_bridge_discovers_ephemeral_active_socket(monkeypatch):
                 await asyncio.gather(task, return_exceptions=True)
 
     run(go())
+
+
+@pytest.mark.parametrize("spoken", [
+    "Tell her I am sorry about the delay",
+    "I'm sorry for being late",
+    "let's make that happen tomorrow",
+    "I'm late, sorry about that",
+    "Thanks Tom, sorry, I was late",
+    "If you're free, make that call",
+    "You know what I mean by that",
+    "That's fine, I mean it",
+    "there is no wait time today",
+    "I can wait no longer",
+])
+def test_clean_dictation_keeps_ordinary_prose(spoken):
+    assert clean_dictation(spoken) == spoken
+
+
+@pytest.mark.parametrize("spoken, typed", [
+    ("meet at 5, sorry, 6", "meet at 6"),
+    ("meet at 5, sorry, 6 pm tomorrow", "meet at 6 pm tomorrow"),
+    ("meet at 5, make that 6", "meet at 6"),
+    ("meet at 5, actually make that 6", "meet at 6"),
+    ("meet at 5, wait no 6", "meet at 6"),
+    ("send it Monday, no wait, Tuesday", "send it Tuesday"),
+    ("go to lunch, I mean, dinner.", "go to dinner."),
+])
+def test_clean_dictation_applies_a_set_off_correction(spoken, typed):
+    assert clean_dictation(spoken) == typed
+
+
+def test_typing_an_apology_keeps_every_word():
+    decision = run(route_utterance("type I'm sorry for being late", focused_is_text=True, focused_role="AXTextArea", app_name="Notes"))
+    assert decision.mode == "dictate" and decision.text == "I'm sorry for being late"
