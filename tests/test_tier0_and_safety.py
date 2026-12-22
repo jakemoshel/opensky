@@ -73,6 +73,36 @@ async def ws_client(cfg=None, mode="dry-run", capabilities=None):
 # 1. Commands & Dispatch (box, label, copy_region, tile, open_app, metadata)
 # ============================================================================
 
+@pytest.mark.parametrize(("text", "direction"), [
+    ("switch to the next desktop", "right"),
+    ("OpenSkyDiver, go to the previous desktop, please", "left"),
+    ("next space", "right"),
+    ("switch desktop left", "left"),
+    ("move one space right", "right"),
+])
+def test_desktop_switch_is_a_safe_local_shortcut(text, direction):
+    fp = FastPath()
+    decision = run(route_utterance(text, focused_is_text=True, app_name="Notes"))
+    assert decision.mode == "shortcut"
+    result = fp.match(text)
+    assert result is not None
+    assert len(result.commands) == 1
+    command = result.commands[0]
+    assert command.verb == "press"
+    assert command.args == {"keys": ["control", direction]}
+    assert not SafetyGate().needs_risk_check(command)
+
+
+@pytest.mark.parametrize("text", [
+    "don't switch to the next desktop",
+    "type switch to the next desktop",
+    "switch to the next desktop and open Notes",
+])
+def test_desktop_shortcut_requires_a_standalone_command(text):
+    assert not FastPath().is_shortcut_like(text)
+    assert FastPath().match(text) is None
+
+
 def test_command_metadata_and_new_grammar():
     # Positional construction backwards-compatible
     legacy = Command("click", {"x": 10, "y": 20}, "click 10 20", 0)

@@ -223,6 +223,7 @@ SAFE_COMBOS = [
     *({"cmd", key} for key in "0123456789biukgsnphm,"),
     {"cmd", "shift", "n"}, {"cmd", "shift", "z"}, {"cmd", "shift", "/"}, {"cmd", "control", "f"},
     {"cmd", "left"}, {"cmd", "right"}, {"cmd", "up"}, {"option", "left"}, {"option", "right"},
+    {"control", "left"}, {"control", "right"},
     {"shift", "up"}, {"shift", "down"}, {"shift", "left"}, {"shift", "right"},
 ]
 HAS_NEWLINE = "type contains newline"
