@@ -256,6 +256,22 @@ import Testing
         }
     }
 
+    @Test func gatewayModelSelectionPersistsAndRequiresConsentForTheNewModel() {
+        withState { state in
+            let gateway = BrainCatalog.choice(id: "vercel-ai-gateway")
+            state.savedKeys.insert("AI_GATEWAY_API_KEY")
+            state.select(brain: gateway)
+            state.setPlannerConsent(true)
+
+            let flash = "zai/glm-5.3-flash"
+            state.pick(model: flash, for: gateway)
+            let relaunched = AppState(defaults: state.defaults, history: nil)
+            #expect(relaunched.model(for: gateway) == flash)
+            #expect(!relaunched.hasPlannerConsent)
+            #expect(relaunched.providerSpec == "none:")
+        }
+    }
+
     @Test func relaunchUsesDefaultBackupWhenNoCurrentPreferenceWasSaved() {
         withState { previous in
             let defaults = previous.defaults

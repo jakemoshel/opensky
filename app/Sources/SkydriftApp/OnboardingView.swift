@@ -183,11 +183,20 @@ struct PlannerSetup: View {
                              hint: state.savedKeys.contains(account) ? state.brainChoice.hint : disclosure,
                              connectsPlanner: true)
                 }
-                DisclosureGroup("Model") {
-                    TextField("Model", text: $model, prompt: Text(state.model(for: state.brainChoice)))
-                        .onSubmit { state.pick(model: model, for: state.brainChoice) }
-                        .skyField()
-                        .frame(width: 220)
+                if state.brainChoice.id == "vercel-ai-gateway" {
+                    SettingRow(title: "Model") {
+                        GatewayModelPicker(selection: Binding(
+                            get: { state.model(for: state.brainChoice) },
+                            set: { state.pick(model: $0, for: state.brainChoice) }
+                        ))
+                    }
+                } else {
+                    DisclosureGroup("Model") {
+                        TextField("Model", text: $model, prompt: Text(state.model(for: state.brainChoice)))
+                            .onSubmit { state.pick(model: model, for: state.brainChoice) }
+                            .skyField()
+                            .frame(width: 220)
+                    }
                 }
             }
         }
