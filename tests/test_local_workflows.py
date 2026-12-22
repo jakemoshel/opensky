@@ -293,3 +293,45 @@ def test_explicit_verification_sends_only_synthetic_data(monkeypatch, authorized
             await s.close()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(("utterance", "local_verb"), [
+    ("open Calculator", "open_app"),
+    ("click Preferences", None),
+    ("circle Preferences", None),
+])
+def test_app_routes_builtin_actions_locally_and_unresolved_targets_to_cloud(monkeypatch, utterance, local_verb):
+    async def run():
+        s = session.Session(Config(decider="local"), planner_policy=PlannerPolicy(""))
+        s.ring.push(Frame(b"fixture", 80, 60, s.clock.now()))
+        routed = []
+
+        async def direct(commands, *_args, **_kwargs):
+            routed.extend(command.verb for command in commands)
+
+        async def plan(text, **_kwargs):
+            routed.append(text)
+
+        async def on_display():
+            return True
+
+        def no_local_model(*_args):
+            pytest.fail("An unresolved target must go directly to the cloud planner")
+
+        monkeypatch.setattr(s, "_run_direct_commands", direct)
+        monkeypatch.setattr(s, "start", plan)
+        monkeypatch.setattr(s, "on_display", on_display)
+        monkeypatch.setattr(s, "_tier1_ax_choose", no_local_model)
+        monkeypatch.setattr(s, "ax_decider", no_local_model)
+        monkeypatch.setattr(s, "vision_decider", no_local_model)
+        try:
+            await s._process_utterance(
+                {"text": utterance, "addressed": True, "app_name": "Fixture",
+                 "ax_snapshot": {"elements": []}},
+                s.generation,
+            )
+            assert routed == [local_verb or utterance]
+        finally:
+            await s.close()
+
+    asyncio.run(run())

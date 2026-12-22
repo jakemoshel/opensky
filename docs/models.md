@@ -54,6 +54,6 @@ The Gateway adapter requests automatic prompt caching and reports cache-read inp
 
 ## Planner startup and prompt context
 
-On a fresh install, the macOS app starts in Kinglet mode with the general planner disabled. Settings remembers an optional backup model. When a finalized request needs more than the local actions can handle, the app can send it and the relevant screen context to that backup. With no backup configured, the app reports that the local route could not handle the request.
+The macOS app recognizes speech and checks readiness locally. A finalized request that matches a built-in action, like “Open Calculator,” runs on the Mac through the normal safety checks. Exact Accessibility targets can also stay local. Open-ended requests and unresolved targets go directly to the connected cloud planner, which requires setup and consent before it receives a request or screen context.
 
 Every planner request starts with the stable command rules, then adds the current task, the newest screenshot and bounded recent history. The current request and fresh feedback, including requested page text, keep their full content. Ollama can reuse its loaded runner's prompt prefix. OpenAI receives the stable rules in a leading developer message, Claude marks the system rules with an ephemeral cache breakpoint, and Vercel keeps its gateway caching option. Cache reads depend on provider limits and the supplied prefix. Inspect reported cache-read tokens in the task timing log when the provider returns them.

@@ -2285,12 +2285,13 @@ class Session:
             if rect:
                 element = dict(zip(("x", "y", "w", "h"), rect))
                 source = "local rectangle detector"
-        if element is None and gen == self.generation:
+        if element is None and gen == self.generation and self.planner_policy is None:
             decider = self.ax_decider()
             if is_loopback(getattr(decider, "base_url", "")):
                 element = await choose_element(decider, target, elements, timeout_s=0.35)
                 source = "local text"
-        if element is None and gen == self.generation and (vision := self.vision_decider()) is not None:
+        if (element is None and gen == self.generation and self.planner_policy is None
+                and (vision := self.vision_decider()) is not None):
             element = await choose_element(
                 vision, target, elements, timeout_s=1.5, frame=frame,
                 log=self.log if self.telemetry else None,
@@ -2589,7 +2590,7 @@ class Session:
                 )
                 click = fp_click.commands[0] if fp_click is not None else None
                 # Tier 1: Decider AX choice on sanitized AX elements
-                if click is None and ax_snapshot is not None:
+                if click is None and ax_snapshot is not None and self.planner_policy is None:
                     click = await self._tier1_ax_choose(click_target, ax_snapshot, app=app_name)
                     if gen != self.generation:
                         return
