@@ -263,10 +263,6 @@ private struct ModelsPane: View {
                     .disabled(!state.modelPreferenceScope.appliesNow)
             }
             Hairline()
-            SettingRow(title: "Wings", note: "Experimental speech intent classifier; no runtime is currently available.") {
-                EmptyView()
-            }
-            Hairline()
             SettingRow(title: "Phonon Nano", note: "Turns your speech into text on this Mac. Turn it off to disable local voice input.") {
                 Toggle("Phonon Nano", isOn: $state.phononEnabled)
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()

@@ -62,7 +62,7 @@ class PlannerPolicy:
         status = self.status(cfg)
         if status != "ready":
             raise PlannerBlocked({
-                "setup_required": "Choose a cloud planner and accept its disclosure in Settings → Models.",
+                "setup_required": "Finish cloud planner setup in Settings → Models.",
                 "endpoint_unsupported": "This cloud endpoint is unsupported. Use the provider’s standard endpoint.",
                 "credentials_missing": "Add the planner’s API key in Settings → Models.",
                 "verification_required": "Verify the cloud planner in Settings → Models before sending a task.",

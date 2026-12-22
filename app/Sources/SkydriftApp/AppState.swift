@@ -275,7 +275,7 @@ final class AppState: ObservableObject {
     var plannerStatusText: String {
         if !modelPreferenceScope.appliesNow { return "An app-managed brain is required." }
         if selectedPlanner == nil { return "Choose a cloud planner." }
-        if !hasPlannerConsent { return "Enable full-screen planning to continue." }
+        if !hasPlannerConsent { return "Finish setup for \(brainChoice.name)." }
         if let missingKey { return missingKey }
         if status == .connecting { return "Connecting…" }
         if let missingChatGPTSetup { return missingChatGPTSetup }

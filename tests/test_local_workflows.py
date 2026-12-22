@@ -59,7 +59,7 @@ def test_multi_step_app_request_never_executes_a_local_first_step(monkeypatch, e
                 assert calls[1][1][0].t > frame.t
                 assert "Review the final screenshot" in calls[1][0][0].content
             else:
-                with pytest.raises(PlannerBlocked, match="disclosure"):
+                with pytest.raises(PlannerBlocked, match="Finish cloud planner setup"):
                     await s._process_utterance(data, s.generation)
                 assert not calls
         finally:

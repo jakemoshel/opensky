@@ -84,7 +84,7 @@ public final class FirstClickHostingView<Content: View>: NSHostingView<Content> 
 }
 
 /// Shows the pill, sizes its window with its state, and handles its clicks.
-public final class PillController {
+public final class PillController: NSObject, NSPopoverDelegate {
     /// A click on the pill: turn Skydrift on or off.
     public var onToggle: (() -> Void)?
     /// The menu for a right click, the same one the menu-bar icon has.
@@ -97,6 +97,7 @@ public final class PillController {
     private let store: PillPlacementStore
     private var changes: AnyCancellable?
     private var refreshQueued = false
+    private let message = NSPopover()
     private var shown: PillState?
     private var hidesWhenIdle = false
     /// The last thing VoiceOver said, so listening is not announced again after words that came to nothing.
@@ -109,12 +110,14 @@ public final class PillController {
     init(model: BuddyModel, defaults: UserDefaults = .standard) {
         self.model = model
         store = PillPlacementStore(defaults: defaults)
-        let host = FirstClickHostingView(rootView: PillView(model: model, onToggle: { [weak self] in self?.onToggle?() }))
+        super.init()
+        message.delegate = self
+        let host = FirstClickHostingView(rootView: PillView(model: model, onToggle: { [weak self] in self?.click() }))
         host.sizingOptions = []
         panel.contentView = host
         panel.pill = { [weak self] in self?.rect ?? .zero }
         panel.zone = { [weak self] in self?.zone(at: $0) ?? .surface }
-        panel.onClick = { [weak self] in self?.onToggle?() }
+        panel.onClick = { [weak self] in self?.click() }
         panel.onStop = { [weak model] in model?.onStop?() }
         panel.onSend = { [weak model] in model?.onCommitSpeech?() }
         panel.onMoved = { [weak self] in self?.move(by: $0) }
@@ -124,6 +127,38 @@ public final class PillController {
             NSMenu.popUpContextMenu(menu, with: e, for: view)
         }
     }
+
+    private func click() {
+        if message.isShown {
+            message.performClose(nil)
+            return
+        }
+        let text: String
+        if case .stopped(let notice) = model.pill, notice != "Stopped" {
+            text = notice
+        } else if let reply = model.bubble {
+            text = reply.text
+        } else {
+            onToggle?()
+            return
+        }
+        guard let anchor = panel.contentView else { return }
+        message.behavior = .transient
+        message.contentViewController = NSHostingController(rootView:
+            ScrollView {
+                Text(text)
+                    .font(Sky.body)
+                    .foregroundStyle(Sky.ink)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(Sky.Space.l)
+            }
+            .frame(width: 340, height: 160)
+        )
+        message.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+    }
+
+    public func popoverDidClose(_ notification: Notification) { refresh() }
 
     func show(hidesWhenIdle: Bool) {
         self.hidesWhenIdle = hidesWhenIdle
@@ -145,6 +180,7 @@ public final class PillController {
 
     func hide() {
         changes = nil
+        message.close()
         settle?.invalidate()
         panel.orderOut(nil)
         model.pillRect = nil
@@ -159,6 +195,7 @@ public final class PillController {
     private func refresh() {
         let pill = model.pill
         if hidesWhenIdle, pill == .idle, model.bubble == nil {
+            if message.isShown { return }
             if panel.isVisible { panel.orderOut(nil) }
             if model.pillRect != nil { model.pillRect = nil }
             settle?.invalidate()

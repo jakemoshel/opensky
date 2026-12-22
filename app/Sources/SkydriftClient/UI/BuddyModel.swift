@@ -248,7 +248,7 @@ public final class BuddyModel: ObservableObject {
 
     public func showError(_ text: String) {
         set(state: .error, text: text)
-        show(.stopped(ActionWords.clipped(text)), for: Self.errorFor)
+        show(.stopped(text), for: Self.errorFor)
     }
 
     private func show(_ s: PillState, for seconds: Double) {

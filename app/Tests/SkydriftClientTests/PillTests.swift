@@ -177,8 +177,9 @@ import Testing
     }
 
     @Test func errorsAreShownInWordsThenLeave() {
-        model.showError("Microphone unavailable")
-        #expect(model.pill == .stopped("Microphone unavailable"))
+        let message = "Microphone access is unavailable. Allow OpenSkyDiver in System Settings, then return to the top bar and try again."
+        model.showError(message)
+        #expect(model.pill == .stopped(message))
         model.advance(pointer: .zero, now: BuddyModel.now + 5.1)
         #expect(model.pill == .idle)
     }

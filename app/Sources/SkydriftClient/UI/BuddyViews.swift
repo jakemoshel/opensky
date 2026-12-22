@@ -119,6 +119,10 @@ struct PillView: View {
                 label(text, cut: .head)
             }
             .padding(.horizontal, PillState.Layout.padding).asSwitch("OpenSkyDiver, heard \(text)", toggle: onToggle)
+        case .stopped(let text) where text != "Stopped":
+            label(text)
+                .padding(.horizontal, PillState.Layout.padding)
+                .asSwitch("Read full message: \(text)", toggle: onToggle)
         case .preparing, .stopped, .control:
             label(pill.text).padding(.horizontal, PillState.Layout.padding).asSwitch("OpenSkyDiver, \(pill.text)", toggle: onToggle)
         }

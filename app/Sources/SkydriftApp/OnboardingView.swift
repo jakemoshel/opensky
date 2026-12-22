@@ -147,6 +147,7 @@ struct PlannerSetup: View {
     var canDisconnect = false
     @State private var model = ""
     @State private var confirmCheck = false
+    @State private var confirmPlanner = false
 
     var body: some View {
         SettingRow(title: "Cloud planner", note: "General requests and requests with multiple steps require cloud setup.") {
@@ -175,18 +176,11 @@ struct PlannerSetup: View {
                         .frame(width: 220)
                 }
             }
-            Hairline()
-            SettingRow(title: "Full-screen context",
-                       note: "Planning and final review each send a screenshot of the entire active display to \(state.brainChoice.name), The review uses a fresh screenshot after the planner reports completion. Planning can also send relevant accessibility context and selected text. Raw speech stays on this Mac.") {
-                if canDisconnect && state.hasPlannerConsent {
-                    Button("Turn off planner") { state.setPlannerConsent(false) }
-                }
-            }
         }
         Hairline()
         SettingRow(title: state.plannerStatusText) {
             if state.selectedPlanner != nil && !state.hasPlannerConsent {
-                Button("Enable full-screen planning and review") { state.setPlannerConsent(true) }
+                Button("Finish setup") { confirmPlanner = true }
             } else {
                 Button(state.plannerStatus == "checking" ? "Checking…" : "Check status") {
                     if state.status != .connected { state.connect() }
@@ -198,6 +192,12 @@ struct PlannerSetup: View {
                 .disabled(state.plannerStatus == "checking" || state.selectedPlanner == nil)
             }
         }
+        .alert("Enable cloud planner?", isPresented: $confirmPlanner) {
+            Button("Enable cloud planner") { state.setPlannerConsent(true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Planning and final review each send a screenshot of the entire active display to \(state.brainChoice.name). Planning can also send relevant accessibility context and selected text. Raw speech stays on this Mac.")
+        }
         .confirmationDialog("Verify cloud planner?", isPresented: $confirmCheck) {
             Button("Send test request") {
                 guard state.hasPlannerConsent, state.missingKey == nil, let session = state.session else { return }
@@ -206,6 +206,11 @@ struct PlannerSetup: View {
             }
         } message: {
             Text("Send a fixed prompt and a synthetic red square to the chosen provider. No screen or task data is included. Your provider may charge for it.")
+        }
+        if canDisconnect && state.hasPlannerConsent {
+            SettingRow(title: "Cloud access") {
+                Button("Turn off planner") { state.setPlannerConsent(false) }
+            }
         }
     }
 }
