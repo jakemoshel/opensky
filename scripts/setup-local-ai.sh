@@ -1,5 +1,5 @@
 #!/bin/sh
-# Download the optional local voice, timing and vision models without bundling weights.
+# Download the optional local voice and timing models without bundling weights.
 set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -48,25 +48,24 @@ fi
 uv venv --allow-existing --python 3.12 "$dive/.venv"
 uv pip install --python "$dive/.venv/bin/python" -r "$dive/requirements.txt"
 uv pip install --python "$dive/.venv/bin/python" -e "$dive"
-"$dive/.venv/bin/python" - "$models/kinglet" <<'PY'
+"$dive/.venv/bin/python" - "$models/timing" <<'PY'
 from pathlib import Path
 import sys
 from fastcu.live import weights
 from fastcu.live.pairs import DEFAULT_PAIR, pair
-from fastcu.models.d1_2b import D1TwoBPicker
 from huggingface_hub import snapshot_download
 from opendive.setup import small_backbone
 
 root = Path(sys.argv[1])
+small = pair(DEFAULT_PAIR)["small_ckpt"]
 for rel, digest in weights.files(DEFAULT_PAIR).items():
+    if not rel.startswith(small + "/best/"):
+        continue
     path = root / rel
     if not path.is_file() or weights.sha256(str(path)) != digest:
         weights.hf_fetch(weights.KINGLET_REPO, rel, str(root))
     if weights.sha256(str(path)) != digest:
         raise SystemExit(f"Unexpected checksum for {rel}")
-base = D1TwoBPicker()
-snapshot_download(base.repo, revision=base.revision)
-small = pair(DEFAULT_PAIR)["small_ckpt"]
 repo, revision = small_backbone(str(root / small / "best/config.yaml"))
 snapshot_download(repo, revision=revision)
 PY

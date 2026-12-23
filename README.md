@@ -6,7 +6,7 @@
 
 Ask OpenSkyDiver to open an app, find a control, or mark where to click. On Apple Silicon, the local voice and screen models can prepare supported actions while you speak. General and multi-step requests require a verified cloud planner and your consent.
 
-[Install, update, or roll back](docs/install-update.md) · [Set up local models](docs/decision-models.md#kinglet-2b-on-apple-silicon) · [Preview releases](https://github.com/jakemoshel/openskydiver/releases)
+[Install, update, or roll back](docs/install-update.md) · [Set up local models](docs/decision-models.md#local-speech-and-timing) · [Preview releases](https://github.com/jakemoshel/openskydiver/releases)
 
 ## Things to say
 
@@ -33,7 +33,7 @@ open app/build/OpenSkyDiver.app
 
 The source build is locally signed or ad hoc signed. It is not notarized. An agent can build and launch it, but you grant Microphone, Screen Recording, and Accessibility in System Settings. Follow macOS's approval flow if it blocks the first launch. Enter any provider key in OpenSkyDiver's Model settings. The default speech engine works without the optional Phonon manifest.
 
-For Phonon Nano, the Local Gate Model, and Kinglet vision, run `scripts/setup-local-ai.sh` and then `scripts/run-local-ai.sh`. See [local model setup](docs/decision-models.md#use-nano-and-kinglet-together). Model weights are downloaded separately under their publishers' terms.
+For Phonon Nano and the Local Gate Model, run `scripts/setup-local-ai.sh` and then `scripts/run-local-ai.sh`. See [local model setup](docs/decision-models.md#local-speech-and-timing). Model weights are downloaded separately under their publishers' terms.
 
 ### First run
 
@@ -62,7 +62,7 @@ flowchart LR
     I --> J["Mac executes the verified command"]
 ```
 
-Phonon transcribes speech locally and Engine checks readiness on supported partial requests. In a focused text field, “say …” types your words locally and asks “Should I send it?” A yes only presses Return in a supported chat app when the same field still contains that exact draft. A no leaves the draft in place. Exact shortcuts can run through the native command list directly. Nano ranks Accessibility labels and Kinglet resolves visible controls when the text route cannot.
+Phonon transcribes speech locally and Engine checks readiness on supported partial requests. In a focused text field, “say …” types your words locally and asks “Should I send it?” A yes only presses Return in a supported chat app when the same field still contains that exact draft. A no leaves the draft in place. Exact shortcuts use native commands. Hold to Talk can switch to a uniquely named installed app as soon as the spoken command stabilizes. Nano can rank Accessibility labels.
 
 For screen-based cloud planning, choose **Whole screen**. The brain sends the submitted text or finalized transcript and a screenshot of the active display for that request. [Cloud planner setup](docs/cloud-planner.md)
 
@@ -81,7 +81,7 @@ Phonon Nano transcribes speech locally. In **Hands-free**, a pause submits the r
 
 ## Run offline
 
-Exact single commands, literal dictation, and bounded screen targeting can run offline. Set up local speech and Kinglet using the [local model guide](docs/decision-models.md#kinglet-2b-on-apple-silicon).
+Exact single commands, literal dictation, and Accessibility targeting can run offline. Set up local speech and timing using the [local model guide](docs/decision-models.md#local-speech-and-timing).
 
 ## Use the plan you have
 

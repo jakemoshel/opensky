@@ -10,6 +10,10 @@ import Testing
         #expect(WakeShortcutSpeech.candidate("Okay Open Sky Drive: scroll down") == "scroll down")
         #expect(WakeShortcutSpeech.candidate("Hi Skydrift, open Calendar") == "open calendar")
         #expect(WakeShortcutSpeech.candidate("open Notes", deliberate: true) == "open notes")
+        let installed: (String) -> String? = { $0 == "Google Chrome" ? $0 : nil }
+        #expect(WakeShortcutSpeech.candidate("Go to my Google Chrome.", deliberate: true,
+                                             resolveApp: installed) == "go to my google chrome")
+        #expect(WakeShortcutSpeech.candidate("Open my Google", deliberate: true, resolveApp: installed) == nil)
         #expect(WakeShortcutSpeech.candidate("open Notes and then", deliberate: true) == nil)
         #expect(WakeShortcutSpeech.extends("open notes", with: "Open Notes and then show my list", deliberate: true))
         #expect(!WakeShortcutSpeech.extends("open notes", with: "Open Notes instead of Calendar", deliberate: true))

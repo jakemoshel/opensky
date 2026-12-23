@@ -5,6 +5,7 @@ import pytest
 
 from skydrift.config import Config
 from skydrift.server import session
+from skydrift.server.planner_policy import PlannerPolicy
 from skydrift.types import Frame
 
 
@@ -300,13 +301,21 @@ async def held_preview(s, text="Open Notes", **values):
     })
 
 
-@pytest.mark.parametrize(("command", "verb"), [("open Notes", "open_app"), ("scroll up", "scroll")])
-def test_held_shortcut_requires_no_wake_or_model_and_executes_once(monkeypatch, command, verb):
+@pytest.mark.parametrize(("command", "verb", "resolved_app"), [
+    ("open Notes", "open_app", None), ("scroll up", "scroll", None),
+    ("go to my Notes", "open_app", "Notes"),
+    ("open my Google Chrome", "open_app", "Google Chrome"),
+])
+def test_held_shortcut_requires_no_wake_or_model_and_executes_once(monkeypatch, command, verb, resolved_app):
     async def run():
         s = drive_session(monkeypatch)
+        if resolved_app:
+            s.planner_policy = PlannerPolicy(s.cfg.provider)
         sent, fallback = [], []
 
         async def execute(commands, gen, **kwargs):
+            if resolved_app:
+                assert commands[0].args == {"app": resolved_app}
             sent.extend(c.verb for c in commands)
             return [commands[0].raw + " (ok)"]
 
@@ -315,7 +324,10 @@ def test_held_shortcut_requires_no_wake_or_model_and_executes_once(monkeypatch, 
         try:
             await start(s, deliberate=True)
             frame(s)
-            await held_preview(s, command)
+            if resolved_app:
+                await held_preview(s, command, resolved_app="Finder")
+                assert s._shortcut_probe is None
+            await held_preview(s, command, resolved_app=resolved_app)
             await asyncio.wait_for(s._shortcut_probe, 1)
             await final(s, command, deliberate=True)
             await final(s, command, deliberate=True)

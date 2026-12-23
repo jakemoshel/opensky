@@ -8,7 +8,7 @@ Start preparing single-target navigation as soon as a stable partial supplies an
 
 Use the checkpoint selected by `scripts/run-local-ai.sh`. OpenSkyDiver displays this checkpoint as the Local Gate Model. Record the checkpoint revision and actual parameter count before training. Verify the upstream schema and training commands in the pinned OpenDive checkout under `.local-models/opendive`, starting with `fastcu/train/biencoder.py` and `fastcu/train/calibrate.py`.
 
-Replay timestamped stable partials through `Session._gate_speech` and `Session._timing_ready` in `src/skydrift/server/session.py`. The loopback `POST /v1/timing` endpoint in `scripts/serve-kinglet.py` takes `text`, `candidates`, and `app` and returns a readiness boolean. Time from the first stable, unique target to the readiness decision, first plan token, and dispatched action. Record cold and warm results separately.
+Replay timestamped stable partials through `Session._gate_speech` and `Session._timing_ready` in `src/skydrift/server/session.py`. The loopback `POST /v1/timing` endpoint in `scripts/serve-timing.py` takes `text`, `candidates`, and `app` and returns a readiness boolean. Time from the first stable, unique target to the readiness decision, first plan token, and dispatched action. Record cold and warm results separately.
 
 ## Training and evaluation data
 

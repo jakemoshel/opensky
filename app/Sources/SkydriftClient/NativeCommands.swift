@@ -476,6 +476,15 @@ public enum AppCatalog {
         installed(in: folders) + (FileManager.default.fileExists(atPath: finder.path) ? [entry(finder)] : [])
     }
 
+    static func exactVoiceApp(_ target: String) -> String? {
+        let matches = installed().filter {
+            $0.name.caseInsensitiveCompare(target) == .orderedSame &&
+                (Bundle.main.bundleIdentifier == nil || Bundle(url: $0.url)?.bundleIdentifier != Bundle.main.bundleIdentifier)
+        }
+        guard Set(matches.map { $0.url.resolvingSymlinksInPath() }).count == 1 else { return nil }
+        return matches.first?.name
+    }
+
     private static func entry(_ url: URL) -> Entry { Entry(name: url.deletingPathExtension().lastPathComponent, url: url) }
 
     /// `.app` bundles in `folders` and one level below (`Utilities`).

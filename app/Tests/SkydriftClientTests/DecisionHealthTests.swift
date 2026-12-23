@@ -27,7 +27,7 @@ import Testing
         for body in ["", "ok", "<html>", "[]", "{}", #"{"model": null}"#, #"{"model": 7}"#, #"{"model": " "}"#] {
             #expect(health(body) == .running(model: nil), "\(body)")
         }
-        #expect(health(#"{"status": "loading", "model": "kinglet-2b"}"#, 503) == .starting)
+        #expect(health(#"{"status": "loading", "model": "opendive-23m"}"#, 503) == .starting)
         for status in [0, 204, 301, 404, 500, 503] { #expect(health(#"{"model": "m"}"#, status) == .notRunning) }
     }
 

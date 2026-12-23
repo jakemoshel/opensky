@@ -25,13 +25,6 @@ final class AppState: ObservableObject {
         }
     }
     @Published var liveVideo: Bool
-    @Published var kingletEnabled: Bool {
-        didSet {
-            guard kingletEnabled != oldValue else { return }
-            defaults.set(kingletEnabled, forKey: "kingletEnabled")
-            applyModelPreference()
-        }
-    }
     @Published var engineEnabled: Bool {
         didSet {
             guard engineEnabled != oldValue else { return }
@@ -171,7 +164,6 @@ final class AppState: ObservableObject {
         mode = target != nil && defaults.string(forKey: "mode") == InputMode.background.rawValue ? .background : .drive
         asksFirst = defaults.object(forKey: "asksFirst") as? Bool ?? true
         liveVideo = false
-        kingletEnabled = defaults.object(forKey: "kingletEnabled") as? Bool ?? true
         engineEnabled = defaults.object(forKey: "engineEnabled") as? Bool ?? true
         phononEnabled = defaults.object(forKey: "phononEnabled") as? Bool ?? true
         if defaults.integer(forKey: "plannerMigration") < 1 {
@@ -329,7 +321,6 @@ final class AppState: ObservableObject {
         var out = [DecisionModel.variable: decider.spec(server: deciderServer),
                    "SKYDRIFT_APP_PLANNER_CONSENT": hasPlannerConsent ? (plannerConsent ?? "") : "",
                    "SKYDRIFT_ENGINE_ENABLED": engineEnabled ? "1" : "0",
-                   "SKYDRIFT_KINGLET_ENABLED": kingletEnabled ? "1" : "0",
                    "SKYDRIFT_LOG_SESSIONS": "1", "SKYDRIFT_RUNS_DIR": AppLog.folder.path]
         for account in accounts { out[account] = KeychainStore.read(account: account) }
         return out

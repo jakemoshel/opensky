@@ -636,7 +636,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
             // A callback can synchronously clear this utterance.
             guard self.canPreview(id: u.id, session: mine, epoch: epoch), !Task.isCancelled else { return }
             if wakeEnabled || heldEnabled {
-                let candidate = WakeShortcutSpeech.candidate(text, deliberate: heldEnabled)
+                let candidate = WakeShortcutSpeech.candidate(text, deliberate: heldEnabled, resolveApp: AppCatalog.exactVoiceApp)
                 let repeatCandidate = candidate != nil && self.utterance?.wakeCandidate == candidate
                 self.utterance?.wakeAddressed = WakeShortcutSpeech.isAddressed(text)
                 self.utterance?.wakeCandidate = candidate
@@ -787,7 +787,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
 /// sent as wake previews. The brain independently rechecks the exact request.
 enum WakeShortcutSpeech {
     private static let wake = #"(?i)^\s*(?:hey|hi|okay|ok)[,\s]+(?:open\s*sky\s*(?:diver|drive)|skydrift)\b[,\s:—–-]*"#
-    private static let command = #"(?i)^(?:open\s+(?:calculator|calendar|finder|notes|textedit)|scroll\s+(?:up|down))[.!?]*$"#
+    private static let command = #"(?i)^(?:(?:open|go\s+to|launch|switch\s+to)\s+(?:(?:my|the)\s+)?(?:calculator|calendar|finder|notes|textedit)|scroll\s+(?:up|down))[.!?]*$"#
 
     static func isAddressed(_ text: String) -> Bool {
         text.range(of: wake, options: .regularExpression) != nil
@@ -800,9 +800,24 @@ enum WakeShortcutSpeech {
         return deliberate ? text.trimmingCharacters(in: .whitespacesAndNewlines) : nil
     }
 
-    static func candidate(_ text: String, deliberate: Bool = false) -> String? {
-        guard let rest = speechBody(text, deliberate: deliberate),
-              rest.range(of: command, options: .regularExpression) != nil else { return nil }
+    static func appTarget(_ text: String) -> String? {
+        guard let rest = speechBody(text, deliberate: true) else { return nil }
+        let body = rest.trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let prefix = #"(?i)^(?:open|go to|launch|switch to) (?:(?:my|the) )?"#
+        guard let match = body.range(of: prefix, options: .regularExpression) else { return nil }
+        let name = String(body[match.upperBound...])
+        return AppName.isSafe(name) ? name : nil
+    }
+
+    static func candidate(_ text: String, deliberate: Bool = false,
+                          resolveApp: ((String) -> String?)? = nil) -> String? {
+        guard let rest = speechBody(text, deliberate: deliberate) else { return nil }
+        if deliberate, let resolveApp, let target = appTarget(rest) {
+            guard resolveApp(target) != nil else { return nil }
+        } else {
+            guard rest.range(of: command, options: .regularExpression) != nil else { return nil }
+        }
         return rest.trimmingCharacters(in: CharacterSet(charactersIn: ".!?")).lowercased()
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }

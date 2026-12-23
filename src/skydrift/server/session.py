@@ -108,7 +108,7 @@ AX_TURN_TIMEOUT_S = 0.5  # the snapshot before a planner turn: never hold the tu
 OWN_APPS = {"opensky", "openskydiver", "openskydrive", "skydrift", "skydriftapp"}  # our own windows are never the app being worked in
 STOP_RE = re.compile(r"^(?:stop|cancel|never\s*mind|wait|abort)(?:\s+(?:it|that|everything))?[.!?]*$", re.I)
 EXC_PREFIX_RE = re.compile(r"^[A-Z]\w*:\s*")
-_EARLY_OPEN_RE = re.compile(r"(?:open|go to|launch|switch to) (?:(?:my|the) )?([a-z]+)", re.I | re.ASCII)
+_EARLY_OPEN_RE = re.compile(r"(?:open|go to|launch|switch to) (?:(?:my|the) )?(.+)", re.I | re.ASCII)
 _EARLY_OPEN_APPS = {name.casefold(): name for name in ("Calculator", "Calendar", "Finder", "Notes", "TextEdit")}
 _SHORTCUT_WAKE_RE = re.compile(r"^\s*(?:hey|hi|okay|ok)[,\s]+(?:open\s*sky\s*(?:diver|drive)|skydrift)\b[\s,:—–-]+", re.I)
 _EXPLICIT_KEY_TARGET_RE = re.compile(
@@ -1922,19 +1922,17 @@ class Session:
     def _exact_shortcut_clause(text):
         clause = " ".join(text.strip().rstrip(".!?").split())
         normalized = clause.casefold()
-        if normalized in ("scroll up", "scroll down") or (
-            normalized.startswith("open ") and normalized[5:] in _EARLY_OPEN_APPS
-        ):
+        match = _EARLY_OPEN_RE.fullmatch(clause)
+        if normalized in ("scroll up", "scroll down") or (match and match[1].casefold() in _EARLY_OPEN_APPS):
             return clause
         return None
 
     def _prepare_shortcut(self, data):
         """An explicit wake or held talk key can start one exact local shortcut."""
-        if self.planner_policy is not None:
-            return
         speech = self._shortcut_speech
         if (
             speech is None or type(data.get("utterance_id")) is not int or data["utterance_id"] != speech.utterance_id
+            or (self.planner_policy is not None and not speech.deliberate)
             or type(data.get("app_pid")) is not int or data["app_pid"] != speech.pid
             or (data.get("shortcut_only") is True) != speech.deliberate
             or (data.get("wake_only") is True) == speech.deliberate
@@ -1957,9 +1955,12 @@ class Session:
         )
         parse_clause = self._exact_shortcut_clause if speech.deliberate else self._wake_shortcut_clause
         clause = parse_clause(text) if eligible else None
-        target_app = self._early_open_app(clause, data) if clause else None
+        resolved_app = data.get("resolved_app") if speech.deliberate else None
+        if eligible and isinstance(resolved_app, str):
+            clause = " ".join(text.strip().rstrip(".!?").split())
+        target_app = self._early_open_app(clause, data, resolved_app=resolved_app) if clause else None
         scroll = clause is not None and clause.casefold() in ("scroll down", "scroll up") and self._as_meant(clause) == clause
-        if target_app is None and not scroll:
+        if target_app is None and (not scroll or self.planner_policy is not None):
             if self._early_action is None:
                 self._cancel_shortcut_probe()
             return
@@ -2005,7 +2006,7 @@ class Session:
         ):
             return
         if target_app is not None:
-            command = parse_line(f'open_app "{target_app}"')
+            command = parse_line("open_app " + json.dumps(target_app, ensure_ascii=False))
         else:
             match = self.fastpath.match(clause, app=wake.app, center=(frame.width // 2, frame.height // 2))
             if match is None or len(match.commands) != 1 or match.commands[0].verb != "scroll":
@@ -2140,7 +2141,7 @@ class Session:
             and newest is not None and frame.same_view(newest)
         )
 
-    def _early_open_app(self, clause, context):
+    def _early_open_app(self, clause, context, *, resolved_app=None):
         """Only exact, reversible app navigation can skip reading the old app's controls."""
         if (
             self.mode != "drive" or self.mode not in self.modes or not self.consent or self.target_app
@@ -2151,7 +2152,18 @@ class Session:
         ):
             return None
         match = _EARLY_OPEN_RE.fullmatch(clause)
-        return _EARLY_OPEN_APPS.get(match[1].casefold()) if match else None
+        if not match:
+            return None
+        name = match[1].casefold()
+        if (
+            isinstance(resolved_app, str) and resolved_app.casefold() == name
+            and 0 < len(resolved_app) <= 80 and resolved_app.isprintable()
+            and not any(char in resolved_app for char in r"""/\:;|&$`<>*?~"'{}[]!#%=""")
+            and not resolved_app.startswith((".", "-")) and ".." not in resolved_app
+            and name not in OWN_APPS
+        ):
+            return resolved_app
+        return _EARLY_OPEN_APPS.get(name) if resolved_app is None else None
 
     async def _open_app_when_ready(self, url, pid, clause, target_app, frame, gen):
         app = self.current_app()
@@ -2165,7 +2177,7 @@ class Session:
             or (self.fresh_after is not None and newest.t <= self.fresh_after)
         ):
             return []
-        command = parse_line(f'open_app "{target_app}"')
+        command = parse_line("open_app " + json.dumps(target_app, ensure_ascii=False))
         self._early_action = EarlySpeechAction(pid, clause, asyncio.current_task(), exact_app_open=True)
         self.log("speech_gate_action", verb="open_app", timing_model="opendive-23m")
         # A readiness prediction isn't authorization. Use the normal WireGate

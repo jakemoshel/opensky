@@ -13,7 +13,6 @@
 | Vercel AI Gateway | `vercel-ai-gateway:moonshotai/kimi-k3.1-pro` | `AI_GATEWAY_API_KEY` |
 | OpenAI API | `openai:<model>` | `OPENAI_API_KEY` |
 | Anthropic API | `anthropic:<model>` | `ANTHROPIC_API_KEY` |
-| Kinglet, 100% local | `none` (app default) | [Local runtime setup](decision-models.md#use-nano-and-kinglet-together) |
 | Optional Ollama planner (CLI) | `ollama:qwen3-vl:2b` | [Ollama](https://ollama.com/) and `ollama pull qwen3-vl:2b` |
 
 The planner must accept images. LM Studio, vLLM, and any OpenAI-compatible server also work, with `lmstudio:`, `vllm:`, and `openai-compatible:`. To try a setting from the terminal without sending any input:

@@ -9,26 +9,6 @@ from skydrift.server.model_configuration import describe_model_configuration
 from skydrift.server.session import Session
 
 
-def test_managed_kinglet_is_independent_of_the_backup(tmp_path, monkeypatch):
-    config_file = tmp_path / "config.toml"
-    backup = "vercel-ai-gateway:test"
-    monkeypatch.setenv("SKYDRIFT_KINGLET_ENABLED", "1")
-    cfg = load_config(config_file, {"provider": backup})
-    assert cfg.provider == backup
-    assert cfg.vision_decider == "systemone:http://127.0.0.1:8001?images=1"
-
-    custom = "systemone:http://localhost:8008?images=1"
-    config_file.write_text(f'vision_decider = "{custom}"\n')
-    assert load_config(config_file, {"provider": "none"}).vision_decider == custom
-
-    monkeypatch.setenv("SKYDRIFT_KINGLET_ENABLED", "0")
-    cfg = load_config(config_file, {"provider": backup})
-    assert cfg.provider == backup and cfg.vision_decider == ""
-
-    monkeypatch.delenv("SKYDRIFT_KINGLET_ENABLED")
-    assert load_config(config_file).vision_decider == custom
-
-
 def test_unconfigured_and_partial_services_are_distinct(monkeypatch):
     monkeypatch.delenv("SKYDRIFT_OPENROUTER_BASE_URL", raising=False)
     config = Config()

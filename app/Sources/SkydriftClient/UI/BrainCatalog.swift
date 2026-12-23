@@ -30,8 +30,8 @@ public enum BrainCatalog {
     /// API key. Max, Ultra and Team plans include monthly credits for it.
     public static let claude = choice("anthropic", name: "Claude")
 
-    public static let local = BrainChoice(id: "none", name: "Kinglet", keyAccount: nil, defaultModel: "",
-                                          hint: "Uses local speech, timing, and screen decisions.")
+    public static let local = BrainChoice(id: "none", name: "Local commands", keyAccount: nil, defaultModel: "",
+                                          hint: "Uses local speech and exact commands.")
 
     /// Everything else: keys, free tiers and demo.
     public static let others: [BrainChoice] = [

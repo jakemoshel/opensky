@@ -225,7 +225,6 @@ import Testing
     @Test func aFreshInstallUsesLocalModelsAndStartsAtPermissions() {
         withState { s in
             #expect(s.brainChoice == BrainCatalog.local)
-            #expect(s.kingletEnabled)
             #expect(s.engineEnabled)
             #expect(s.phononEnabled)
             #expect(!s.onboarded)

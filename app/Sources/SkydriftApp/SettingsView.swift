@@ -268,9 +268,6 @@ private struct VoicePane: View {
 
 private struct ModelsPane: View {
     @ObservedObject var state: AppState
-    @State private var kingletHealth: DecisionHealth?
-    private static let defaultKingletServer = "http://127.0.0.1:8001"
-
     @State private var install: BrainLaunch.Install?
 
 
@@ -289,23 +286,6 @@ private struct ModelsPane: View {
         }
         Card { PlannerSetup(state: state, canDisconnect: true) }
         Card {
-            SettingRow(title: "Kinglet", note: "Finds the control you mean on screen using a local model server.") {
-                Toggle("Kinglet", isOn: $state.kingletEnabled)
-                    .toggleStyle(.switch).controlSize(.small).labelsHidden()
-                    .disabled(!state.modelPreferenceScope.appliesNow)
-            }
-            if state.kingletEnabled {
-                Hairline()
-                SettingRow(title: "Local model server", note: "Port 8001 on this Mac.") {
-                    HStack(spacing: Sky.Space.s) {
-                        if kingletHealth == .starting || kingletHealth == nil {
-                            ProgressView().controlSize(.small).accessibilityHidden(true)
-                        }
-                        Text(kingletStatus).foregroundStyle(Sky.ink2)
-                    }
-                }
-            }
-            Hairline()
             SettingRow(title: "Engine", note: "Checks whether a spoken request is ready using the local timing server on port 8001.") {
                 Toggle("Engine", isOn: $state.engineEnabled)
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()
@@ -326,7 +306,6 @@ private struct ModelsPane: View {
                 }
             }
         }
-        .task(id: state.kingletEnabled) { await watchKinglet() }
         if state.brainID != "gemini" {
             Card {
                 RowLabel(title: "Live video key", note: "Live video uses Gemini separately from your planner choice.")
@@ -348,28 +327,6 @@ private struct ModelsPane: View {
     private var speech: SpeechModelReadiness {
         SpeechModelReadiness(version: state.voice.version, state: state.voice.modelState, filesFound: state.voiceOnDisk)
     }
-
-    private var kingletStatus: String {
-        switch kingletHealth {
-        case .running: return "Ready"
-        case .starting: return "Loading models"
-        case .notRunning: return "Not running"
-        case .unknown: return "Unavailable"
-        case nil: return "Checking"
-        }
-    }
-
-    private func watchKinglet() async {
-        kingletHealth = nil
-        guard state.kingletEnabled, !state.isSample else { return }
-        while !Task.isCancelled {
-            let health = await DecisionHealth.check(Self.defaultKingletServer)
-            guard !Task.isCancelled else { return }
-            kingletHealth = health
-            try? await Task.sleep(for: .seconds(2))
-        }
-    }
-
 
 }
 

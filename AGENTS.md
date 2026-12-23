@@ -60,7 +60,7 @@ Download speech recognition if voice is wanted. On the second screen, choose a c
 
 Run `make doctor` locally. The terminal's grants may differ from the app's grants. Check the app's own permission rows. With the user's consent, try typing “Open Calculator” in the menu bar panel, then “Circle the black box” with a clear target visible. Confirm the mark appears without clicking it. Esc twice stops an active task. Check Settings → Model Logs for the route and duration. Do not paste private screen data or transcripts in issues.
 
-Optional accelerated decisions are described in [local MLX setup](docs/local-mlx.md). Ask before large downloads. Start the two servers before the app, verify both health responses and preserve existing config keys. These models handle bounded local actions. General and multi-step requests require a consented cloud planner.
+Optional accelerated decisions are described in [local MLX setup](docs/local-mlx.md). Ask before large downloads. Start whichever optional servers you configured before the app and verify their health responses. These models handle bounded local actions. General and multi-step requests require a consented cloud planner.
 
 ## 5. Troubleshoot and hand back
 

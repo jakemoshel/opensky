@@ -71,7 +71,7 @@ def model_call(log, model, operation: str, *, base_url: str = "", image_count: i
         raise
     finally:
         reported = getattr(model, "reported_model", None)
-        if local and isinstance(reported, str) and reported in ("kinglet-2b", "opendecider-nano"):
+        if local and isinstance(reported, str) and reported == "opendecider-nano":
             fields["model"] = reported
         timing = getattr(model, "timing", None)
         if fresh_timing and timing is previous_timing:

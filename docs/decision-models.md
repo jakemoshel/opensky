@@ -196,42 +196,19 @@ All three receive your screenshots. If you don't want screenshots to leave your 
 | Engine | Decide whether a partial request is ready | The OpenDive 22.7M timing checkpoint. |
 | Wings | Classify a transcript for steering | The experimental intent classifier trained on the frozen Engine encoder. [Published Wings head](https://huggingface.co/jakemoshel/openskydiver-steering-head) |
 
-## Kinglet 2B on Apple Silicon
+## Local speech and timing
 
-Use the existing OpenDive checkout and Python environment to serve the cached LiquidAI D1-2B checkpoint. The server keeps the vision tower loaded on Metal, uses cached weights offline, and listens only on this Mac. The optional `--adapter PATH` loads a local OpenDive Kinglet adapter on the same vision-capable base.
+Run `scripts/setup-local-ai.sh` to install Phonon Nano and the OpenDive timing checkpoint. Then run `scripts/run-local-ai.sh` in its own terminal. The timing server listens on port 8001 on this Mac. To install or repair Phonon only, pass `--voice-only` to the setup script.
 
-```bash
-PYTHONPATH=../opendive ../opendive/.venv/bin/python scripts/serve-kinglet.py
-```
+**Settings → Models** controls local speech and Engine readiness. Engine returns a readiness decision for supported speech previews. A missing timing server leaves those requests to the final transcript. An exact app-switch shortcut uses the installed app name and stable speech directly.
 
-**Settings → Models** enables the local speech, timing, and screen decision switches by default. Phonon turns speech into text. Engine checks whether a spoken request is ready. Kinglet finds controls on screen for local commands. Wings is experimental and has no runtime in the app.
+With Hold to Talk, say “go to my Notes” or “open Google Chrome.” The app can switch before you release the key after it recognizes the same complete command twice and finds one exact installed app. Unresolved or ambiguous names use the normal final transcript path.
 
-[Set up a cloud planner](cloud-planner.md) for general and multi-step requests. Stop, exact single commands, and literal dictation stay local. The app shows whether the local model servers are responding. A terminal brain can still use `--provider none --decider local`.
-
-### Use Nano and Kinglet together
-
-Set `ax_decider` to a loopback System One endpoint to let Nano choose among
-native Accessibility controls when an exact name match fails. The app tries
-its native controls and commands before falling back to vision. This endpoint
-only selects Accessibility targets. The `decider` setting still controls
-safety checks, and `vision_decider` controls Kinglet.
+A loopback Nano endpoint can rank native Accessibility controls. This option is independent of speech timing.
 
 ```toml
-ax_decider = "systemone:http://127.0.0.1:18043"
-```
-
-For the packed MLX checkpoint, serve its local folder with
-`python scripts/nano_mlx.py --weights /path/to/weights --port 18043`.
-
-To use Kinglet for vision and the Local Gate Model for readiness, add these top-level fields to `~/.config/skydrift/config.toml` and restart the brain. CLI users can keep the separate Nano decision server at port 8000 for text decisions.
-
-```toml
-vision_decider = "systemone:http://127.0.0.1:8001?images=1"
+ax_decider = "systemone:http://127.0.0.1:8000"
 timing_gate_url = "http://127.0.0.1:8001"
 ```
 
-For “circle the Search button,” the local route checks the current Accessibility snapshot and can ask Kinglet to resolve the target from the screenshot. OpenSkyDiver drops the result if the displayed frame changes while Kinglet is deciding. Voice previews stay local. A verified cloud planner handles general requests after submission.
-
-To install or repair only Phonon Nano, run `scripts/setup-local-ai.sh --voice-only` from your checkout. Then start a new voice session in the app.
-
-For a fresh checkout, run `scripts/setup-local-ai.sh` before `scripts/run-local-ai.sh`. The Local Gate Model uses the OpenDive 23M timing checkpoint, which downloads separately from Kinglet's action weights. The timing endpoint decides only readiness. If it is unavailable, OpenSkyDiver waits for the final transcript. Phonon Nano, OpenDive model weights, and the Liquid AI backbone keep their upstream terms.
+[Set up a cloud planner](cloud-planner.md) for general and multi-step requests. Exact Accessibility commands and literal dictation can run locally.
