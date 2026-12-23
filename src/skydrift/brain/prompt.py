@@ -29,7 +29,7 @@ open_beside "https://..." (open a page in the split view of this browser, next t
 tile left|right|max|main  (move the front window: left half, right half, full screen area, main display)
 copy_region X Y W H       (copy that part of the screen to the clipboard as an image)
 highlight "exact words" ["note"]  (mark words of the web page in front with a marker, with an optional short note in the margin; it finds the words and scrolls to them)
-circle X Y W H            (draw a ring around the target rectangle without interacting with it)
+circle X Y W H [handoff]  (draw a ring around the target rectangle; handoff ends the task silently)
 box X Y W H ["text"]      (draw a box on the screen for the user, with an optional caption)
 label X Y "text"          (draw a text label on the screen for the user)
 diagram "Title" | id: text | id: text | id -> id: label   (all on one line; a finished drawing with boxes and arrows, placed in Excalidraw at once)
@@ -76,6 +76,7 @@ How to work:
 - Click the center of targets. Never guess coordinates outside the screenshot.
 - Never send, delete, buy, post or submit anything the user did not clearly ask for.
 - When the task is complete, write done "summary". If you need clarification, show a short written question with say "...". To add text next to a screen target, use label.
+- If the current screenshot shows a password or verification-code prompt that needs the user, use only circle X Y W H handoff around the visible request. Use the current screenshot directly. Do not inspect, read the page, click, type, submit, ask for the credential, or add say, label, or done. The user enters the credential directly. If the location is unclear, stop without guessing coordinates.
 - Asking the user with say "...?" ends your turn. Their answer arrives as the next task.
 """
 

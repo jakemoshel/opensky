@@ -369,14 +369,18 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
         return Command("inspect", {"x": v[0], "y": v[1], "w": v[2], "h": v[3]}, raw, index)
 
     if verb == "circle":
-        v = _nums(tokens, 4) if len(tokens) == 4 else None
+        handoff = len(tokens) == 5 and tokens[-1] == "handoff"
+        v = _nums(tokens[:4], 4) if len(tokens) == 4 or handoff else None
         if v is None:
             return None if m.group(1)[0].isupper() and not (tokens and re.match(_NUM, tokens[0])) else bad("circle needs X Y W H")
         if v[2] <= 0 or v[3] <= 0:
             return bad("circle needs positive W H")
         if not in_bounds(v[0], v[1]):
             return bad("circle point outside screenshot")
-        return Command(verb, dict(zip(("x", "y", "w", "h"), v)), raw, index)
+        args = dict(zip(("x", "y", "w", "h"), v))
+        if handoff:
+            args["handoff"] = True
+        return Command(verb, args, raw, index)
 
     if verb == "box":
         m_box = re.match(
@@ -578,7 +582,8 @@ def format_command(cmd: Command) -> str:
     if cmd.verb == "inspect":
         return f"inspect {a['x']} {a['y']} {a['w']} {a['h']}"
     if cmd.verb == "circle":
-        return f"circle {a['x']} {a['y']} {a['w']} {a['h']}"
+        tail = " handoff" if a.get("handoff") else ""
+        return f"circle {a['x']} {a['y']} {a['w']} {a['h']}{tail}"
     if cmd.verb == "box":
         tail = f" {json.dumps(a['text'], ensure_ascii=False)}" if a.get("text") else ""
         return f"box {a['x']} {a['y']} {a['w']} {a['h']}{tail}"

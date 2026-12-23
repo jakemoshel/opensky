@@ -334,6 +334,9 @@ class Brain:
         if res.error:
             timing.extra["error"] = res.error
             self.feedback.append(f"{cmd.as_written} failed: {res.error}")
+        elif cmd.verb == "circle" and cmd.args.get("handoff"):
+            self._asked = ""
+            self.interrupt("credential handoff")
         elif cmd.verb == "say" and is_question(cmd.args["text"]):
             self._asked = cmd.args["text"]
             self.interrupt("asked the user")
@@ -617,9 +620,10 @@ class Brain:
         turn_typed: str | None = None  # typed by the line before; None until the turn has one
 
         terminal = False
+        handoff = False
 
         def handle(parsed: list, now: float, ls: float | None) -> None:
-            nonlocal terminal
+            nonlocal terminal, handoff
             nonlocal n_cmds, turn_nav_stage, turn_typed
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
@@ -630,6 +634,8 @@ class Brain:
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     continue
                 if self._observed_turns and n_cmds:
+                    break
+                if handoff:
                     break
                 if terminal and not (p.verb == "say" and is_question(p.args["text"])):
                     continue
@@ -676,7 +682,9 @@ class Brain:
                 assessment = asyncio.create_task(self.gate.assess(p, frame, context))
                 assessments.append(assessment)
                 queue.put_nowait((p, t, assessment))
-                if p.verb == "done":
+                if p.verb == "circle" and p.args.get("handoff"):
+                    handoff = terminal = True
+                elif p.verb == "done":
                     terminal = True
 
         try:
@@ -698,6 +706,8 @@ class Brain:
                     if self._observed_turns and n_cmds:
                         # Close the unused tail while the single action runs.
                         await stream.aclose()
+                        break
+                    if handoff:
                         break
                     if terminal:
                         # A trailing clarification can supersede done. Never wait for a slow stream tail.

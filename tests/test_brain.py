@@ -113,6 +113,29 @@ def test_open_ended_task_never_resends_a_pre_action_frame(monkeypatch):
     asyncio.run(run())
 
 
+def test_credential_handoff_circles_current_frame_and_ends_silently(monkeypatch):
+    brain, provider, backend, decider = make(
+        'circle 10 20 100 50 handoff\nsay "What is your code?"\nclick 50 35\n',
+        dry_run=False, verify_done=True,
+    )
+    initial = brain.ring.newest()
+    actions = []
+
+    async def execute(command, frame):
+        actions.append((command.verb, command.args, frame))
+        return ExecResult(command, posted_t=brain.clock.now())
+
+    monkeypatch.setattr(brain.executor, "execute", execute)
+    result = asyncio.run(brain.run("Open account settings"))
+
+    assert [(verb, frame) for verb, _, frame in actions] == [("circle", initial)]
+    assert actions[0][1]["handoff"] is True
+    assert result.status == "asked" and not result.summary
+    assert len(provider.calls) == 1
+    assert not backend.posted
+    assert not any("step_done" in call["questions"] for call in decider.calls)
+
+
 def test_disabled_planner_stops_without_calling_the_screen_verifier():
     brain, _, backend, _ = make("", decider=FakeDecider({"step_done": 0.08}))
     brain.provider = DisabledPlanner()
