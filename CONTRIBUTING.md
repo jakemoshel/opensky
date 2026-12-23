@@ -23,6 +23,12 @@ uv pip install --python .venv/bin/python -e ".[dev]"
 - Open a PR against `main`. Describe the user-visible change, how you tested it, and any permission, signing, or model setup it affects. Include light and dark screenshots for UI changes where practical.
 - For install and update issues, include the old and new app versions, macOS version, source or disk image install, and a redacted error. Report vulnerabilities privately using [SECURITY.md](SECURITY.md).
 
+## Ship a release from main
+
+Every shipment to `main` must produce a GitHub release so installed copies can find the update. After a direct push or PR merge, follow the [CI workflow](.github/workflows/ci.yml) for that commit through **Publish macOS preview**. Once tests and the secret scan pass, CI builds a new versioned preview and publishes `OpenSkyDiver.dmg` and `OpenSkyDiver.dmg.sha256` to [GitHub Releases](https://github.com/jakemoshel/openskydiver/releases).
+
+Before calling the shipment complete, confirm the release tag points to the shipped commit, both assets are attached, and **Check for Updates** in an older app build offers the new version. If a run fails or is canceled, resolve the cause and rerun the workflow for that commit, then verify its release.
+
 ## After your PR merges
 
 Update your local `main` from the original repository after every merge, including when you contribute from a fork. If the change affects the app or its local service, also rebuild and relaunch your local development app so you can use the change. Have your coding agent verify both the checkout and the running build before handing back. Follow the [post-merge update steps](coding-agents.md#5-update-your-local-checkout-and-app-after-the-merge).

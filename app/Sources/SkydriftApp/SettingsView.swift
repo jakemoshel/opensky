@@ -127,6 +127,11 @@ private struct GeneralPane: View {
             }
         }
         Card {
+            SettingRow(title: "Drawing color") {
+                DrawingColorControl(color: $state.overlayColor)
+            }
+        }
+        Card {
             HStack(alignment: .lastTextBaseline) {
                 RowLabel(title: "Custom instructions", note: "Sent with each request, for example “Answer in German”.")
                 Spacer()
@@ -154,6 +159,50 @@ private struct GeneralPane: View {
             Button("Reset Memory", role: .destructive) { state.resetMemory() }
         } message: {
             Text("This deletes your task history and starts a fresh session. You cannot undo it.")
+        }
+    }
+}
+
+private struct DrawingColorControl: View {
+    @Binding var color: OverlayColor
+    @State private var hex = ""
+    @FocusState private var editingHex: Bool
+
+    private var pickerColor: Binding<Color> {
+        Binding(get: { color.color }, set: { selection in
+            guard let rgb = NSColor(selection).usingColorSpace(.sRGB) else { return }
+            let red = UInt32((rgb.redComponent * 255).rounded())
+            let green = UInt32((rgb.greenComponent * 255).rounded())
+            let blue = UInt32((rgb.blueComponent * 255).rounded())
+            color = .custom(red << 16 | green << 8 | blue)
+        })
+    }
+
+    var body: some View {
+        HStack(spacing: Sky.Space.s) {
+            ColorPicker("Drawing color", selection: pickerColor, supportsOpacity: false)
+                .labelsHidden()
+            TextField("#38BDF8", text: $hex)
+                .font(Sky.data)
+                .frame(width: 86)
+                .accessibilityLabel("Drawing color hex")
+                .focused($editingHex)
+                .onChange(of: hex) { _, value in
+                    guard editingHex, let parsed = OverlayColor(rawValue: value),
+                          case .custom = parsed, parsed.hex != color.hex else { return }
+                    color = parsed
+                }
+                .onSubmit {
+                    hex = color.hexString
+                    editingHex = false
+                }
+        }
+        .onAppear { hex = color.hexString }
+        .onChange(of: color.rawValue) { _, _ in
+            if !editingHex { hex = color.hexString }
+        }
+        .onChange(of: editingHex) { _, editing in
+            if !editing { hex = color.hexString }
         }
     }
 }

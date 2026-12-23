@@ -129,8 +129,37 @@ public enum Sky {
 
 /// Color presets for teaching callouts. Captions keep their own colors.
 /// `cyan` is stored in settings, so it keeps its id.
-public enum OverlayColor: String, CaseIterable, Identifiable, Sendable {
+public enum OverlayColor: RawRepresentable, Equatable, CaseIterable, Identifiable, Sendable {
     case cyan, emerald, amber, rose, highContrast
+    case custom(UInt32)
+
+    public static let allCases: [Self] = [.cyan, .emerald, .amber, .rose, .highContrast]
+
+    public init?(rawValue: String) {
+        if let preset = Self.allCases.first(where: { $0.rawValue == rawValue }) {
+            self = preset
+            return
+        }
+        let hex = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = hex.hasPrefix("#") ? hex.dropFirst() : Substring(hex)
+        guard digits.utf8.count == 6,
+              digits.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }),
+              let value = UInt32(digits, radix: 16) else { return nil }
+        self = .custom(value)
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .cyan: return "cyan"
+        case .emerald: return "emerald"
+        case .amber: return "amber"
+        case .rose: return "rose"
+        case .highContrast: return "highContrast"
+        case .custom: return hexString
+        }
+    }
+
+    public var hexString: String { String(format: "#%06X", hex) }
 
     public var id: String { rawValue }
 
@@ -141,6 +170,7 @@ public enum OverlayColor: String, CaseIterable, Identifiable, Sendable {
         case .amber: return "Amber"
         case .rose: return "Rose"
         case .highContrast: return "High contrast"
+        case .custom: return hexString
         }
     }
 
@@ -151,6 +181,7 @@ public enum OverlayColor: String, CaseIterable, Identifiable, Sendable {
         case .amber: return 0xF0B83A
         case .rose: return 0xFF7C93
         case .highContrast: return 0xFFFFFF
+        case .custom(let value): return value & 0xFFFFFF
         }
     }
 

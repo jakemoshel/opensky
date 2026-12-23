@@ -107,6 +107,16 @@ import Testing
 
     // MARK: The Line
 
+    @Test
+    func customOverlayColorRoundTripsThroughSettings() {
+        let color = OverlayColor(rawValue: " #17a589 ")
+        #expect(color?.hex == 0x17A589)
+        #expect(color?.rawValue == "#17A589")
+        #expect(OverlayColor(rawValue: "17A589") == color)
+        #expect(OverlayColor(rawValue: "#17A58") == nil)
+        #expect(OverlayColor(rawValue: "#+7A589") == nil)
+    }
+
     @Test func silenceIsAFlatLineAndLoudnessStaysInside() {
         let size = CGSize(width: 408, height: 14), base = size.height - LineGeometry.inset
         let quiet = LineGeometry.wave([], time: 3, in: size)
