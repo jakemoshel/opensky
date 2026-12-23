@@ -24,8 +24,15 @@ import Testing
         s.events.stopped = { stops += 1 }
         s.userInput(.interrupt)
         #expect(s.overlay?.model.pill == .control && stops == 0 && !s.stopped)
+        s.overlay?.model.micOn = true
         s.userInput(.killAll)
         #expect(s.overlay?.model.pill == .stopped("Stopped") && stops == 1 && s.stopped)
+    }
+
+    @Test func escapeWhileIdleStopsSilently() {
+        let s = ClientSession(config: SessionConfig(), overlay: OverlayController())
+        s.userInput(.killAll)
+        #expect(s.stopped && s.overlay?.model.pill == .idle)
     }
 
     @Test func customInstructionsTravelWithTheClientState() {

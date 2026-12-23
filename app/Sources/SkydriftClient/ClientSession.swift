@@ -1016,19 +1016,24 @@ public final class ClientSession {
             label = nil
             halt(nack: .userInput)
             overlay?.model.takeOver()
-        case .killAll: userStop()
+        case .killAll:
+            let wasActive = hasVoiceInterruptibleWork || spokenCorrection != nil ||
+                !executor.held.isEmpty || overlay?.model.micOn == true || overlay?.model.hearing != nil
+            userStop(showNotice: wasActive)
         }
     }
 
     /// Esc twice or Stop: nothing runs, nothing is held, the microphone is
     /// off and every callout is gone.
-    public func userStop() {
+    public func userStop() { userStop(showNotice: true) }
+
+    private func userStop(showNotice: Bool) {
         spokenCorrection = nil
         deliberateSpeech = nil
-        hardStop(keepMicrophone: false)
+        hardStop(keepMicrophone: false, showNotice: showNotice)
     }
 
-    func hardStop(keepMicrophone: Bool) {
+    func hardStop(keepMicrophone: Bool, showNotice: Bool = true) {
         queuedAfterStop = nil
         queuedAfterStopID = nil
         if supportsStopBarrier && connection.isOpen { stopBarrier.begin() }
@@ -1038,7 +1043,7 @@ public final class ClientSession {
         voicePreviewDispatched = false
         halt(nack: .escape)
         if !keepMicrophone { stopVoice?() }
-        overlay?.model.stopAll()
+        overlay?.model.stopAll(showNotice: showNotice)
         events.stopped()
     }
 

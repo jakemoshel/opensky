@@ -357,10 +357,10 @@ public final class BuddyModel: ObservableObject {
     // MARK: - Stop paths
 
     /// Esc twice or Stop: everything is gone in the next frame.
-    public func stopAll() {
+    public func stopAll(showNotice: Bool = true) {
         clearCallouts()
         endActivity()
-        show(.stopped("Stopped"), for: Self.stoppedFor)
+        if showNotice { show(.stopped("Stopped"), for: Self.stoppedFor) }
     }
 
     /// The user touched the mouse or keyboard while the agent acted.
