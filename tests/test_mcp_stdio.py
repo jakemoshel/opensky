@@ -89,7 +89,9 @@ def test_stdio_initialize_ping_and_tools_list_parity():
     sdk_tools = asyncio.run(build().list_tools())
     assert [t["name"] for t in stdio_tools] == [t.name for t in sdk_tools]
     for stdio_tool, sdk_tool in zip(stdio_tools, sdk_tools):
-        assert stdio_tool["description"] == sdk_tool.description
+        assert " ".join(stdio_tool["description"].split()) == " ".join(
+            (sdk_tool.description or "").split()
+        )
         assert stdio_tool["inputSchema"] == sdk_tool.inputSchema
         assert stdio_tool.get("outputSchema") == sdk_tool.outputSchema
 

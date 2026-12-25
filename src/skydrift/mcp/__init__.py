@@ -224,8 +224,8 @@ _TOOL_SPECS = [
     {
         "name": "skydrift_run_task",
         "description": (
-            'Start with plain language, e.g. "Circle the Search button". Use the returned ID with\n'
-            "        skydrift_task_status. Omit model and mode overrides to use the app's settings."
+            'Start with plain language, e.g. "Circle the Search button". Use the returned ID with '
+            "skydrift_task_status. Omit model and mode overrides to use the app's settings."
         ),
         "inputSchema": {
             "properties": {
@@ -288,8 +288,8 @@ _TOOL_SPECS = [
     {
         "name": "skydrift_act",
         "description": (
-            'Run known commands, e.g. ["circle 100 80 180 40"]. Coordinates use the latest observed\n'
-            "        JPEG. Returns one outcome per attempted command. The current mode and safety checks apply."
+            'Run known commands, e.g. ["circle 100 80 180 40"]. Coordinates use the latest observed '
+            "JPEG. Returns one outcome per attempted command. The current mode and safety checks apply."
         ),
         "inputSchema": {
             "properties": {
