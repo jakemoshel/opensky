@@ -547,14 +547,46 @@ def _serve_stdio(bridge=None, stdin=None, stdout=None):
     bridge = bridge or Bridge()
     in_stream = stdin if stdin is not None else sys.stdin.buffer
     out_stream = stdout if stdout is not None else sys.stdout.buffer
+    write_lock = None
+    in_flight = []
+    broken_pipe = False
 
     def write_response(payload: dict) -> None:
+        nonlocal broken_pipe
         raw = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
-        out_stream.write(raw)
-        out_stream.flush()
+        if write_lock is not None:
+            with write_lock:
+                if broken_pipe:
+                    return
+                try:
+                    out_stream.write(raw)
+                    out_stream.flush()
+                except BrokenPipeError:
+                    broken_pipe = True
+        else:
+            out_stream.write(raw)
+            out_stream.flush()
+
+    def dispatch_tool_call(msg: dict) -> None:
+        nonlocal write_lock
+        import threading
+
+        if write_lock is None:
+            write_lock = threading.Lock()
+        # Prune completed worker threads to keep the list bounded.
+        in_flight[:] = [t for t in in_flight if t.is_alive()]
+
+        def _worker():
+            response = _handle_jsonrpc_message(bridge, msg)
+            if response is not None:
+                write_response(response)
+
+        worker = threading.Thread(target=_worker, daemon=True)
+        in_flight.append(worker)
+        worker.start()
 
     try:
-        while True:
+        while not broken_pipe:
             line = in_stream.readline()
             if not line:
                 break
@@ -575,12 +607,18 @@ def _serve_stdio(bridge=None, stdin=None, stdout=None):
                     }
                 )
                 continue
+            if isinstance(msg, dict) and msg.get("method") == "tools/call" and "id" in msg:
+                dispatch_tool_call(msg)
+                continue
             response = _handle_jsonrpc_message(bridge, msg)
             if response is not None:
                 write_response(response)
     except (BrokenPipeError, KeyboardInterrupt):
-        pass
+        broken_pipe = True
     finally:
+        if not broken_pipe:
+            for worker in in_flight:
+                worker.join()
         bridge.close_sync()
 
 

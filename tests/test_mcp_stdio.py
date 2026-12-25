@@ -157,16 +157,18 @@ def test_stdio_tools_call_forwards_all_tools_over_unix_socket(monkeypatch):
             thr.join(timeout=2)
 
     assert len(responses) == len(calls)
+    by_id = {r["id"]: r for r in responses}
+    seen_by_op = {req["op"]: req for req in seen}
     assert all(not r["result"]["isError"] for r in responses)
 
     # skydrift_observe returns text + image/jpeg
-    obs_content = responses[0]["result"]["content"]
+    obs_content = by_id[1]["result"]["content"]
     assert obs_content[0]["type"] == "text"
     assert json.loads(obs_content[0]["text"]) == {"mode": "background"}
     assert obs_content[1] == {"type": "image", "data": "AAAA", "mimeType": "image/jpeg"}
 
     # skydrift_run_task leaves mode=None by default so app settings apply
-    assert seen[1] == {
+    assert seen_by_op["run_task"] == {
         "op": "run_task",
         "text": "Circle Search",
         "mode": None,
@@ -174,7 +176,7 @@ def test_stdio_tools_call_forwards_all_tools_over_unix_socket(monkeypatch):
         "decider": None,
     }
     # List-returning tools match FastMCP: one text block per item + structuredContent.result
-    tasks_res = responses[3]["result"]
+    tasks_res = by_id[4]["result"]
     assert [json.loads(c["text"]) for c in tasks_res["content"]] == [
         {"id": 7, "state": "done"},
         {"id": 8, "state": "active"},
@@ -183,7 +185,7 @@ def test_stdio_tools_call_forwards_all_tools_over_unix_socket(monkeypatch):
         "result": [{"id": 7, "state": "done"}, {"id": 8, "state": "active"}]
     }
 
-    act_res = responses[4]["result"]
+    act_res = by_id[5]["result"]
     assert [c["text"] for c in act_res["content"]] == [
         "circle 10 20 30 40 (ok)",
         "wait 10 (ok)",
@@ -192,14 +194,14 @@ def test_stdio_tools_call_forwards_all_tools_over_unix_socket(monkeypatch):
         "result": ["circle 10 20 30 40 (ok)", "wait 10 (ok)"]
     }
 
-    decide_res = responses[5]["result"]
+    decide_res = by_id[6]["result"]
     assert [json.loads(c["text"]) for c in decide_res["content"]] == [
         {"name": "ok", "probability": 0.9}
     ]
     assert decide_res["structuredContent"] == {"result": [{"name": "ok", "probability": 0.9}]}
 
     # skydrift_decide normalizes Decision defaults
-    assert seen[5] == {
+    assert seen_by_op["decide"] == {
         "op": "decide",
         "questions": [
             {
@@ -329,14 +331,94 @@ def test_stdio_malformed_json_invalid_requests_and_validation_errors():
             json.dumps({"jsonrpc": "2.0", "id": 5, "method": "ping"}).encode(),
         ]
     )
+    by_id = {r["id"]: r for r in responses if r.get("id") is not None}
     assert responses[0]["error"]["code"] == -32700  # Parse error
     assert responses[1]["error"]["code"] == -32600  # Invalid Request
-    assert responses[2]["error"]["code"] == -32602  # Invalid initialize protocolVersion
-    assert responses[3]["error"]["code"] == -32601  # Method not found
-    assert responses[4]["error"]["code"] == -32602  # Invalid params
-    assert responses[5]["result"]["isError"] is True  # Unknown tool
-    assert responses[6]["result"]["isError"] is True  # Validation error (levels out of range)
-    assert responses[7] == {"jsonrpc": "2.0", "id": 5, "result": {}}  # Server stayed alive
+    assert by_id[0]["error"]["code"] == -32602  # Invalid initialize protocolVersion
+    assert by_id[1]["error"]["code"] == -32601  # Method not found
+    assert by_id[2]["error"]["code"] == -32602  # Invalid params
+    assert by_id[3]["result"]["isError"] is True  # Unknown tool
+    assert by_id[4]["result"]["isError"] is True  # Validation error (levels out of range)
+    assert by_id[5] == {"jsonrpc": "2.0", "id": 5, "result": {}}  # Server stayed alive
+
+
+def test_stdio_stop_runs_concurrently_while_act_is_in_flight(monkeypatch):
+    """`skydrift_stop` must not wait behind an in-flight `skydrift_act` batch."""
+    act_started = threading.Event()
+    stop_received = threading.Event()
+
+    def handle_conn(conn):
+        with conn:
+            data = b""
+            while b"\n" not in data:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+            req = json.loads(data.decode("utf-8"))
+            if req["op"] == "act":
+                act_started.set()
+                cancelled = stop_received.wait(timeout=3.0)
+                reply = {"value": ["cancelled" if cancelled else "timed_out"]}
+            elif req["op"] == "stop":
+                stop_received.set()
+                reply = {"value": {"stopped": True}}
+            else:
+                reply = {"error": f"unexpected {req['op']}"}
+            conn.sendall((json.dumps(reply) + "\n").encode("utf-8"))
+
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="osd-conc-") as d:
+        sock = Path(d) / "control-active.sock"
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(str(sock))
+        srv.listen(8)
+        srv.settimeout(0.1)
+        stop_ev = threading.Event()
+
+        def accept_loop():
+            while not stop_ev.is_set():
+                try:
+                    conn, _ = srv.accept()
+                except TimeoutError:
+                    continue
+                except OSError:
+                    break
+                threading.Thread(target=handle_conn, args=(conn,), daemon=True).start()
+
+        thr = threading.Thread(target=accept_loop, daemon=True)
+        thr.start()
+        monkeypatch.delenv("SKYDRIFT_PORT", raising=False)
+        monkeypatch.setattr(mcp_mod, "control_sockets", lambda: [sock])
+        try:
+            responses = _run_stdio_lines(
+                [
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "method": "tools/call",
+                            "params": {"name": "skydrift_act", "arguments": {"lines": ["wait 1000"]}},
+                        }
+                    ).encode(),
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 2,
+                            "method": "tools/call",
+                            "params": {"name": "skydrift_stop", "arguments": {}},
+                        }
+                    ).encode(),
+                ]
+            )
+        finally:
+            stop_ev.set()
+            srv.close()
+            thr.join(timeout=2)
+
+    assert act_started.is_set() and stop_received.is_set()
+    by_id = {r["id"]: r for r in responses}
+    assert by_id[2]["result"]["isError"] is False
+    assert by_id[1]["result"]["content"][0]["text"] == "cancelled"
 
 
 def test_stdio_broken_pipe_exits_cleanly():
