@@ -320,3 +320,156 @@ def test_done_stops_reading_and_ignores_trailing_actions():
     result = asyncio.run(brain.run("finish"))
     assert result.status == "done"
     assert not backend.posted
+
+
+def test_cancel_watch_reacts_without_polling():
+    import threading
+    import time
+
+    async def go(mode: str) -> float:
+        brain, provider, _, _ = make('done "ok"\n')
+        cancelled = asyncio.Event()
+        cancel_t = [0.0]
+
+        async def cancel():
+            cancel_t[0] = time.perf_counter()
+            cancelled.set()
+
+        provider.cancel = cancel
+        task = asyncio.create_task(brain._cancel_watch())
+        await asyncio.sleep(0.01)
+        if mode == "interrupt":
+            t0 = time.perf_counter()
+            brain.interrupt("user input")
+        elif mode == "killswitch":
+            t0 = time.perf_counter()
+            brain.killswitch.trigger("Esc pressed twice")
+        else:
+            t_holder = [0.0]
+
+            def fire():
+                t_holder[0] = time.perf_counter()
+                brain.killswitch.trigger("Esc pressed twice")
+
+            th = threading.Thread(target=fire)
+            th.start()
+            th.join()
+            t0 = t_holder[0]
+        await asyncio.wait_for(cancelled.wait(), timeout=1.0)
+        await task
+        return (cancel_t[0] - t0) * 1000
+
+    for mode in ("interrupt", "killswitch", "killswitch_thread"):
+        latency_ms = asyncio.run(go(mode))
+        assert latency_ms < 25.0, f"{mode} took {latency_ms:.2f} ms"
+
+
+def test_cross_thread_interrupt_sets_flag_immediately():
+    import threading
+
+    async def go() -> tuple[bool, bool]:
+        brain, provider, _, _ = make('done "ok"\n')
+        cancelled = asyncio.Event()
+
+        async def cancel():
+            cancelled.set()
+
+        provider.cancel = cancel
+        task = asyncio.create_task(brain._cancel_watch())
+        await asyncio.sleep(0.01)
+
+        seen_immediately = [False]
+        done = threading.Event()
+
+        def fire():
+            brain.interrupt("user input")
+            seen_immediately[0] = brain.interrupted.is_set()
+            done.set()
+
+        th = threading.Thread(target=fire)
+        th.start()
+        done.wait(timeout=1.0)
+        # Even before yielding to the event loop, is_set() must already be True.
+        visible_before_yield = brain.interrupted.is_set()
+        await asyncio.wait_for(cancelled.wait(), timeout=1.0)
+        await task
+        th.join()
+        return seen_immediately[0], visible_before_yield
+
+    seen_in_thread, visible_before_yield = asyncio.run(go())
+    assert seen_in_thread and visible_before_yield
+
+
+def test_replan_watch_reacts_to_frame_push_without_polling():
+    import time
+
+    async def go() -> tuple[float, bool]:
+        decider = FakeDecider({"risk": 0, "step_done": 0.9, "needs_replan": 0.9}, supports_images=True)
+        brain, *_ = make('done "ok"\n', decider=decider)
+        brain.task = "click button"
+        request_t = brain.clock.now()
+        task = asyncio.create_task(brain._replan_watch(request_t))
+        await asyncio.sleep(0.01)
+
+        # Small change should be ignored without calling needs_replan.
+        small = Frame(b"small", 1280, 831, brain.clock.now() + 0.001, changed=True)
+        small.meta["changed_rect"] = [0, 0, 10, 10]
+        brain.ring.push(small)
+        await asyncio.sleep(0.01)
+        assert not any("needs_replan" in c["questions"] for c in decider.calls)
+
+        # Large change should wake _replan_watch immediately and interrupt the turn.
+        big = Frame(b"big", 1280, 831, brain.clock.now() + 0.02, changed=True)
+        big.meta["changed_rect"] = [0, 0, 900, 600]
+        t0 = time.perf_counter()
+        brain.ring.push(big)
+        await asyncio.wait_for(task, timeout=1.0)
+        return (time.perf_counter() - t0) * 1000, brain.interrupted.is_set()
+
+    latency_ms, interrupted = asyncio.run(go())
+    assert interrupted
+    assert latency_ms < 40.0, f"_replan_watch took {latency_ms:.2f} ms"
+
+
+def test_replan_watch_ignores_superseded_changed_frame_behind_heartbeat():
+    async def go() -> bool:
+        decider = FakeDecider({"risk": 0, "step_done": 0.9, "needs_replan": 0.9}, supports_images=True)
+        brain, *_ = make('done "ok"\n', decider=decider)
+        brain.task = "click button"
+        request_t = brain.clock.now()
+        task = asyncio.create_task(brain._replan_watch(request_t))
+        await asyncio.sleep(0.01)
+
+        # Push a changed frame immediately followed by an unchanged heartbeat before the loop wakes.
+        stale = Frame(b"stale", 1280, 831, brain.clock.now() + 0.001, changed=True)
+        stale.meta["changed_rect"] = [0, 0, 900, 600]
+        heartbeat = Frame(b"hb", 1280, 831, brain.clock.now() + 0.002, changed=False)
+        brain.ring.push(stale)
+        brain.ring.push(heartbeat)
+        await asyncio.sleep(0.02)
+
+        called = any("needs_replan" in c["questions"] for c in decider.calls)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        return called
+
+    assert not asyncio.run(go())
+
+
+def test_replan_watch_catches_frame_pushed_before_watcher_starts():
+    async def go() -> bool:
+        decider = FakeDecider({"risk": 0, "step_done": 0.9, "needs_replan": 0.9}, supports_images=True)
+        brain, *_ = make('done "ok"\n', decider=decider)
+        brain.task = "click button"
+        request_t = brain.clock.now()
+        # Frame arrives after request_t, before _replan_watch begins executing.
+        early = Frame(b"early", 1280, 831, request_t + 0.01, changed=True)
+        early.meta["changed_rect"] = [0, 0, 900, 600]
+        brain.ring.push(early)
+        await asyncio.wait_for(brain._replan_watch(request_t), timeout=1.0)
+        return brain.interrupted.is_set()
+
+    assert asyncio.run(go())
