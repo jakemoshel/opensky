@@ -70,22 +70,70 @@ def _parse_control_reply(line: bytes):
 class Bridge:
     def __init__(self):
         self.local = None
-        self._runner = None
+        self._loop = None
+        self._loop_thread = None
+        self._local_lock = None
 
     async def close(self):
         if self.local:
             await self.local.close()
             self.local = None
 
+    def _ensure_local_sync(self):
+        import asyncio
+        import threading
+
+        if self._local_lock is None:
+            self._local_lock = threading.Lock()
+        with self._local_lock:
+            if self._loop is None:
+                loop = asyncio.new_event_loop()
+                ready = threading.Event()
+
+                def _run():
+                    asyncio.set_event_loop(loop)
+                    ready.set()
+                    loop.run_forever()
+
+                thread = threading.Thread(target=_run, name="skydrift-mcp-local", daemon=True)
+                thread.start()
+                ready.wait()
+                self._loop = loop
+                self._loop_thread = thread
+            if not self.local:
+                from ..server import Session
+
+                async def _make():
+                    return Session(load_config())
+
+                self.local = asyncio.run_coroutine_threadsafe(_make(), self._loop).result()
+            return self._loop, self.local
+
     def close_sync(self):
-        if self._runner is not None:
+        if self._loop is None:
+            return
+        import asyncio
+
+        lock = self._local_lock
+        if lock is None:
+            return
+        with lock:
+            loop = self._loop
+            thread = self._loop_thread
+            local = self.local
+            self._loop = None
+            self._loop_thread = None
+            self.local = None
+        if loop is not None:
             try:
-                if self.local:
-                    self._runner.run(self.local.close())
-                    self.local = None
+                if local is not None and loop.is_running():
+                    asyncio.run_coroutine_threadsafe(local.close(), loop).result(timeout=5)
             finally:
-                self._runner.close()
-                self._runner = None
+                if loop.is_running():
+                    loop.call_soon_threadsafe(loop.stop)
+                if thread is not None:
+                    thread.join(timeout=5)
+                loop.close()
 
     async def call(self, op, **args):
         import asyncio
@@ -136,13 +184,8 @@ class Bridge:
                 return value
         import asyncio
 
-        if self._runner is None:
-            self._runner = asyncio.Runner()
-        if not self.local:
-            from ..server import Session
-
-            self.local = Session(load_config())
-        return self._runner.run(self.local.call(op, **args))
+        loop, local = self._ensure_local_sync()
+        return asyncio.run_coroutine_threadsafe(local.call(op, **args), loop).result()
 
 
 _TOOL_SPECS = [

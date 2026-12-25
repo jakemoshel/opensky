@@ -415,5 +415,17 @@ def test_lazy_sdk_exports_and_local_sync_fallback(monkeypatch, tmp_path):
     try:
         assert bridge.call_sync("observe")["mode"] == "dry-run"
         assert "simulated" in bridge.call_sync("act", lines=["click 2 3"])[0]
+        # Background tasks started by Session.run_task must keep progressing between calls.
+        started = bridge.call_sync("run_task", text="hello")
+        task_id = started["task_id"]
+        deadline = time.monotonic() + 5.0
+        state = None
+        while time.monotonic() < deadline:
+            status = bridge.call_sync("task_status", id=task_id)
+            state = status["state"]
+            if state != "active":
+                break
+            time.sleep(0.05)
+        assert state != "active", "standalone Session task stalled between call_sync calls"
     finally:
         bridge.close_sync()
