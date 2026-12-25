@@ -371,6 +371,7 @@ class GeminiLiveSession:
         Unexpected drops (`on_drop=True`) are bounded by `max_reconnects` with
         exponential backoff + jitter to prevent reconnect storms.
         """
+        delay = 0.0
         if on_drop:
             if self._consecutive_drops >= self.config.max_reconnects:
                 return False
@@ -379,8 +380,6 @@ class GeminiLiveSession:
                 self.config.reconnect_max_delay_s,
             )
             self._consecutive_drops += 1
-            if delay > 0:
-                await asyncio.sleep(delay * (0.5 + random.random() * 0.5))
         self._ready_event.clear()
         cm = self._ws_cm
         self._ws_cm = None
@@ -390,6 +389,10 @@ class GeminiLiveSession:
                 await cm.__aexit__(None, None, None)
             except Exception:
                 pass
+        if delay > 0:
+            await asyncio.sleep(delay * (0.5 + random.random() * 0.5))
+            if self._closed:
+                return False
         self.state.reconnect_count += 1
         self.state.go_away_received = False
         try:

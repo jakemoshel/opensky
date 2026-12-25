@@ -171,6 +171,36 @@ def test_gemini_live_send_json_wakes_immediately_after_rotation():
     assert any("ping" in call.args[0] for call in ws_new.send.await_args_list)
 
 
+def test_gemini_live_send_audio_waits_during_drop_backoff_instead_of_hitting_closed_socket():
+    """During on_drop backoff, _ws must be cleared before sleeping so concurrent sends wait for reconnect."""
+    ws_dead = AsyncMock()
+    ws_dead.send.side_effect = ConnectionClosedError(Close(1011, "dead"), None)
+    ws_new = AsyncMock()
+    ws_new.recv.side_effect = [json.dumps({"setupComplete": {}})]
+
+    cm_new = AsyncMock()
+    cm_new.__aenter__.return_value = ws_new
+
+    async def _run():
+        cfg = LiveSessionConfig(max_reconnects=2, reconnect_base_delay_s=0.03)
+        sess = GeminiLiveSession(model="gemini-4-live", api_key="k", base_url="http://localhost", config=cfg)
+        sess.state.resumption_handle = "handle-1"
+        sess.state.resumption_handle_at = time.monotonic()
+        sess._ws = ws_dead
+        sess._ready_event.set()
+
+        with patch("skydrift.providers.gemini_live.connect", return_value=cm_new):
+            rot_task = asyncio.create_task(sess._rotate(on_drop=True))
+            await asyncio.sleep(0.002)  # inside backoff sleep
+            # Must not touch ws_dead; must wait for ws_new and succeed.
+            await sess.send_audio(b"\x01\x02")
+            assert await rot_task is True
+
+    asyncio.run(_run())
+    ws_dead.send.assert_not_awaited()
+    assert any("audio" in call.args[0] for call in ws_new.send.await_args_list)
+
+
 def test_gemini_live_send_json_unblocks_on_close():
     async def _run():
         sess = GeminiLiveSession(model="gemini-4-live", api_key="k", base_url="http://localhost")
