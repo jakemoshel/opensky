@@ -1,57 +1,46 @@
 """OpenSkyDiver MCP tools. The app is the only live input backend."""
 
-import asyncio
-import hmac
 import json
 import os
-from contextlib import asynccontextmanager, suppress
-from pathlib import Path
-from typing import Literal
+import sys
+from contextlib import suppress
 
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.server import Settings
-from mcp.types import ImageContent, TextContent
-from starlette.responses import Response
-from pydantic import BaseModel, Field
+from .. import __version__
 
-from ..config import load_config
-from ..server import Session, active_socket_path, socket_path
-
-Mode = Literal["dry-run", "background", "drive"]
+_VALID_MODES = ("dry-run", "background", "drive")
+_VALID_DECISION_KINDS = ("predicate", "choice", "score")
+_SUPPORTED_PROTOCOL_VERSIONS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
+_DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 
 
-class LocalHTTP(FastMCP):
-    def streamable_http_app(self):
-        token = os.environ.get("SKYDRIFT_MCP_TOKEN", "")
-        if len(token) < 32 or not token.isascii() or not token.isprintable() or " " in token:
-            raise ValueError("Set SKYDRIFT_MCP_TOKEN to a random token (32+ printable ASCII characters, no spaces)")
-        expected = ("Bearer " + token).encode()
-        app = super().streamable_http_app()
+def load_config(*args, **kwargs):
+    from ..config import load_config as _load_config
 
-        def authenticate(next_app):
-            async def handle(scope, receive, send):
-                if scope["type"] == "http":
-                    values = [v for k, v in scope["headers"] if k.lower() == b"authorization"]
-                    if len(values) != 1 or not hmac.compare_digest(values[0], expected):
-                        return await Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})(scope, receive, send)
-                await next_app(scope, receive, send)
-            return handle
-
-        app.add_middleware(authenticate)
-        return app
+    return _load_config(*args, **kwargs)
 
 
-class Decision(BaseModel):
-    name: str
-    kind: Literal["predicate", "choice", "score"]
-    instructions: str
-    options: list[str] | None = None
-    levels: int | None = Field(None, ge=2, le=10)
+def socket_path(port):
+    from pathlib import Path
+
+    directory = Path.home() / ".skydrift"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    info = directory.stat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise PermissionError("~/.skydrift must be private (0700)")
+    if info.st_mode & 0o077:  # `make decider` may have made it, with the usual 755
+        directory.chmod(0o700)
+    return directory / f"control-{port}.sock"
+
+
+def active_socket_path():
+    return socket_path(0).parent / "control-active.sock"
 
 
 def control_sockets():
     """Brains that may have the app connected, likeliest first: the one started
     last, the default port, then the others, newest first."""
+    from pathlib import Path
+
     paths = [active_socket_path(), socket_path(8765)]
     others = {}
     for path in Path(paths[0]).parent.glob("control-*.sock"):
@@ -60,16 +49,47 @@ def control_sockets():
     return list(dict.fromkeys([*paths, *sorted(others, key=others.get, reverse=True)]))
 
 
+def _parse_control_reply(line: bytes):
+    if not line:  # never send it to another brain: it may have run already
+        raise ValueError("OpenSkyDiver stopped before it answered")
+    try:
+        response = json.loads(line.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("OpenSkyDiver returned an invalid response") from exc
+    if not isinstance(response, dict):
+        raise ValueError("OpenSkyDiver returned an invalid response")
+    if "error" in response:
+        raise ValueError(response["error"])
+    if "value" in response:
+        return True, response["value"]
+    if response.get("offline") is True:
+        return False, None
+    raise ValueError("OpenSkyDiver returned an invalid response")
+
+
 class Bridge:
     def __init__(self):
         self.local = None
+        self._runner = None
 
     async def close(self):
         if self.local:
             await self.local.close()
             self.local = None
 
+    def close_sync(self):
+        if self._runner is not None:
+            try:
+                if self.local:
+                    self._runner.run(self.local.close())
+                    self.local = None
+            finally:
+                self._runner.close()
+                self._runner = None
+
     async def call(self, op, **args):
+        import asyncio
+
         port_env = os.getenv("SKYDRIFT_PORT")
         for path in [socket_path(int(port_env))] if port_env else control_sockets():
             try:
@@ -82,28 +102,447 @@ class Bridge:
                 line = await reader.readline()
             finally:
                 writer.close()
-            if not line:  # never send it to another brain: it may have run already
-                raise ValueError("OpenSkyDiver stopped before it answered")
-            try:
-                response = json.loads(line.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise ValueError("OpenSkyDiver returned an invalid response") from exc
-            if not isinstance(response, dict):
-                raise ValueError("OpenSkyDiver returned an invalid response")
-            if "error" in response:
-                raise ValueError(response["error"])
-            if "value" in response:
+            handled, value = _parse_control_reply(line)
+            if handled:
                 await self.close()
-                return response["value"]
-            if response.get("offline") is True:
-                continue
-            raise ValueError("OpenSkyDiver returned an invalid response")
+                return value
         if not self.local:
+            from ..server import Session
+
             self.local = Session(load_config())
         return await self.local.call(op, **args)
 
+    def call_sync(self, op, **args):
+        import socket
+
+        port_env = os.getenv("SKYDRIFT_PORT")
+        payload = json.dumps(dict(op=op, **args)).encode("utf-8") + b"\n"
+        for path in [socket_path(int(port_env))] if port_env else control_sockets():
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                sock.connect(str(path))
+            except (FileNotFoundError, ConnectionRefusedError, OSError):
+                sock.close()
+                continue
+            try:
+                sock.sendall(payload)
+                with sock.makefile("rb") as reader:
+                    line = reader.readline()
+            finally:
+                sock.close()
+            handled, value = _parse_control_reply(line)
+            if handled:
+                self.close_sync()
+                return value
+        import asyncio
+
+        if self._runner is None:
+            self._runner = asyncio.Runner()
+        if not self.local:
+            from ..server import Session
+
+            self.local = Session(load_config())
+        return self._runner.run(self.local.call(op, **args))
+
+
+_TOOL_SPECS = [
+    {
+        "name": "skydrift_observe",
+        "description": "See the latest screen and current action state. Call this before using pixel coordinates.",
+        "inputSchema": {
+            "properties": {},
+            "title": "skydrift_observeArguments",
+            "type": "object",
+        },
+    },
+    {
+        "name": "skydrift_run_task",
+        "description": (
+            'Start with plain language, e.g. "Circle the Search button". Use the returned ID with\n'
+            "        skydrift_task_status. Omit model and mode overrides to use the app's settings."
+        ),
+        "inputSchema": {
+            "properties": {
+                "text": {"title": "Text", "type": "string"},
+                "mode": {
+                    "anyOf": [
+                        {"enum": list(_VALID_MODES), "type": "string"},
+                        {"type": "null"},
+                    ],
+                    "default": None,
+                    "title": "Mode",
+                },
+                "provider": {
+                    "anyOf": [{"type": "string"}, {"type": "null"}],
+                    "default": None,
+                    "title": "Provider",
+                },
+                "decider": {
+                    "anyOf": [{"type": "string"}, {"type": "null"}],
+                    "default": None,
+                    "title": "Decider",
+                },
+            },
+            "required": ["text"],
+            "title": "skydrift_run_taskArguments",
+            "type": "object",
+        },
+    },
+    {
+        "name": "skydrift_task_status",
+        "description": "Look up one task by numeric ID, including notes and completion state.",
+        "inputSchema": {
+            "properties": {"id": {"title": "Id", "type": "integer"}},
+            "required": ["id"],
+            "title": "skydrift_task_statusArguments",
+            "type": "object",
+        },
+    },
+    {
+        "name": "skydrift_tasks",
+        "description": "List this session's active, queued, done and stopped tasks.",
+        "inputSchema": {
+            "properties": {},
+            "title": "skydrift_tasksArguments",
+            "type": "object",
+        },
+    },
+    {
+        "name": "skydrift_act",
+        "description": (
+            'Run known commands, e.g. ["circle 100 80 180 40"]. Coordinates use the latest observed\n'
+            "        JPEG. Returns one outcome per attempted command. The current mode and safety checks apply."
+        ),
+        "inputSchema": {
+            "properties": {
+                "lines": {
+                    "items": {"type": "string"},
+                    "title": "Lines",
+                    "type": "array",
+                }
+            },
+            "required": ["lines"],
+            "title": "skydrift_actArguments",
+            "type": "object",
+        },
+    },
+    {
+        "name": "skydrift_decide",
+        "description": "Ask predicate, choice (options) or score (levels) questions about the screen without acting.",
+        "inputSchema": {
+            "$defs": {
+                "Decision": {
+                    "properties": {
+                        "name": {"title": "Name", "type": "string"},
+                        "kind": {
+                            "enum": list(_VALID_DECISION_KINDS),
+                            "title": "Kind",
+                            "type": "string",
+                        },
+                        "instructions": {"title": "Instructions", "type": "string"},
+                        "options": {
+                            "anyOf": [
+                                {"items": {"type": "string"}, "type": "array"},
+                                {"type": "null"},
+                            ],
+                            "default": None,
+                            "title": "Options",
+                        },
+                        "levels": {
+                            "anyOf": [
+                                {"maximum": 10, "minimum": 2, "type": "integer"},
+                                {"type": "null"},
+                            ],
+                            "default": None,
+                            "title": "Levels",
+                        },
+                    },
+                    "required": ["name", "kind", "instructions"],
+                    "title": "Decision",
+                    "type": "object",
+                }
+            },
+            "properties": {
+                "questions": {
+                    "items": {"$ref": "#/$defs/Decision"},
+                    "title": "Questions",
+                    "type": "array",
+                }
+            },
+            "required": ["questions"],
+            "title": "skydrift_decideArguments",
+            "type": "object",
+        },
+    },
+    {
+        "name": "skydrift_stop",
+        "description": "Cancel the current task and pending commands. A fresh frame is required to resume.",
+        "inputSchema": {
+            "properties": {},
+            "title": "skydrift_stopArguments",
+            "type": "object",
+        },
+    },
+    {
+        "name": "skydrift_set_mode",
+        "description": "Select a supported input mode while idle. Only the app can grant drive consent.",
+        "inputSchema": {
+            "properties": {
+                "mode": {"enum": list(_VALID_MODES), "title": "Mode", "type": "string"}
+            },
+            "required": ["mode"],
+            "title": "skydrift_set_modeArguments",
+            "type": "object",
+        },
+    },
+]
+
+
+def _validate_decision(item: object) -> dict:
+    if not isinstance(item, dict):
+        raise ValueError("Each question must be an object")
+    name = item.get("name")
+    kind = item.get("kind")
+    instructions = item.get("instructions")
+    if not isinstance(name, str) or not isinstance(instructions, str):
+        raise ValueError("Question requires string 'name' and 'instructions'")
+    if kind not in _VALID_DECISION_KINDS:
+        raise ValueError(f"Question 'kind' must be one of {_VALID_DECISION_KINDS}")
+    options = item.get("options")
+    if options is not None:
+        if not isinstance(options, list) or not all(isinstance(o, str) for o in options):
+            raise ValueError("Question 'options' must be a list of strings or null")
+    levels = item.get("levels")
+    if levels is not None:
+        if isinstance(levels, bool) or not isinstance(levels, int) or not (2 <= levels <= 10):
+            raise ValueError("Question 'levels' must be an integer between 2 and 10")
+    return {
+        "name": name,
+        "kind": kind,
+        "instructions": instructions,
+        "options": options,
+        "levels": levels,
+    }
+
+
+def _call_stdio_tool(bridge: Bridge, name: str, args: dict) -> dict:
+    if name == "skydrift_observe":
+        data = dict(bridge.call_sync("observe"))
+        jpeg = data.pop("jpeg")
+        return {
+            "content": [
+                {"type": "text", "text": json.dumps(data)},
+                {"type": "image", "data": jpeg, "mimeType": "image/jpeg"},
+            ],
+            "isError": False,
+        }
+    if name == "skydrift_run_task":
+        text = args.get("text")
+        if not isinstance(text, str):
+            raise ValueError("'text' must be a string")
+        mode = args.get("mode")
+        if mode is not None and mode not in _VALID_MODES:
+            raise ValueError(f"'mode' must be one of {_VALID_MODES}")
+        provider = args.get("provider")
+        if provider is not None and not isinstance(provider, str):
+            raise ValueError("'provider' must be a string or null")
+        decider = args.get("decider")
+        if decider is not None and not isinstance(decider, str):
+            raise ValueError("'decider' must be a string or null")
+        result = bridge.call_sync("run_task", text=text, mode=mode, provider=provider, decider=decider)
+        return {"content": [{"type": "text", "text": json.dumps(result)}], "isError": False}
+    if name == "skydrift_task_status":
+        task_id = args.get("id")
+        if isinstance(task_id, bool) or not isinstance(task_id, int):
+            raise ValueError("'id' must be an integer")
+        result = bridge.call_sync("task_status", id=task_id)
+        return {"content": [{"type": "text", "text": json.dumps(result)}], "isError": False}
+    if name == "skydrift_tasks":
+        result = bridge.call_sync("tasks")
+        return {"content": [{"type": "text", "text": json.dumps(result)}], "isError": False}
+    if name == "skydrift_act":
+        lines = args.get("lines")
+        if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines):
+            raise ValueError("'lines' must be a list of strings")
+        result = bridge.call_sync("act", lines=lines)
+        return {"content": [{"type": "text", "text": json.dumps(result)}], "isError": False}
+    if name == "skydrift_decide":
+        questions = args.get("questions")
+        if not isinstance(questions, list):
+            raise ValueError("'questions' must be a list")
+        normalized = [_validate_decision(q) for q in questions]
+        result = bridge.call_sync("decide", questions=normalized)
+        return {"content": [{"type": "text", "text": json.dumps(result)}], "isError": False}
+    if name == "skydrift_stop":
+        result = bridge.call_sync("stop")
+        return {"content": [{"type": "text", "text": json.dumps(result)}], "isError": False}
+    if name == "skydrift_set_mode":
+        mode = args.get("mode")
+        if mode not in _VALID_MODES:
+            raise ValueError(f"'mode' must be one of {_VALID_MODES}")
+        result = bridge.call_sync("set_mode", mode=mode)
+        return {"content": [{"type": "text", "text": json.dumps(result)}], "isError": False}
+    raise ValueError(f"Unknown tool: {name}")
+
+
+def _handle_jsonrpc_message(bridge: Bridge, msg: object) -> dict | None:
+    if not isinstance(msg, dict) or not isinstance(msg.get("method"), str):
+        req_id = msg.get("id") if isinstance(msg, dict) else None
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": -32600, "message": "Invalid Request"},
+        }
+    method = msg["method"]
+    has_id = "id" in msg
+    req_id = msg.get("id")
+    params = msg.get("params")
+
+    if not has_id:
+        return None
+
+    if method == "initialize":
+        requested = params.get("protocolVersion") if isinstance(params, dict) else None
+        version = requested if requested in _SUPPORTED_PROTOCOL_VERSIONS else _DEFAULT_PROTOCOL_VERSION
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": version,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": "skydrift", "version": __version__},
+            },
+        }
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": _TOOL_SPECS}}
+    if method == "tools/call":
+        if not isinstance(params, dict) or not isinstance(params.get("name"), str):
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": "Invalid params: expected object with 'name'"},
+            }
+        tool_args = params.get("arguments")
+        if tool_args is None:
+            tool_args = {}
+        elif not isinstance(tool_args, dict):
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": "Invalid params: 'arguments' must be an object"},
+            }
+        try:
+            result = _call_stdio_tool(bridge, params["name"], tool_args)
+        except Exception as exc:
+            result = {"content": [{"type": "text", "text": str(exc)}], "isError": True}
+        return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+    return {
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "error": {"code": -32601, "message": f"Method not found: {method}"},
+    }
+
+
+def _serve_stdio(bridge=None, stdin=None, stdout=None):
+    """Lightweight stdlib JSON-RPC 2.0 stdio loop for `skydrift mcp`."""
+    bridge = bridge or Bridge()
+    in_stream = stdin if stdin is not None else sys.stdin.buffer
+    out_stream = stdout if stdout is not None else sys.stdout.buffer
+
+    def write_response(payload: dict) -> None:
+        raw = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+        out_stream.write(raw)
+        out_stream.flush()
+
+    try:
+        while True:
+            line = in_stream.readline()
+            if not line:
+                break
+            if isinstance(line, str):
+                line_bytes = line.encode("utf-8")
+            else:
+                line_bytes = line
+            if not line_bytes.strip():
+                continue
+            try:
+                msg = json.loads(line_bytes.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                write_response(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": None,
+                        "error": {"code": -32700, "message": "Parse error"},
+                    }
+                )
+                continue
+            response = _handle_jsonrpc_message(bridge, msg)
+            if response is not None:
+                write_response(response)
+    except (BrokenPipeError, KeyboardInterrupt):
+        pass
+    finally:
+        bridge.close_sync()
+
+
+def _load_sdk_types():
+    import hmac
+    from typing import Literal
+    from mcp.server.fastmcp import FastMCP
+    from mcp.server.fastmcp.server import Settings
+    from mcp.types import ImageContent, TextContent
+    from pydantic import BaseModel, Field
+    from starlette.responses import Response
+
+    Mode = Literal["dry-run", "background", "drive"]
+
+    class LocalHTTP(FastMCP):
+        def streamable_http_app(self):
+            token = os.environ.get("SKYDRIFT_MCP_TOKEN", "")
+            if len(token) < 32 or not token.isascii() or not token.isprintable() or " " in token:
+                raise ValueError("Set SKYDRIFT_MCP_TOKEN to a random token (32+ printable ASCII characters, no spaces)")
+            expected = ("Bearer " + token).encode()
+            app = super().streamable_http_app()
+
+            def authenticate(next_app):
+                async def handle(scope, receive, send):
+                    if scope["type"] == "http":
+                        values = [v for k, v in scope["headers"] if k.lower() == b"authorization"]
+                        if len(values) != 1 or not hmac.compare_digest(values[0], expected):
+                            return await Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})(scope, receive, send)
+                    await next_app(scope, receive, send)
+                return handle
+
+            app.add_middleware(authenticate)
+            return app
+
+    class Decision(BaseModel):
+        name: str
+        kind: Literal["predicate", "choice", "score"]
+        instructions: str
+        options: list[str] | None = None
+        levels: int | None = Field(None, ge=2, le=10)
+
+    return FastMCP, Settings, ImageContent, TextContent, LocalHTTP, Decision, Mode
+
+
+def __getattr__(name):
+    if name in ("LocalHTTP", "Decision", "Mode"):
+        _, _, _, _, local_http, decision, mode = _load_sdk_types()
+        globals()["LocalHTTP"] = local_http
+        globals()["Decision"] = decision
+        globals()["Mode"] = mode
+        return globals()[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
+    from contextlib import asynccontextmanager
+
+    FastMCP, Settings, ImageContent, TextContent, LocalHTTP, Decision, Mode = _load_sdk_types()
     bridge = bridge or Bridge()
 
     @asynccontextmanager
@@ -185,7 +624,9 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
 
 def run(http):
     if not http:
-        return build().run()
+        return _serve_stdio()
+    import asyncio
+
     host, port = http.rsplit(":", 1)
     if host != "127.0.0.1":
         raise ValueError("MCP HTTP requires 127.0.0.1")
