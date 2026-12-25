@@ -1,16 +1,11 @@
 """skydrift run | doctor | replay | bench"""
 from __future__ import annotations
 
-import argparse
-import asyncio
 import os
 import sys
 import time
-from pathlib import Path
-from urllib.parse import urlsplit
 
 from . import __version__
-from .config import Config, load_config, split_spec
 
 DEFAULT_PING_MODELS = {
     "openai": "openai:gpt-6-luna",
@@ -32,6 +27,8 @@ def _apply_key_envs(cfg: Config, pairs: list[str] | None) -> None:
 
 
 def _config_from_args(args) -> Config:
+    from .config import load_config
+
     overrides = {
         "provider": getattr(args, "provider", None),
         "decider": getattr(args, "decider", None),
@@ -49,6 +46,8 @@ def _config_from_args(args) -> Config:
 
 
 def _vendor_has_key(cfg: Config, spec: str) -> bool:
+    from .config import split_spec
+
     vendor, rest = split_spec(spec)
     if vendor in {"local", "heuristic", "none", "fake"}:
         return True
@@ -174,6 +173,8 @@ def doctor_fixes(perms: list[tuple[str, str, str]], key_vendors: set[str], local
         fixes.append(f"{name} is off, so {effect} Open System Settings > Privacy & Security > {label}, turn on "
                      f"{host_app}, then quit and reopen it. Shortcut: "
                      f"open 'x-apple.systempreferences:com.apple.preference.security?{pane}'")
+    from .config import split_spec
+
     vendor, _ = split_spec(cfg.provider)
     usable = bool(key_vendors) or bool(local_up) or vendor in {"none", "codex"}
     if not usable:
@@ -193,6 +194,9 @@ def doctor_fixes(perms: list[tuple[str, str, str]], key_vendors: set[str], local
 def _decider_down(cfg: Config) -> str | None:
     """A plain sentence when the configured decision server is on this Mac and
     not running, else None. A refused connection takes well under a millisecond."""
+    from urllib.parse import urlsplit
+
+    from .config import split_spec
     from .providers._http import is_loopback
 
     vendor, rest = split_spec(cfg.decider)
@@ -230,6 +234,8 @@ def _port_open(host: str, port: int) -> bool:
 
 
 def cmd_doctor(args) -> int:
+    import asyncio
+
     cfg = _config_from_args(args)
     print(f"skydrift {__version__} doctor\n")
     print("Permissions (granted to the app that runs this terminal):")
@@ -422,6 +428,8 @@ async def _run_async(args, cfg: Config) -> int:
 async def _voice_start(args, cfg: Config, decider, brain, out):
     """Start the voice pipeline; return the first utterance addressed to us
     (possibly a partial, before the user finished speaking)."""
+    import asyncio
+
     from .audio import VoicePipeline, make_stt, mic_chunks, wav_chunks
 
     stt = make_stt(cfg.stt, cfg)
@@ -458,6 +466,10 @@ async def _voice_start(args, cfg: Config, decider, brain, out):
 
 
 def cmd_run(args) -> int:
+    import asyncio
+
+    from .config import split_spec
+
     cfg = _config_from_args(args)
     if args.live:
         if split_spec(cfg.provider)[0] == "fake":
@@ -479,6 +491,8 @@ def cmd_run(args) -> int:
 
 # ---------------------------------------------------------------------- replay
 def cmd_replay(args) -> int:
+    from pathlib import Path
+
     from .brain import timing_table
     from .clock import ActionTiming
     from .telemetry import read_run
@@ -516,6 +530,8 @@ def cmd_replay(args) -> int:
 
 # ------------------------------------------------------------------------ log
 def cmd_log(args) -> int:
+    from pathlib import Path
+
     from .report import APP_LOG, format_report, read_lines
     from .telemetry import read_run
 
@@ -536,6 +552,8 @@ def cmd_log(args) -> int:
 
 # ----------------------------------------------------------------------- bench
 def cmd_bench(args) -> int:
+    import asyncio
+
     if args.target == "live":
         from .bench_live import bench_live
 
@@ -572,6 +590,8 @@ def cmd_bench(args) -> int:
 
 # ------------------------------------------------------------------------ main
 def build_parser() -> argparse.ArgumentParser:
+    import argparse
+
     p = argparse.ArgumentParser(prog="skydrift", description="Voice-and-screen computer-use agent for macOS")
     p.add_argument("--version", action="version", version=f"skydrift {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -661,6 +681,8 @@ def serve_notes(cfg: Config) -> list[str]:
     elif down := _decider_down(cfg):
         notes.append(down)  # it is asked again for each decision, so it may start later
     if not _vendor_has_key(cfg, cfg.provider):
+        from .config import split_spec
+
         vendor, _ = split_spec(cfg.provider)
         env = KEY_ENV_FOR.get(vendor, f"a {vendor} key")
         notes.append(f"model {cfg.provider} needs {env}, which is not set: tasks will fail until you add it "
@@ -669,6 +691,8 @@ def serve_notes(cfg: Config) -> list[str]:
 
 
 def cmd_serve(args):
+    import asyncio
+
     from .server import serve
 
     cfg = _config_from_args(args)
@@ -696,6 +720,15 @@ def cmd_mcp(args):
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw = sys.argv[1:] if argv is None else list(argv)
+    if raw == ["--version"]:
+        print(f"skydrift {__version__}")
+        return 0
+    if raw == ["mcp"]:
+        from .mcp import run
+
+        run(None)
+        return 0
     args = build_parser().parse_args(argv)
     return int(args.func(args) or 0)
 
