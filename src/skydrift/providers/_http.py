@@ -12,6 +12,7 @@ import httpx
 from .base import ProviderError, StreamTiming
 
 DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=10.0)
+DEFAULT_LIMITS = httpx.Limits(keepalive_expiry=120.0)
 USER_AGENT = "skydrift/0.1"
 
 _clients: dict[str, httpx.AsyncClient] = {}
@@ -34,8 +35,12 @@ def client(base_url: str = "") -> httpx.AsyncClient:
     if c is None or c.is_closed:
         # httpx also reads the macOS system proxy, but not its "bypass" list. A
         # local model must never be asked through it.
-        c = httpx.AsyncClient(timeout=DEFAULT_TIMEOUT, headers={"user-agent": USER_AGENT},
-                              trust_env=not is_loopback(base_url))
+        c = httpx.AsyncClient(
+            timeout=DEFAULT_TIMEOUT,
+            limits=DEFAULT_LIMITS,
+            headers={"user-agent": USER_AGENT},
+            trust_env=not is_loopback(base_url),
+        )
         _clients[base_url] = c
     return c
 
