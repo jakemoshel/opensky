@@ -21,7 +21,7 @@ def dark_rectangle(frame: Frame) -> tuple[int, int, int, int] | None:
         original.draft("L", target)
         image = original if original.mode == "L" else original.convert("L")
         if image.size != target:
-            image = image.resize(target, Image.Resampling.BILINEAR, reducing_gap=2.0)
+            image = image.resize(target, Image.Resampling.LANCZOS)
         width, height = image.size
         grid = bytearray(image.point(_DARK_LUT).tobytes())
     total = width * height

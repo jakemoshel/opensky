@@ -311,6 +311,15 @@ def test_dark_rectangle_finds_target_on_small_and_retina_frames(size):
     assert abs(bh - rh) <= h // 16
 
 
+def test_dark_rectangle_detects_narrow_black_box():
+    w, h = 1280, 800
+    jpg = _make_jpeg(size=(w, h), fill=(240, 240, 240), draw_fn=lambda d: d.rectangle((300, 150, 396, 550), fill=(5, 5, 5)))
+    rect = dark_rectangle(Frame(jpg, w, h, 0.0))
+    assert rect is not None
+    x, y, bw, bh = rect
+    assert abs(x - 300) <= 20 and abs(bw - 96) <= 25 and abs(bh - 400) <= 30
+
+
 def test_dark_rectangle_returns_none_for_ambiguous_or_missing_boxes():
     # No dark box
     jpg_plain = _make_jpeg(size=(800, 600), fill=(240, 240, 240))
