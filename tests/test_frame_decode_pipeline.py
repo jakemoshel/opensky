@@ -197,6 +197,14 @@ def test_diff_box_and_thumb_diff_detect_localized_change():
     tfrac, tbox = _diff_thumbs(th1, th2, sz2)
     assert tbox is not None and 0.0 < tfrac < 0.1
 
+    # Small 10x12 update on a 4K frame is still detected (not blurred below threshold)
+    j4k_a = _make_jpeg(size=(3840, 2160), fill=(245, 245, 245))
+    j4k_b = _make_jpeg(size=(3840, 2160), fill=(245, 245, 245), draw_fn=lambda d: d.rectangle((400, 300, 410, 312), fill=(20, 20, 20)))
+    fsz, ta = _frame_thumb(j4k_a)
+    _, tb = _frame_thumb(j4k_b)
+    _, small_box = _diff_thumbs(ta, tb, fsz)
+    assert small_box is not None
+
 
 def test_live_agent_frames_skips_identical_crops_small_and_closes_cleanly():
     async def go():

@@ -163,7 +163,7 @@ def _frame_thumb(jpeg: bytes) -> tuple[tuple[int, int], Image.Image]:
         h = max(1, round(full_size[1] * w / full_size[0]))
         im.draft("L", (w, h))
         g = im if im.mode == "L" else im.convert("L")
-        thumb = g if g.size == (w, h) else g.resize((w, h), Image.Resampling.BILINEAR, reducing_gap=2.0)
+        thumb = g if g.size == (w, h) else g.resize((w, h), Image.Resampling.BICUBIC)
         thumb.load()
         return full_size, thumb
 
@@ -174,8 +174,8 @@ def diff_box(prev: Image.Image | None, cur: Image.Image, threshold: int = 24) ->
         return 1.0, (0, 0, cur.width, cur.height)
     w = _DIFF_W
     h = max(1, round(cur.height * w / cur.width))
-    a = prev.resize((w, h), Image.Resampling.BILINEAR, reducing_gap=2.0).convert("L")
-    b = cur.resize((w, h), Image.Resampling.BILINEAR, reducing_gap=2.0).convert("L")
+    a = prev.resize((w, h), Image.Resampling.BICUBIC).convert("L")
+    b = cur.resize((w, h), Image.Resampling.BICUBIC).convert("L")
     return _diff_thumbs(a, b, cur.size, threshold)
 
 
