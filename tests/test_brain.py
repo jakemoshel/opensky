@@ -364,6 +364,42 @@ def test_cancel_watch_reacts_without_polling():
         assert latency_ms < 25.0, f"{mode} took {latency_ms:.2f} ms"
 
 
+def test_cross_thread_interrupt_sets_flag_immediately():
+    import threading
+
+    async def go() -> tuple[bool, bool]:
+        brain, provider, _, _ = make('done "ok"\n')
+        cancelled = asyncio.Event()
+
+        async def cancel():
+            cancelled.set()
+
+        provider.cancel = cancel
+        task = asyncio.create_task(brain._cancel_watch())
+        await asyncio.sleep(0.01)
+
+        seen_immediately = [False]
+        done = threading.Event()
+
+        def fire():
+            brain.interrupt("user input")
+            seen_immediately[0] = brain.interrupted.is_set()
+            done.set()
+
+        th = threading.Thread(target=fire)
+        th.start()
+        done.wait(timeout=1.0)
+        # Even before yielding to the event loop, is_set() must already be True.
+        visible_before_yield = brain.interrupted.is_set()
+        await asyncio.wait_for(cancelled.wait(), timeout=1.0)
+        await task
+        th.join()
+        return seen_immediately[0], visible_before_yield
+
+    seen_in_thread, visible_before_yield = asyncio.run(go())
+    assert seen_in_thread and visible_before_yield
+
+
 def test_replan_watch_reacts_to_frame_push_without_polling():
     import time
 

@@ -106,6 +106,46 @@ def _resolve_future(fut: asyncio.Future[None]) -> None:
         fut.set_result(None)
 
 
+class _ThreadSafeEvent(asyncio.Event):
+    """asyncio.Event whose flag is visible immediately across threads and wakes waiters thread-safely."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._flag = threading.Event()
+
+    def is_set(self) -> bool:
+        return self._flag.is_set() or super().is_set()
+
+    def set(self) -> None:
+        self._flag.set()
+        super().set()
+
+    def _sync_set(self) -> None:
+        if self._flag.is_set():
+            super().set()
+
+    def set_threadsafe(self, loop: asyncio.AbstractEventLoop | None) -> None:
+        self._flag.set()
+        if loop is not None and not loop.is_closed():
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:
+                running = None
+            if running is loop:
+                super().set()
+            else:
+                try:
+                    loop.call_soon_threadsafe(self._sync_set)
+                except RuntimeError:
+                    super().set()
+        else:
+            super().set()
+
+    def clear(self) -> None:
+        self._flag.clear()
+        super().clear()
+
+
 def _register_killswitch_waiter(
     ks: KillSwitch,
     loop: asyncio.AbstractEventLoop,
@@ -226,7 +266,7 @@ class Brain:
         self.selected_text: str = _sanitize_text(selected_text, 400)
         self.timings: list[ActionTiming] = []
         self.extra_images: list[Frame] = []
-        self.interrupted = asyncio.Event()
+        self.interrupted = _ThreadSafeEvent()
         self._command_rejected = False  # the last interrupt was our own failed command, not the user
         self.task_from_partial = False
         self._done_summary: str | None = None
@@ -249,21 +289,7 @@ class Brain:
 
     def interrupt(self, reason: str = "user input") -> None:
         """Called from the input monitor (any thread) when the user takes over."""
-        loop = getattr(self, "_loop", None)
-        if loop is not None and not loop.is_closed():
-            try:
-                running = asyncio.get_running_loop()
-            except RuntimeError:
-                running = None
-            if running is loop:
-                self.interrupted.set()
-            else:
-                try:
-                    loop.call_soon_threadsafe(self.interrupted.set)
-                except RuntimeError:
-                    self.interrupted.set()
-        else:
-            self.interrupted.set()
+        self.interrupted.set_threadsafe(getattr(self, "_loop", None))
         self._log("interrupt", reason=reason)
 
     def add_utterance(self, text: str) -> None:
