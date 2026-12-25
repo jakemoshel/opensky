@@ -160,32 +160,43 @@ class Bridge:
             self.local = Session(load_config())
         return await self.local.call(op, **args)
 
-    def call_sync(self, op, **args):
+    def call_sync(self, op, _on_dispatched=None, **args):
         import socket
 
         port_env = os.getenv("SKYDRIFT_PORT")
         payload = json.dumps(dict(op=op, **args)).encode("utf-8") + b"\n"
-        for path in [socket_path(int(port_env))] if port_env else control_sockets():
-            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            try:
-                sock.connect(str(path))
-            except (FileNotFoundError, ConnectionRefusedError, OSError):
-                sock.close()
-                continue
-            try:
-                sock.sendall(payload)
-                with sock.makefile("rb") as reader:
-                    line = reader.readline()
-            finally:
-                sock.close()
-            handled, value = _parse_control_reply(line)
-            if handled:
-                self.close_sync()
-                return value
-        import asyncio
+        try:
+            for path in [socket_path(int(port_env))] if port_env else control_sockets():
+                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                try:
+                    sock.connect(str(path))
+                except (FileNotFoundError, ConnectionRefusedError, OSError):
+                    sock.close()
+                    continue
+                try:
+                    sock.sendall(payload)
+                    if _on_dispatched is not None:
+                        _on_dispatched()
+                        _on_dispatched = None
+                    with sock.makefile("rb") as reader:
+                        line = reader.readline()
+                finally:
+                    sock.close()
+                handled, value = _parse_control_reply(line)
+                if handled:
+                    self.close_sync()
+                    return value
+            import asyncio
 
-        loop, local = self._ensure_local_sync()
-        return asyncio.run_coroutine_threadsafe(local.call(op, **args), loop).result()
+            loop, local = self._ensure_local_sync()
+            fut = asyncio.run_coroutine_threadsafe(local.call(op, **args), loop)
+            if _on_dispatched is not None:
+                _on_dispatched()
+                _on_dispatched = None
+            return fut.result()
+        finally:
+            if _on_dispatched is not None:
+                _on_dispatched()
 
 
 _TOOL_SPECS = [
@@ -415,9 +426,16 @@ def _list_tool_result(items: list) -> dict:
     return {"content": content, "structuredContent": {"result": items}, "isError": False}
 
 
-def _call_stdio_tool(bridge: Bridge, name: str, args: dict) -> dict:
+def _call_stdio_tool(bridge: Bridge, name: str, args: dict, on_dispatched=None) -> dict:
+    def _invoke(op: str, **kwargs):
+        if on_dispatched is not None and isinstance(bridge, Bridge):
+            return bridge.call_sync(op, _on_dispatched=on_dispatched, **kwargs)
+        if on_dispatched is not None:
+            on_dispatched()
+        return bridge.call_sync(op, **kwargs)
+
     if name == "skydrift_observe":
-        data = dict(bridge.call_sync("observe"))
+        data = dict(_invoke("observe"))
         jpeg = data.pop("jpeg")
         return {
             "content": [
@@ -439,43 +457,43 @@ def _call_stdio_tool(bridge: Bridge, name: str, args: dict) -> dict:
         decider = args.get("decider")
         if decider is not None and not isinstance(decider, str):
             raise ValueError("'decider' must be a string or null")
-        result = bridge.call_sync("run_task", text=text, mode=mode, provider=provider, decider=decider)
+        result = _invoke("run_task", text=text, mode=mode, provider=provider, decider=decider)
         return {"content": [{"type": "text", "text": json.dumps(result)}], "isError": False}
     if name == "skydrift_task_status":
         task_id = args.get("id")
         if isinstance(task_id, bool) or not isinstance(task_id, int):
             raise ValueError("'id' must be an integer")
-        result = bridge.call_sync("task_status", id=task_id)
+        result = _invoke("task_status", id=task_id)
         return {"content": [{"type": "text", "text": json.dumps(result)}], "isError": False}
     if name == "skydrift_tasks":
-        result = bridge.call_sync("tasks")
+        result = _invoke("tasks")
         return _list_tool_result(result)
     if name == "skydrift_act":
         lines = args.get("lines")
         if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines):
             raise ValueError("'lines' must be a list of strings")
-        result = bridge.call_sync("act", lines=lines)
+        result = _invoke("act", lines=lines)
         return _list_tool_result(result)
     if name == "skydrift_decide":
         questions = args.get("questions")
         if not isinstance(questions, list):
             raise ValueError("'questions' must be a list")
         normalized = [_validate_decision(q) for q in questions]
-        result = bridge.call_sync("decide", questions=normalized)
+        result = _invoke("decide", questions=normalized)
         return _list_tool_result(result)
     if name == "skydrift_stop":
-        result = bridge.call_sync("stop")
+        result = _invoke("stop")
         return {"content": [{"type": "text", "text": json.dumps(result)}], "isError": False}
     if name == "skydrift_set_mode":
         mode = args.get("mode")
         if mode not in _VALID_MODES:
             raise ValueError(f"'mode' must be one of {_VALID_MODES}")
-        result = bridge.call_sync("set_mode", mode=mode)
+        result = _invoke("set_mode", mode=mode)
         return {"content": [{"type": "text", "text": json.dumps(result)}], "isError": False}
     raise ValueError(f"Unknown tool: {name}")
 
 
-def _handle_jsonrpc_message(bridge: Bridge, msg: object) -> dict | None:
+def _handle_jsonrpc_message(bridge: Bridge, msg: object, on_dispatched=None) -> dict | None:
     if not isinstance(msg, dict) or not isinstance(msg.get("method"), str):
         req_id = msg.get("id") if isinstance(msg, dict) else None
         return {
@@ -530,7 +548,7 @@ def _handle_jsonrpc_message(bridge: Bridge, msg: object) -> dict | None:
                 "error": {"code": -32602, "message": "Invalid params: 'arguments' must be an object"},
             }
         try:
-            result = _call_stdio_tool(bridge, params["name"], tool_args)
+            result = _call_stdio_tool(bridge, params["name"], tool_args, on_dispatched=on_dispatched)
         except Exception as exc:
             result = {"content": [{"type": "text", "text": str(exc)}], "isError": True}
         return {"jsonrpc": "2.0", "id": req_id, "result": result}
@@ -576,14 +594,21 @@ def _serve_stdio(bridge=None, stdin=None, stdout=None):
         # Prune completed worker threads to keep the list bounded.
         in_flight[:] = [t for t in in_flight if t.is_alive()]
 
+        dispatched = threading.Event()
+
         def _worker():
-            response = _handle_jsonrpc_message(bridge, msg)
-            if response is not None:
-                write_response(response)
+            try:
+                response = _handle_jsonrpc_message(bridge, msg, on_dispatched=dispatched.set)
+                if response is not None:
+                    write_response(response)
+            finally:
+                dispatched.set()
 
         worker = threading.Thread(target=_worker, daemon=True)
         in_flight.append(worker)
         worker.start()
+        # Preserve request arrival order (e.g. act before stop) without blocking on completion.
+        dispatched.wait(timeout=0.5)
 
     try:
         while not broken_pipe:
