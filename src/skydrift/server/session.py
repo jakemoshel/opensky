@@ -719,10 +719,11 @@ class Session:
             except Image.DecompressionBombError as exc:
                 raise ValueError("frame too large") from exc
             with image as im:
-                if im.width * im.height > 16000000:
-                    raise ValueError("frame too large")
-                im.load()
                 w, h = im.size
+                if w * h > 16000000:
+                    raise ValueError("frame too large")
+                im.draft("L", (max(1, w // 8), max(1, h // 8)))
+                im.load()
             changed = True
         if not self._frame_allowed(payload):
             if paired:

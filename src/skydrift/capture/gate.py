@@ -33,7 +33,8 @@ def encode_jpeg(img: Image.Image, quality: int = 70) -> bytes:
 
 
 def thumbnail(img: Image.Image) -> Image.Image:
-    return img.convert("L").resize(THUMB, Image.Resampling.BILINEAR)
+    resized = img.resize(THUMB, Image.Resampling.BILINEAR, reducing_gap=2.0)
+    return resized if resized.mode == "L" else resized.convert("L")
 
 
 def diff_score(a: Image.Image | None, b: Image.Image) -> float:

@@ -52,7 +52,7 @@ import Testing
         let source = Source(Self.azerty)
         let layout = source.layout()
         let finished = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             for _ in 0..<1000 where layout.resolve("a") != 0 || layout.resolve("return") != 36 {
                 Issue.record("without a layout the US codes stand in")
             }

@@ -14,6 +14,15 @@ from websockets.asyncio.client import connect
 from .base import ProviderError, StreamTiming
 from .openai_responses import image_part
 
+_SSL_CONTEXT: ssl.SSLContext | None = None
+
+
+def _get_ssl_context() -> ssl.SSLContext:
+    global _SSL_CONTEXT
+    if _SSL_CONTEXT is None:
+        _SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
+    return _SSL_CONTEXT
+
 
 class OpenAIRealtime:
     supports_images = True
@@ -44,7 +53,7 @@ class OpenAIRealtime:
         )
         async with connect(
             url,
-            ssl=ssl.create_default_context(cafile=certifi.where()),
+            ssl=_get_ssl_context(),
             additional_headers={"Authorization": f"Bearer {key}"},
         ) as ws:
             self.timing.mark_headers()
