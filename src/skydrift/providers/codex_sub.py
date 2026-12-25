@@ -551,12 +551,19 @@ def image_size(width: int, height: int) -> tuple[int, int]:
 
 def encode_frame(frame: Frame) -> str:
     """A data URI of the smaller copy."""
+    if 0 < frame.width <= MAX_EDGE and 0 < frame.height <= MAX_EDGE:
+        return frame.data_url()
     try:
         with Image.open(BytesIO(frame.jpeg)) as image:
-            small = image.convert("RGB")
-        small = small.resize(image_size(*small.size), Image.Resampling.LANCZOS)
-        out = BytesIO()
-        small.save(out, "JPEG", quality=JPEG_QUALITY)
+            target = image_size(*image.size)
+            if target == image.size and image.format == "JPEG":
+                return frame.data_url()
+            image.draft("RGB", target)
+            small = image if image.mode == "RGB" else image.convert("RGB")
+            if small.size != target:
+                small = small.resize(target, Image.Resampling.BILINEAR, reducing_gap=2.0)
+            out = BytesIO()
+            small.save(out, "JPEG", quality=JPEG_QUALITY)
     except (OSError, ValueError):
         return frame.data_url()
     return "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode("ascii")
@@ -611,7 +618,12 @@ class CodexProvider:
 
         server = await app_server(self._config)
         await server.require_usable()
-        urls = [await asyncio.to_thread(encode_frame, frame) for frame in images]
+        if len(images) > 1:
+            urls = list(await asyncio.gather(*(asyncio.to_thread(encode_frame, frame) for frame in images)))
+        elif images:
+            urls = [await asyncio.to_thread(encode_frame, images[0])]
+        else:
+            urls = []
         thread_id = await server.take_thread(self.model, instructions)
         if turn.cancelled:
             return
