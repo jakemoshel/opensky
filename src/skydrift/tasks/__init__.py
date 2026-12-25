@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS history (
   text TEXT NOT NULL,
   created REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_tasks_status_updated ON tasks(status, updated);
+CREATE INDEX IF NOT EXISTS idx_notes_task_id_id ON notes(task_id, id);
 """
 
 
@@ -43,8 +45,18 @@ class TaskStore:
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(path))
+        self._use_wal()
         self.db.executescript(SCHEMA)
         self.session = session
+
+    def _use_wal(self) -> None:
+        try:
+            mode = self.db.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+        except sqlite3.OperationalError:
+            return  # another connection holds the file; the current journal still works
+        # NORMAL can corrupt a rollback-journal database on power loss, so only pair it with WAL.
+        if mode == "wal":
+            self.db.execute("PRAGMA synchronous=NORMAL")
 
     def close(self) -> None:
         self.db.close()
@@ -55,14 +67,14 @@ class TaskStore:
     def add(self, title: str, activate: bool = False) -> Task:
         now = time.time()
         status = "queued"
-        if activate or self.active() is None:
-            self._deactivate()
-            status = "active"
-        cur = self.db.execute(
-            "INSERT INTO tasks (title, status, created, updated) VALUES (?,?,?,?)", (title, status, now, now)
-        )
-        self.db.commit()
-        self.log("task_add", title, cur.lastrowid)
+        with self.db:
+            if activate or self.active() is None:
+                self._deactivate()
+                status = "active"
+            cur = self.db.execute(
+                "INSERT INTO tasks (title, status, created, updated) VALUES (?,?,?,?)", (title, status, now, now)
+            )
+            self._log("task_add", title, cur.lastrowid)
         return Task(cur.lastrowid, title, status)
 
     def _deactivate(self) -> None:
@@ -71,18 +83,18 @@ class TaskStore:
     def activate(self, task_id: int) -> Task | None:
         if self.get(task_id) is None:
             return None
-        self._deactivate()
-        self.db.execute("UPDATE tasks SET status='active', updated=? WHERE id=?", (time.time(), task_id))
-        self.db.commit()
-        self.log("task_activate", "", task_id)
+        with self.db:
+            self._deactivate()
+            self.db.execute("UPDATE tasks SET status='active', updated=? WHERE id=?", (time.time(), task_id))
+            self._log("task_activate", "", task_id)
         return self.get(task_id)
 
     def done(self, task_id: int) -> Task | None:
         if self.get(task_id) is None:
             return None
-        self.db.execute("UPDATE tasks SET status='done', updated=? WHERE id=?", (time.time(), task_id))
-        self.db.commit()
-        self.log("task_done", "", task_id)
+        with self.db:
+            self.db.execute("UPDATE tasks SET status='done', updated=? WHERE id=?", (time.time(), task_id))
+            self._log("task_done", "", task_id)
         return self.get(task_id)
 
     def get(self, task_id: int) -> Task | None:
@@ -115,15 +127,16 @@ class TaskStore:
         return [r[0] for r in rows][::-1]
 
     def log(self, kind: str, text: str, task_id: int | None = None) -> None:
+        with self.db:
+            self._log(kind, text, task_id)
+
+    def _log(self, kind: str, text: str, task_id: int | None) -> None:
         self.db.execute(
             "INSERT INTO history (task_id, session, kind, text, created) VALUES (?,?,?,?,?)",
             (task_id, self.session, kind, text, time.time()),
         )
-        self.db.commit()
 
     def summary(self) -> str:
-        lines = []
-        for t in self.list():
-            if t.status != "done":
-                lines.append(f"#{t.id} [{t.status}] {t.title}")
+        rows = self.db.execute("SELECT id, title, status FROM tasks WHERE status IN ('active','queued') ORDER BY id")
+        lines = [f"#{task_id} [{status}] {title}" for task_id, title, status in rows]
         return "\n".join(lines) if lines else "none"
