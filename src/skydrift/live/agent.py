@@ -124,22 +124,59 @@ def voiced(pcm: bytes, threshold: float = 0.01) -> bool:
     return math.sqrt(sum(x * x for x in a[::4]) / len(a[::4])) / 32768 > threshold
 
 
+_DIFF_W = 160
+_DIFF_LUT_CACHE: dict[int, list[int]] = {}
+
+
+def _diff_lut(threshold: int) -> list[int]:
+    lut = _DIFF_LUT_CACHE.get(threshold)
+    if lut is None:
+        lut = [255 if v > threshold else 0 for v in range(256)]
+        _DIFF_LUT_CACHE[threshold] = lut
+    return lut
+
+
+def _diff_thumbs(
+    prev_thumb: Image.Image | None,
+    cur_thumb: Image.Image,
+    full_size: tuple[int, int],
+    threshold: int = 24,
+) -> tuple[float, tuple[int, int, int, int] | None]:
+    fw, fh = full_size
+    if prev_thumb is None or prev_thumb.size != cur_thumb.size:
+        return 1.0, (0, 0, fw, fh)
+    d = ImageChops.difference(prev_thumb, cur_thumb).point(_diff_lut(threshold))
+    box = d.getbbox()
+    if box is None:
+        return 0.0, None
+    w, h = cur_thumb.size
+    sx, sy = fw / w, fh / h
+    full = (int(box[0] * sx), int(box[1] * sy), int(box[2] * sx) + 1, int(box[3] * sy) + 1)
+    frac = (box[2] - box[0]) * (box[3] - box[1]) / (w * h)
+    return frac, full
+
+
+def _frame_thumb(jpeg: bytes) -> tuple[tuple[int, int], Image.Image]:
+    with Image.open(BytesIO(jpeg)) as im:
+        full_size = im.size
+        w = _DIFF_W
+        h = max(1, round(full_size[1] * w / full_size[0]))
+        im.draft("L", (w, h))
+        g = im if im.mode == "L" else im.convert("L")
+        thumb = g if g.size == (w, h) else g.resize((w, h), Image.Resampling.BICUBIC)
+        thumb.load()
+        return full_size, thumb
+
+
 def diff_box(prev: Image.Image | None, cur: Image.Image, threshold: int = 24) -> tuple[float, tuple[int, int, int, int] | None]:
     """(changed fraction 0..1, bounding box in `cur` pixels) between frames."""
     if prev is None or prev.size != cur.size:
         return 1.0, (0, 0, cur.width, cur.height)
-    w = 160
+    w = _DIFF_W
     h = max(1, round(cur.height * w / cur.width))
-    a = prev.convert("L").resize((w, h))
-    b = cur.convert("L").resize((w, h))
-    d = ImageChops.difference(a, b).point(lambda v: 255 if v > threshold else 0)
-    box = d.getbbox()
-    if box is None:
-        return 0.0, None
-    sx, sy = cur.width / w, cur.height / h
-    full = (int(box[0] * sx), int(box[1] * sy), int(box[2] * sx) + 1, int(box[3] * sy) + 1)
-    frac = (box[2] - box[0]) * (box[3] - box[1]) / (w * h)
-    return frac, full
+    a = prev.resize((w, h), Image.Resampling.BICUBIC).convert("L")
+    b = cur.resize((w, h), Image.Resampling.BICUBIC).convert("L")
+    return _diff_thumbs(a, b, cur.size, threshold)
 
 
 class LiveAgent:
@@ -236,17 +273,37 @@ class LiveAgent:
         fast = 1.0 / max(0.05, self.backend.max_fps)
         return fast if busy else max(fast, self.idle_gap_s)
 
+    def _prepare_frame(
+        self,
+        f: Frame,
+        prev_thumb: Image.Image | None,
+        prev_size: tuple[int, int] | None,
+    ) -> tuple[Frame | None, str, Image.Image, tuple[int, int], bool]:
+        full_size, cur_thumb = _frame_thumb(f.jpeg)
+        same_size = prev_thumb is not None and prev_size == full_size
+        frac, box = _diff_thumbs(prev_thumb if same_size else None, cur_thumb, full_size)
+        if box is None:
+            return None, "", cur_thumb, full_size, False
+        if self.backend.prefers_crops and same_size and frac < self.crop_below:
+            with Image.open(BytesIO(f.jpeg)) as im:
+                img = im.convert("RGB")
+            send, note = self._crop(f, img, box)
+            return send, note, cur_thumb, full_size, True
+        return f, "", cur_thumb, full_size, False
+
     async def _frames(self) -> None:
         """Change-gated frames at <= the backend's fps (paced by activity);
         crops of small changes for backends that bill each image separately."""
         ring = self.s.ring
-        last_seq, last_sent, prev = 0, -1e9, None
+        last_seq, last_sent = 0, -1e9
+        prev_thumb: Image.Image | None = None
+        prev_size: tuple[int, int] | None = None
         while True:
             f = await ring.wait_for(lambda f: f.seq > last_seq, timeout=5)
             if f is None:
                 f = ring.newest()
                 idle = getattr(self.backend, "idle_s", 0.0)
-                if f is not None and prev is not None and idle > self.keepalive_s:
+                if f is not None and prev_thumb is not None and idle > self.keepalive_s:
                     await self.backend.send_frame(f)  # keeps the 120 s idle timer away
                 continue
             # Wait out the gap, but wake early when the user starts talking.
@@ -255,22 +312,21 @@ class LiveAgent:
             f = ring.newest()
             last_seq = f.seq
             try:
-                with Image.open(BytesIO(f.jpeg)) as im:
-                    img = im.convert("RGB")
+                send, note, cur_thumb, full_size, cropped = await asyncio.to_thread(
+                    self._prepare_frame, f, prev_thumb, prev_size
+                )
             except Exception:
                 continue
-            frac, box = diff_box(prev, img)
-            if box is None:
+            if send is None:
                 self.metrics.frames_skipped += 1
                 continue
-            send, note = f, ""
-            if self.backend.prefers_crops and prev is not None and frac < self.crop_below:
-                send, note = self._crop(f, img, box)
+            if cropped:
                 self.metrics.crops_sent += 1
             if await self.backend.send_frame(send, note):
                 self.metrics.frames_sent += 1
                 last_sent = time.monotonic()
-                prev = img
+                prev_thumb = cur_thumb
+                prev_size = full_size
 
     def _crop(self, f: Frame, img: Image.Image, box) -> tuple[Frame, str]:
         x0, y0, x1, y1 = box

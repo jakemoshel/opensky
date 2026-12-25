@@ -7,7 +7,9 @@ bar loads a page, Return in a message box reaches a person.
 """
 from __future__ import annotations
 
+import math
 import re
+from collections import Counter
 from difflib import SequenceMatcher
 
 # Apps where Return talks to an AI. Elsewhere a message can reach a person, so it asks.
@@ -36,10 +38,89 @@ SHARE_SAID = 0.6  # of the typed words, how many the user said
 
 def was_said(typed: str, request: str) -> bool:
     """True when most of the typed words are in the request, allowing for mishearing."""
-    said = WORD_RE.findall(request.lower())
     words = WORD_RE.findall(typed.lower())
-    known = sum(any(SequenceMatcher(None, w, s).ratio() >= SAME_WORD for s in said) for w in words)
-    return bool(words) and known / len(words) >= SHARE_SAID
+    if not words:
+        return False
+    said_set = set(WORD_RE.findall(request.lower()))
+    if not said_set:
+        return False
+
+    total = len(words)
+    word_counts = Counter(words)
+    known = 0
+    unmatched: list[tuple[str, int]] = []
+    for w, count in word_counts.items():
+        if w in said_set:
+            known += count
+        else:
+            unmatched.append((w, count))
+
+    if known / total >= SHARE_SAID:
+        return True
+    if not unmatched:
+        return False
+
+    # Process highest-weight unmatched words first so early-exit triggers sooner.
+    unmatched.sort(key=lambda item: item[1], reverse=True)
+
+    # Exact length bounds from SequenceMatcher.ratio() <= 2*min(lw,ls)/(lw+ls).
+    min_ratio = SAME_WORD / (2.0 - SAME_WORD)
+    max_ratio = (2.0 - SAME_WORD) / SAME_WORD
+    min_w = min(len(w) for w, _ in unmatched)
+    max_w = max(len(w) for w, _ in unmatched)
+    lo_global = max(1, int(math.floor(min_w * min_ratio)))
+    hi_global = int(math.ceil(max_w * max_ratio))
+
+    bit_id: dict[tuple[str, int], int] = {}
+
+    def _multiset_mask(word: str) -> int:
+        mask = 0
+        seen: dict[str, int] = {}
+        for ch in word:
+            occ = seen.get(ch, 0)
+            seen[ch] = occ + 1
+            key = (ch, occ)
+            bit = bit_id.get(key)
+            if bit is None:
+                bit = 1 << len(bit_id)
+                bit_id[key] = bit
+            mask |= bit
+        return mask
+
+    by_len: dict[int, list[tuple[str, int]]] = {}
+    for s in said_set:
+        ls = len(s)
+        if lo_global <= ls <= hi_global:
+            by_len.setdefault(ls, []).append((s, _multiset_mask(s)))
+
+    missed = 0
+    for w, count in unmatched:
+        lw = len(w)
+        lo = max(1, int(math.ceil(lw * min_ratio - 1e-9)))
+        hi = int(math.floor(lw * max_ratio + 1e-9))
+        w_mask = _multiset_mask(w)
+        matched = False
+        for ls in range(lo, hi + 1):
+            bucket = by_len.get(ls)
+            if not bucket:
+                continue
+            min_overlap = int(math.ceil(SAME_WORD * (lw + ls) / 2.0 - 1e-9))
+            for s, s_mask in bucket:
+                if (w_mask & s_mask).bit_count() >= min_overlap:
+                    if SequenceMatcher(None, w, s).ratio() >= SAME_WORD:
+                        matched = True
+                        break
+            if matched:
+                break
+        if matched:
+            known += count
+            if known / total >= SHARE_SAID:
+                return True
+        else:
+            missed += count
+            if (total - missed) / total < SHARE_SAID:
+                return False
+    return known / total >= SHARE_SAID
 
 
 def asked_for_return(request: str, typed: str, app: str) -> bool:
