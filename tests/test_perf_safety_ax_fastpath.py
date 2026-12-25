@@ -329,6 +329,12 @@ def test_apply_preferences_equivalence_and_cache_invalidation():
     fp_chain.preferences["beta"] = "gamma"
     assert fp_chain.apply_preferences("say alpha") == _ref_apply_preferences(fp_chain, "say alpha") == "say gamma"
 
+    # Replacement completing a later multi-word trigger with neighboring words
+    fp_neighbor = FastPath()
+    fp_neighbor.preferences["foo"] = "open"
+    fp_neighbor.preferences["open chrome"] = "launch browser"
+    assert fp_neighbor.apply_preferences("foo chrome") == _ref_apply_preferences(fp_neighbor, "foo chrome") == "launch browser"
+
     # Non-word boundary punctuation trigger
     fp_punct = FastPath()
     fp_punct.preferences["c++"] = "cpp"

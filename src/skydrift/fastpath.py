@@ -526,10 +526,14 @@ class FastPath:
                         break
 
         if can_combine:
+            trigger_words = {w for wl in word_lists for w in wl}
             alts = "|".join(re.escape(trigger) for trigger, _ in items)
             combined = re.compile(rf"(?<!\w)(?:{alts})(?!\w)", re.I)
-            # Ensure no replacement text can trigger another preference rule.
-            if any(combined.search(meaning) for _, meaning in items):
+            # Ensure no replacement text can match or combine with neighboring words to complete another trigger.
+            if any(
+                combined.search(meaning) or bool(trigger_words.intersection(re.findall(r"\w+", meaning.lower())))
+                for _, meaning in items
+            ):
                 can_combine = False
             else:
                 lookup = {trigger.lower(): meaning for trigger, meaning in items}
