@@ -1,39 +1,77 @@
 """Find a well-defined, mostly solid dark rectangle in the current screenshot."""
 
-from collections import deque
 from io import BytesIO
 
 from PIL import Image
 
 from ..types import Frame
 
+_DARK_LUT = [1 if v < 32 else 0 for v in range(256)]
+
 
 def dark_rectangle(frame: Frame) -> tuple[int, int, int, int] | None:
     with Image.open(BytesIO(frame.jpeg)) as original:
-        image = original.convert("L")
-        image.thumbnail((96, 96))
-    width, height = image.size
-    dark = {i for i, value in enumerate(image.tobytes()) if value < 32}
+        ow, oh = original.size
+        long_edge = max(ow, oh)
+        if long_edge <= 96:
+            target = (ow, oh)
+        else:
+            scale = 96 / long_edge
+            target = (max(1, round(ow * scale)), max(1, round(oh * scale)))
+        original.draft("L", target)
+        image = original if original.mode == "L" else original.convert("L")
+        if image.size != target:
+            image = image.resize(target, Image.Resampling.LANCZOS)
+        width, height = image.size
+        grid = bytearray(image.point(_DARK_LUT).tobytes())
+    total = width * height
     matches = []
-    while dark:
-        start = dark.pop()
-        queue = deque([start])
+    idx = 0
+    while True:
+        start = grid.find(1, idx)
+        if start == -1:
+            break
+        idx = start + 1
+        grid[start] = 0
+        stack = [start]
         x0 = x1 = start % width
         y0 = y1 = start // width
         count = 0
-        while queue:
-            pixel = queue.popleft()
+        while stack:
+            pixel = stack.pop()
             count += 1
-            y, x = divmod(pixel, width)
-            x0, x1 = min(x0, x), max(x1, x)
-            y0, y1 = min(y0, y), max(y1, y)
-            for xx, yy in ((x-1,y),(x+1,y),(x,y-1),(x,y+1)):
-                idx = yy * width + xx
-                if 0 <= xx < width and 0 <= yy < height and idx in dark:
-                    dark.remove(idx)
-                    queue.append(idx)
+            y = pixel // width
+            x = pixel - y * width
+            if x < x0:
+                x0 = x
+            elif x > x1:
+                x1 = x
+            if y < y0:
+                y0 = y
+            elif y > y1:
+                y1 = y
+            if x > 0:
+                n = pixel - 1
+                if grid[n]:
+                    grid[n] = 0
+                    stack.append(n)
+            if x + 1 < width:
+                n = pixel + 1
+                if grid[n]:
+                    grid[n] = 0
+                    stack.append(n)
+            if y > 0:
+                n = pixel - width
+                if grid[n]:
+                    grid[n] = 0
+                    stack.append(n)
+            if y + 1 < height:
+                n = pixel + width
+                if grid[n]:
+                    grid[n] = 0
+                    stack.append(n)
         area = (x1 - x0 + 1) * (y1 - y0 + 1)
-        if (x1-x0 >= 6 and y1-y0 >= 6 and 0.025 <= area/(width*height) <= 0.8
+        if (x1 - x0 >= 6 and y1 - y0 >= 6 and 0.025 <= area / total <= 0.8
                 and count / area >= 0.82):
             matches.append((area, x0, y0, x1 + 1, y1 + 1))
     matches.sort(reverse=True)

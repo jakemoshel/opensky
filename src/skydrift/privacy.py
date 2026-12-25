@@ -12,7 +12,7 @@ from __future__ import annotations
 import time
 from io import BytesIO
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageDraw
 
 LIT = 24  # gray level above which a pixel counts as content
 MAX_LIT_OUTSIDE = 0.02
@@ -21,14 +21,14 @@ MAX_LIT_OUTSIDE = 0.02
 def lit_outside(jpeg: bytes, box: tuple[int, int, int, int]) -> float:
     """Share of lit pixels outside `box` (x0, y0, x1, y1) in frame pixels."""
     with Image.open(BytesIO(jpeg)) as im:
-        g = im.convert("L")
-    x0, y0, x1, y1 = box
-    mask = Image.new("L", g.size, 255)
-    ImageDraw.Draw(mask).rectangle((x0, y0, x1, y1), fill=0)
-    lit = g.point(lambda v: 255 if v > LIT else 0)
-    hist = ImageChops.multiply(lit, mask).histogram()
-    inside = max(0, min(x1, g.width) - max(x0, 0)) * max(0, min(y1, g.height) - max(y0, 0))
-    return hist[255] / max(1, g.width * g.height - inside)
+        im.draft("L", im.size)
+        g = im if im.mode == "L" else im.convert("L")
+        x0, y0, x1, y1 = box
+        mask = Image.new("L", g.size, 255)
+        ImageDraw.Draw(mask).rectangle((x0, y0, x1, y1), fill=0)
+        lit_count = sum(g.histogram(mask=mask)[LIT + 1 :])
+        inside = max(0, min(x1, g.width) - max(x0, 0)) * max(0, min(y1, g.height) - max(y0, 0))
+        return lit_count / max(1, g.width * g.height - inside)
 
 
 def box_around(points: list[tuple[int, int, int, int]], margin_x: int = 60, margin_y: int = 80) -> tuple[int, int, int, int]:
@@ -41,21 +41,30 @@ def box_around(points: list[tuple[int, int, int, int]], margin_x: int = 60, marg
     )
 
 
+def _build_mask(size: tuple[int, int], rects: list[list[int]], pad: int = 6) -> tuple[Image.Image, int]:
+    keep = Image.new("L", size, 255)
+    draw = ImageDraw.Draw(keep)
+    for x, y, w, h in rects:
+        draw.rectangle((x - pad, y - pad, x + w + pad, y + h + pad), fill=0)
+    return keep, keep.histogram()[255]
+
+
+def _lit_outside_mask(g: Image.Image, keep: Image.Image, outside: int) -> float:
+    return sum(g.histogram(mask=keep)[LIT + 1 :]) / max(1, outside)
+
+
 def lit_outside_rects(jpeg: bytes, rects: list[list[int]], pad: int = 6) -> float:
     """Share of lit pixels outside the union of window rects [x, y, w, h]
     (each grown by `pad` px for JPEG bleed at the mask edge)."""
     with Image.open(BytesIO(jpeg)) as im:
-        return _lit_outside_rects(im.convert("L"), rects, pad)
+        im.draft("L", im.size)
+        g = im if im.mode == "L" else im.convert("L")
+        return _lit_outside_rects(g, rects, pad)
 
 
 def _lit_outside_rects(g: Image.Image, rects: list[list[int]], pad: int = 6) -> float:
-    keep = Image.new("L", g.size, 255)
-    draw = ImageDraw.Draw(keep)
-    for x, y, w, h in rects:
-        draw.rectangle((x - pad, y - pad, x + w + pad, y + h + pad), fill=0)
-    outside = keep.histogram()[255]
-    lit = g.point(lambda v: 255 if v > LIT else 0)
-    return ImageChops.multiply(lit, keep).histogram()[255] / max(1, outside)
+    keep, outside = _build_mask(g.size, rects, pad)
+    return _lit_outside_mask(g, keep, outside)
 
 
 def _rects(rects) -> list[list[int]]:
@@ -79,6 +88,10 @@ class FrameGuard:
         self.by_size: dict[tuple[int, int], list[list[int]]] = {}
         self.unknown: tuple[int, int] | None = None
         self.any_size = _rects(rects or []) if size is None else []  # rects valid for every size (tests)
+        self._mask_cache: dict[
+            tuple[tuple[int, int], tuple[tuple[int, int, int, int], ...]],
+            tuple[Image.Image, int],
+        ] = {}
         if size is not None:
             self.learn(size, rects or [])
         self.limit = limit
@@ -90,6 +103,17 @@ class FrameGuard:
         self.tripped: str | None = None
         self.worst = 0.0
         self.log: list[tuple[int, int, float, bool]] = []  # (w, h, lit outside, passed), first 64 frames
+
+    def _get_mask(self, size: tuple[int, int], rects: list[list[int]]) -> tuple[Image.Image, int]:
+        key = (size, tuple(tuple(r) for r in rects))
+        cached = self._mask_cache.get(key)
+        if cached is not None:
+            return cached
+        if len(self._mask_cache) >= 16:
+            self._mask_cache.clear()
+        mask = _build_mask(size, rects)
+        self._mask_cache[key] = mask
+        return mask
 
     def held_too_long(self) -> bool:
         """Trip if the current run of held frames is older than the limit,
@@ -104,6 +128,8 @@ class FrameGuard:
         key = (int(size[0]), int(size[1]))
         r = _rects(rects or [])
         self.by_size[key] = r
+        for cache_key in [k for k in self._mask_cache if k[0] == key]:
+            del self._mask_cache[cache_key]
         if r and self.unknown == key:
             self.unknown = None
 
@@ -114,7 +140,13 @@ class FrameGuard:
         with Image.open(BytesIO(jpeg)) as im:
             size = im.size
             rects = self.by_size[size] if size in self.by_size else self.any_size
-            frac = _lit_outside_rects(im.convert("L"), rects) if rects else 1.0
+            if rects:
+                im.draft("L", size)
+                g = im if im.mode == "L" else im.convert("L")
+                keep, outside = self._get_mask(g.size, rects)
+                frac = _lit_outside_mask(g, keep, outside)
+            else:
+                frac = 1.0
         ok = bool(rects) and frac <= self.limit
         if len(self.log) < 64:
             self.log.append((size[0], size[1], round(frac, 4), ok))

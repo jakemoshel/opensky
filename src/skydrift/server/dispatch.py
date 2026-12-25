@@ -195,7 +195,7 @@ def target(cmd, frame):
     )
 
 
-def stale(cmd, frame, latest, now):
+def _stale_check(cmd, frame, latest, now) -> bool | tuple[int, int, int, int]:
     point = target(cmd, frame)
     if not point or latest is frame:
         return False
@@ -211,13 +211,29 @@ def stale(cmd, frame, latest, now):
         return False
     x, y = point["x"], point["y"]
     u, v = cmd.args.get("x2", x), cmd.args.get("y2", y)
-    box = (min(x, u) - 8, min(y, v) - 8, max(x, u) + 9, max(y, v) + 9)
+    return (min(x, u) - 8, min(y, v) - 8, max(x, u) + 9, max(y, v) + 9)
 
-    def pixels(f):
-        with Image.open(BytesIO(f.jpeg)) as im:
-            return im.crop(box).tobytes()
 
-    return pixels(frame) != pixels(latest)
+def _crop_differs(a_jpeg: bytes, b_jpeg: bytes, box: tuple[int, int, int, int]) -> bool:
+    with Image.open(BytesIO(a_jpeg)) as im_a:
+        px_a = im_a.crop(box).tobytes()
+    with Image.open(BytesIO(b_jpeg)) as im_b:
+        px_b = im_b.crop(box).tobytes()
+    return px_a != px_b
+
+
+def stale(cmd, frame, latest, now):
+    res = _stale_check(cmd, frame, latest, now)
+    if isinstance(res, bool):
+        return res
+    return _crop_differs(frame.jpeg, latest.jpeg, res)
+
+
+async def stale_async(cmd, frame, latest, now) -> bool:
+    res = _stale_check(cmd, frame, latest, now)
+    if isinstance(res, bool):
+        return res
+    return await asyncio.to_thread(_crop_differs, frame.jpeg, latest.jpeg, res)
 
 
 class WireGate(SafetyGate):
@@ -477,7 +493,7 @@ class WireSink(Executor):
         # An anchored scroll has no point of its own: the client finds the window.
         if frame is not None and self.same_canvas(cmd, frame):
             return await self.post_stroke(cmd, frame, ink)
-        if frame is not None and not cmd.anchor and stale(cmd, frame, s.ring.newest(), s.clock.now()):
+        if frame is not None and not cmd.anchor and await stale_async(cmd, frame, s.ring.newest(), s.clock.now()):
             moved = await self.find_again(cmd)
             if moved is None:
                 s.log("result", cmd_id=s.cmd_id, ok=False, error="stale_target")
