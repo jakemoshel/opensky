@@ -339,3 +339,10 @@ def test_apply_preferences_equivalence_and_cache_invalidation():
     fp_punct = FastPath()
     fp_punct.preferences["c++"] = "cpp"
     assert fp_punct.apply_preferences("write c++ code") == _ref_apply_preferences(fp_punct, "write c++ code")
+
+    # Unicode case-folding mismatches (e.g. İ -> i\u0307, ſ -> s) must never raise KeyError
+    fp_unicode = FastPath()
+    fp_unicode.preferences["Istanbul"] = "IST"
+    fp_unicode.preferences["set"] = "configure"
+    assert fp_unicode.apply_preferences("fly to İstanbul") == _ref_apply_preferences(fp_unicode, "fly to İstanbul") == "fly to IST"
+    assert fp_unicode.apply_preferences("please ſet volume") == _ref_apply_preferences(fp_unicode, "please ſet volume") == "please configure volume"

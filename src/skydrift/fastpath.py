@@ -493,7 +493,7 @@ class FastPath:
         dict[str, str],
         tuple[tuple[re.Pattern[str], str], ...],
     ]:
-        lowers = [trigger.lower() for trigger, _ in items]
+        lowers = [trigger.casefold() for trigger, _ in items]
         can_combine = True
         word_lists: list[list[str]] = []
         for low in lowers:
@@ -531,12 +531,12 @@ class FastPath:
             combined = re.compile(rf"(?<!\w)(?:{alts})(?!\w)", re.I)
             # Ensure no replacement text can match or combine with neighboring words to complete another trigger.
             if any(
-                combined.search(meaning) or bool(trigger_words.intersection(re.findall(r"\w+", meaning.lower())))
+                combined.search(meaning) or bool(trigger_words.intersection(re.findall(r"\w+", meaning.casefold())))
                 for _, meaning in items
             ):
                 can_combine = False
             else:
-                lookup = {trigger.lower(): meaning for trigger, meaning in items}
+                lookup = {trigger.casefold(): meaning for trigger, meaning in items}
                 return (items, combined, lookup, ())
 
         compiled = tuple(
@@ -554,7 +554,17 @@ class FastPath:
             self._preferences_cache = self._build_preferences_cache(items)
         _, combined, lookup, compiled = self._preferences_cache
         if combined is not None:
-            return combined.sub(lambda m: lookup[m.group(0).lower()], text)
+            def _replace(m: re.Match[str]) -> str:
+                matched = m.group(0)
+                val = lookup.get(matched.casefold())
+                if val is not None:
+                    return val
+                for trigger, meaning in items:
+                    if re.fullmatch(re.escape(trigger), matched, re.I):
+                        return meaning
+                return matched
+
+            return combined.sub(_replace, text)
         out = text
         for pattern, meaning in compiled:
             out = pattern.sub(lambda _, m=meaning: m, out)  # as written: a backslash is no regex escape
