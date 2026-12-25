@@ -493,7 +493,7 @@ class FastPath:
         dict[str, str],
         tuple[tuple[re.Pattern[str], str], ...],
     ]:
-        can_combine = all(trigger.isascii() for trigger, _ in items)
+        can_combine = all(trigger.isascii() and meaning.isascii() for trigger, meaning in items)
         lowers = [trigger.lower() for trigger, _ in items] if can_combine else []
         word_lists: list[list[str]] = []
         if can_combine:
