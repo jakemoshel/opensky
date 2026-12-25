@@ -124,6 +124,18 @@ def test_frame_guard_large_frame_boundary_accuracy():
     assert g_fail(jpg_over) is False
     assert g_fail.tripped is not None
 
+    # Thin low-contrast lines outside window (1px gray=70 every 4 rows -> would average < 24 at 1/4 scale)
+    def draw_thin_gray_lines(d):
+        d.rectangle((320, 160, 960, 640), fill="white")
+        for y in range(10, 750, 4):
+            d.line((10, y, 280, y), fill=(70, 70, 70))
+
+    jpg_thin = _make_jpeg(size=size, fill="black", draw_fn=draw_thin_gray_lines, quality=95)
+    assert lit_outside_rects(jpg_thin, win) > 0.005
+    g_thin = FrameGuard(win, size=size, limit=0.005)
+    assert g_thin(jpg_thin) is False
+    assert g_thin.tripped is not None
+
 
 # ---------------------------------------------------------------------------
 # 3. LiveAgent._frames() thumbnail diffing, cropping, and clean disconnect

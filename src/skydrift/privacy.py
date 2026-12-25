@@ -9,7 +9,6 @@ isolated; the enforcement is the client's per-frame window mask.
 """
 from __future__ import annotations
 
-import math
 import time
 from io import BytesIO
 
@@ -17,7 +16,6 @@ from PIL import Image, ImageDraw
 
 LIT = 24  # gray level above which a pixel counts as content
 MAX_LIT_OUTSIDE = 0.02
-_DRAFT_MIN_PIXELS = 640 * 480
 
 
 def lit_outside(jpeg: bytes, box: tuple[int, int, int, int]) -> float:
@@ -43,27 +41,11 @@ def box_around(points: list[tuple[int, int, int, int]], margin_x: int = 60, marg
     )
 
 
-def _build_mask(
-    size: tuple[int, int],
-    rects: list[list[int]],
-    pad: int = 6,
-    scale_from: tuple[int, int] | None = None,
-) -> tuple[Image.Image, int]:
+def _build_mask(size: tuple[int, int], rects: list[list[int]], pad: int = 6) -> tuple[Image.Image, int]:
     keep = Image.new("L", size, 255)
     draw = ImageDraw.Draw(keep)
-    if scale_from is None or scale_from == size:
-        for x, y, w, h in rects:
-            draw.rectangle((x - pad, y - pad, x + w + pad, y + h + pad), fill=0)
-    else:
-        sx = size[0] / scale_from[0]
-        sy = size[1] / scale_from[1]
-        px = math.ceil(pad * sx) + 1
-        py = math.ceil(pad * sy) + 1
-        for x, y, w, h in rects:
-            draw.rectangle(
-                (int(x * sx) - px, int(y * sy) - py, math.ceil((x + w) * sx) + px, math.ceil((y + h) * sy) + py),
-                fill=0,
-            )
+    for x, y, w, h in rects:
+        draw.rectangle((x - pad, y - pad, x + w + pad, y + h + pad), fill=0)
     return keep, keep.histogram()[255]
 
 
@@ -107,7 +89,7 @@ class FrameGuard:
         self.unknown: tuple[int, int] | None = None
         self.any_size = _rects(rects or []) if size is None else []  # rects valid for every size (tests)
         self._mask_cache: dict[
-            tuple[tuple[int, int], tuple[int, int], tuple[tuple[int, int, int, int], ...]],
+            tuple[tuple[int, int], tuple[tuple[int, int, int, int], ...]],
             tuple[Image.Image, int],
         ] = {}
         if size is not None:
@@ -122,19 +104,14 @@ class FrameGuard:
         self.worst = 0.0
         self.log: list[tuple[int, int, float, bool]] = []  # (w, h, lit outside, passed), first 64 frames
 
-    def _get_mask(
-        self,
-        draw_size: tuple[int, int],
-        orig_size: tuple[int, int],
-        rects: list[list[int]],
-    ) -> tuple[Image.Image, int]:
-        key = (draw_size, orig_size, tuple(tuple(r) for r in rects))
+    def _get_mask(self, size: tuple[int, int], rects: list[list[int]]) -> tuple[Image.Image, int]:
+        key = (size, tuple(tuple(r) for r in rects))
         cached = self._mask_cache.get(key)
         if cached is not None:
             return cached
         if len(self._mask_cache) >= 16:
             self._mask_cache.clear()
-        mask = _build_mask(draw_size, rects, scale_from=orig_size if draw_size != orig_size else None)
+        mask = _build_mask(size, rects)
         self._mask_cache[key] = mask
         return mask
 
@@ -151,7 +128,7 @@ class FrameGuard:
         key = (int(size[0]), int(size[1]))
         r = _rects(rects or [])
         self.by_size[key] = r
-        for cache_key in [k for k in self._mask_cache if k[1] == key]:
+        for cache_key in [k for k in self._mask_cache if k[0] == key]:
             del self._mask_cache[cache_key]
         if r and self.unknown == key:
             self.unknown = None
@@ -164,23 +141,12 @@ class FrameGuard:
             size = im.size
             rects = self.by_size[size] if size in self.by_size else self.any_size
             if rects:
-                if size[0] * size[1] >= _DRAFT_MIN_PIXELS:
-                    im.draft("L", (max(1, size[0] // 4), max(1, size[1] // 4)))
-                else:
-                    im.draft("L", size)
-                g = im if im.mode == "L" else im.convert("L")
-                keep, outside = self._get_mask(g.size, size, rects)
-                frac = _lit_outside_mask(g, keep, outside)
-                drafted = g.size != size
-            else:
-                frac = 1.0
-                drafted = False
-        if drafted and self.limit * 0.25 < frac < self.limit * 2.0:
-            with Image.open(BytesIO(jpeg)) as im:
                 im.draft("L", size)
                 g = im if im.mode == "L" else im.convert("L")
-                keep, outside = self._get_mask(g.size, size, rects)
+                keep, outside = self._get_mask(g.size, rects)
                 frac = _lit_outside_mask(g, keep, outside)
+            else:
+                frac = 1.0
         ok = bool(rects) and frac <= self.limit
         if len(self.log) < 64:
             self.log.append((size[0], size[1], round(frac, 4), ok))
