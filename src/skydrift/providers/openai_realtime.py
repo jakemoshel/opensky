@@ -53,7 +53,7 @@ class OpenAIRealtime:
         )
         async with connect(
             url,
-            ssl=_get_ssl_context() if url.startswith("wss://") else None,
+            ssl=_get_ssl_context(),
             additional_headers={"Authorization": f"Bearer {key}"},
         ) as ws:
             self.timing.mark_headers()
