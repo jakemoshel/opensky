@@ -1,27 +1,79 @@
 """Energy VAD with adaptive noise floor and hangover. Pure Python."""
 from __future__ import annotations
 
-import array
 import math
+import operator
+import struct
+import warnings
+from collections import deque
 from dataclasses import dataclass, field
+
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        import audioop as _audioop
+except ImportError:
+    _audioop = None  # Python 3.13+ where stdlib audioop was removed
 
 
 def rms_dbfs(pcm: bytes) -> float:
-    s = array.array("h")
-    s.frombytes(pcm[: len(pcm) // 2 * 2])
-    if not s:
+    n_bytes = len(pcm) & ~1
+    if n_bytes == 0:
         return -120.0
-    acc = sum(x * x for x in s) / len(s)
+    buf = pcm if n_bytes == len(pcm) else pcm[:n_bytes]
+    if _audioop is not None:
+        rms = _audioop.rms(buf, 2)
+        if rms <= 0:
+            return -120.0
+        return 20.0 * math.log10(rms / 32768.0)
+    samples = struct.unpack(f"{n_bytes // 2}h", buf)
+    acc = sum(map(operator.mul, samples, samples)) / len(samples)
     if acc <= 0:
         return -120.0
-    return 20 * math.log10(math.sqrt(acc) / 32768.0)
+    return 20.0 * math.log10(math.sqrt(acc) / 32768.0)
 
 
-@dataclass
 class VADEvent:
-    kind: str  # start | speech | end
-    pcm: bytes = b""  # whole utterance so far (speech) or final (end)
-    t: float = 0.0  # seconds since stream start
+    __slots__ = ("kind", "t", "_pcm", "_buf", "_length")
+
+    def __init__(
+        self,
+        kind: str,
+        pcm: bytes = b"",
+        t: float = 0.0,
+        *,
+        _buf: bytearray | None = None,
+        _length: int = 0,
+    ) -> None:
+        self.kind = kind  # start | speech | end
+        self.t = t  # seconds since stream start
+        self._pcm: bytes | None = None if _buf is not None else pcm
+        self._buf = _buf
+        self._length = _length
+
+    @property
+    def pcm(self) -> bytes:
+        """Whole utterance so far (speech) or final (end), materialized lazily."""
+        if self._pcm is None:
+            assert self._buf is not None
+            self._pcm = bytes(self._buf[: self._length])
+            self._buf = None
+        return self._pcm
+
+    @pcm.setter
+    def pcm(self, value: bytes) -> None:
+        self._pcm = value
+        self._buf = None
+        self._length = 0
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, VADEvent):
+            return NotImplemented
+        return (self.kind, self.t, self.pcm) == (other.kind, other.t, other.pcm)
+
+    def __repr__(self) -> str:
+        n = self._length if self._pcm is None else len(self._pcm)
+        return f"VADEvent(kind={self.kind!r}, pcm=<{n}B>, t={self.t!r})"
 
 
 @dataclass
@@ -37,7 +89,7 @@ class EnergyVAD:
     _silent_ms: int = 0
     _active: bool = False
     _buf: bytearray = field(default_factory=bytearray)
-    _pre: list[bytes] = field(default_factory=list)
+    _pre: deque[bytes] = field(default_factory=lambda: deque(maxlen=10))
     _t: float = 0.0
 
     def feed(self, pcm: bytes) -> list[VADEvent]:
@@ -49,7 +101,7 @@ class EnergyVAD:
             self.noise_db = 0.95 * self.noise_db + 0.05 * db
         out: list[VADEvent] = []
         if not self._active:
-            self._pre = (self._pre + [pcm])[-10:]
+            self._pre.append(pcm)
             self._voiced_ms = self._voiced_ms + ms if voiced else 0
             if self._voiced_ms >= self.start_ms:
                 self._active = True
@@ -59,13 +111,16 @@ class EnergyVAD:
             return out
         self._buf.extend(pcm)
         self._silent_ms = 0 if voiced else self._silent_ms + ms
-        out.append(VADEvent("speech", bytes(self._buf), self._t))
         if self._silent_ms >= self.hangover_ms or len(self._buf) / 2 / self.rate >= self.max_utterance_s:
-            out.append(VADEvent("end", bytes(self._buf), self._t))
+            final_pcm = bytes(self._buf)
+            out.append(VADEvent("speech", final_pcm, self._t))
+            out.append(VADEvent("end", final_pcm, self._t))
             self._active = False
             self._voiced_ms = 0
             self._buf = bytearray()
-            self._pre = []
+            self._pre.clear()
+        else:
+            out.append(VADEvent("speech", t=self._t, _buf=self._buf, _length=len(self._buf)))
         return out
 
     def flush(self) -> list[VADEvent]:

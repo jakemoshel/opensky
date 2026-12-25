@@ -37,6 +37,44 @@ def test_vad_finds_one_utterance():
     assert 0.9 < len(end.pcm) / 2 / RATE < 2.0
 
 
+def test_rms_dbfs_fast_and_fallback_match(monkeypatch):
+    import skydrift.audio.vad as vad_mod
+
+    for empty in (b"", b"\x00", silence(0.02)):
+        assert vad_mod.rms_dbfs(empty) == -120.0
+
+    samples = [tone(0.02, amp=8000), tone(0.02, amp=32000), tone(0.02, amp=8000) + b"\x7f"]
+    fast_vals = [vad_mod.rms_dbfs(s) for s in samples]
+    monkeypatch.setattr(vad_mod, "_audioop", None)
+    fallback_vals = [vad_mod.rms_dbfs(s) for s in samples]
+    assert vad_mod.rms_dbfs(b"") == -120.0
+    assert vad_mod.rms_dbfs(silence(0.02)) == -120.0
+    for fast, fb in zip(fast_vals, fallback_vals):
+        assert abs(fast - fb) < 0.05
+
+
+def test_vad_lazy_speech_pcm_avoids_quadratic_copies():
+    vad = EnergyVAD(rate=RATE)
+    pcm = silence(0.2) + tone(1.0) + silence(0.7)
+    step = RATE * 20 // 1000 * 2
+    events = []
+    for i in range(0, len(pcm), step):
+        events += vad.feed(pcm[i : i + step])
+    speech = [e for e in events if e.kind == "speech"]
+    end = [e for e in events if e.kind == "end"][0]
+    assert len(speech) > 10
+    # Intermediate speech events remain lazy (unmaterialized) until .pcm is accessed.
+    assert speech[0]._pcm is None
+    assert speech[len(speech) // 2]._pcm is None
+    # Accessing .pcm later still returns exact growing prefixes of the final utterance.
+    first_pcm = speech[0].pcm
+    mid_pcm = speech[len(speech) // 2].pcm
+    assert 0 < len(first_pcm) < len(mid_pcm) < len(end.pcm)
+    assert end.pcm.startswith(first_pcm)
+    assert end.pcm.startswith(mid_pcm)
+    assert speech[-1].pcm == end.pcm
+
+
 def test_wav_roundtrip_and_resample(tmp_path):
     path = tmp_path / "a.wav"
     write_wav(path, tone(0.2), RATE)

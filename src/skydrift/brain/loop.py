@@ -12,6 +12,7 @@ import asyncio
 import json
 import re
 import sys
+import threading
 import time
 from contextlib import aclosing
 from dataclasses import dataclass, field
@@ -100,6 +101,70 @@ def _mono_to_session(clock: SessionClock, mono: float | None) -> float | None:
     return None if mono is None else clock.from_mono(mono)
 
 
+def _resolve_future(fut: asyncio.Future[None]) -> None:
+    if not fut.done():
+        fut.set_result(None)
+
+
+def _register_killswitch_waiter(
+    ks: KillSwitch,
+    loop: asyncio.AbstractEventLoop,
+    fut: asyncio.Future[None],
+) -> Callable[[], None] | None:
+    """Attach a one-shot async waiter to `ks.trigger` so cancellation wakes immediately."""
+    if not hasattr(ks, "trigger"):
+        return None
+    try:
+        lock = getattr(ks, "_async_waiters_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Future[None]]] = []
+            orig_trigger = ks.trigger
+
+            def _wrapped_trigger(reason: str) -> None:
+                orig_trigger(reason)
+                with lock:
+                    pending = list(waiters)
+                    waiters.clear()
+                try:
+                    running = asyncio.get_running_loop()
+                except RuntimeError:
+                    running = None
+                for w_loop, w_fut in pending:
+                    if not w_fut.done():
+                        if running is w_loop:
+                            _resolve_future(w_fut)
+                        else:
+                            try:
+                                w_loop.call_soon_threadsafe(_resolve_future, w_fut)
+                            except RuntimeError:
+                                pass
+
+            ks._async_waiters_lock = lock  # type: ignore[attr-defined]
+            ks._async_waiters = waiters  # type: ignore[attr-defined]
+            ks.trigger = _wrapped_trigger  # type: ignore[method-assign]
+        else:
+            waiters = ks._async_waiters  # type: ignore[attr-defined]
+    except (AttributeError, TypeError):
+        return None
+
+    entry = (loop, fut)
+    with lock:
+        if ks.stopped:
+            _resolve_future(fut)
+            return lambda: None
+        waiters.append(entry)
+
+    def _unsubscribe() -> None:
+        with lock:
+            try:
+                waiters.remove(entry)
+            except ValueError:
+                pass
+
+    return _unsubscribe
+
+
 class FrameSource(Protocol):
     def latest(self, n: int = 1) -> list[Frame]: ...
     def newest(self) -> Frame | None: ...
@@ -184,7 +249,21 @@ class Brain:
 
     def interrupt(self, reason: str = "user input") -> None:
         """Called from the input monitor (any thread) when the user takes over."""
-        self.interrupted.set()
+        loop = getattr(self, "_loop", None)
+        if loop is not None and not loop.is_closed():
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:
+                running = None
+            if running is loop:
+                self.interrupted.set()
+            else:
+                try:
+                    loop.call_soon_threadsafe(self.interrupted.set)
+                except RuntimeError:
+                    self.interrupted.set()
+        else:
+            self.interrupted.set()
         self._log("interrupt", reason=reason)
 
     def add_utterance(self, text: str) -> None:
@@ -779,8 +858,32 @@ class Brain:
     async def _cancel_watch(self) -> None:
         """Stop the model as soon as the user takes over (Esc twice, input),
         even while it has not written anything yet."""
-        while not (self.killswitch.stopped or self.interrupted.is_set()):
-            await asyncio.sleep(0.05)
+        if self.killswitch.stopped or self.interrupted.is_set():
+            await self.provider.cancel()
+            return
+        loop = asyncio.get_running_loop()
+        self._loop = loop
+        ks_fut: asyncio.Future[None] = loop.create_future()
+        unsub = _register_killswitch_waiter(self.killswitch, loop, ks_fut)
+        interrupt_task = asyncio.create_task(self.interrupted.wait())
+        try:
+            if unsub is not None:
+                if not (self.killswitch.stopped or self.interrupted.is_set()):
+                    await asyncio.wait({interrupt_task, ks_fut}, return_when=asyncio.FIRST_COMPLETED)
+            else:
+                while not (self.killswitch.stopped or self.interrupted.is_set()):
+                    done, _ = await asyncio.wait({interrupt_task}, timeout=0.05)
+                    if done:
+                        break
+        finally:
+            if unsub is not None:
+                unsub()
+            if not interrupt_task.done():
+                interrupt_task.cancel()
+                try:
+                    await interrupt_task
+                except asyncio.CancelledError:
+                    pass
         await self.provider.cancel()
 
     async def _replan_watch(self, request_t: float) -> None:
@@ -788,13 +891,21 @@ class Brain:
         right after our own action) triggers a `needs_replan` question."""
         checked_seq = 0
         base = self.ring.newest()  # what the planner was shown
+
+        def _candidate(frame: Frame) -> bool:
+            if not frame.changed or frame.t <= request_t or frame.seq <= checked_seq:
+                return False
+            if self._last_dispatch_t is not None and frame.t - self._last_dispatch_t < 1.0:
+                return False
+            return True
+
         while True:
-            await asyncio.sleep(0.1)
-            f = self.ring.newest()
-            if f is None or not f.changed or f.t <= request_t or f.seq <= checked_seq:
+            f = await self.ring.wait_for(_candidate, 60.0)
+            if f is None:
                 continue
-            if self._last_dispatch_t is not None and f.t - self._last_dispatch_t < 1.0:
-                continue
+            newest = self.ring.newest()
+            if newest is not None and _candidate(newest):
+                f = newest
             checked_seq = f.seq
             if self._small_change(f, base):
                 continue  # a caret, a counter, the pointer: not a stale plan
