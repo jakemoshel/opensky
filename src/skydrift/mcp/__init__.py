@@ -125,9 +125,21 @@ class Bridge:
             self._loop_thread = None
             self.local = None
         if loop is not None:
+            async def _shutdown_local():
+                try:
+                    if local is not None:
+                        await local.close()
+                finally:
+                    current = asyncio.current_task()
+                    pending = [t for t in asyncio.all_tasks() if t is not current and not t.done()]
+                    for task in pending:
+                        task.cancel()
+                    if pending:
+                        await asyncio.gather(*pending, return_exceptions=True)
+
             try:
-                if local is not None and loop.is_running():
-                    asyncio.run_coroutine_threadsafe(local.close(), loop).result(timeout=5)
+                if loop.is_running():
+                    asyncio.run_coroutine_threadsafe(_shutdown_local(), loop).result(timeout=5)
             finally:
                 if loop.is_running():
                     loop.call_soon_threadsafe(loop.stop)

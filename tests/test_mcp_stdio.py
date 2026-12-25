@@ -511,3 +511,37 @@ def test_lazy_sdk_exports_and_local_sync_fallback(monkeypatch, tmp_path):
         assert state != "active", "standalone Session task stalled between call_sync calls"
     finally:
         bridge.close_sync()
+
+
+def test_close_sync_cancels_in_flight_standalone_call():
+    """Closing the standalone loop when an app brain connects must not hang in-flight calls."""
+    started = threading.Event()
+
+    class HangingSession:
+        async def call(self, op, **args):
+            started.set()
+            await asyncio.sleep(30)
+            return {}
+
+        async def close(self):
+            return None
+
+    bridge = Bridge()
+    loop, _ = bridge._ensure_local_sync()
+    # Replace local session with one whose call blocks until cancelled.
+    bridge.local = HangingSession()
+    result_box: list[BaseException] = []
+
+    def run_call():
+        try:
+            asyncio.run_coroutine_threadsafe(bridge.local.call("decide"), loop).result()
+        except BaseException as exc:
+            result_box.append(exc)
+
+    worker = threading.Thread(target=run_call, daemon=True)
+    worker.start()
+    assert started.wait(timeout=2.0)
+    bridge.close_sync()
+    worker.join(timeout=2.0)
+    assert not worker.is_alive(), "in-flight standalone call hung after close_sync"
+    assert len(result_box) == 1
