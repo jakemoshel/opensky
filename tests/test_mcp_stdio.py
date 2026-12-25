@@ -267,6 +267,14 @@ def test_stdio_malformed_json_invalid_requests_and_validation_errors():
             b"",
             b"{not valid json",
             b"[1, 2, 3]",
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 0,
+                    "method": "initialize",
+                    "params": {"protocolVersion": ["2024-11-05"]},
+                }
+            ).encode(),
             json.dumps({"jsonrpc": "2.0", "id": 1, "method": "unknown/method"}).encode(),
             json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {}}).encode(),
             json.dumps(
@@ -297,11 +305,12 @@ def test_stdio_malformed_json_invalid_requests_and_validation_errors():
     )
     assert responses[0]["error"]["code"] == -32700  # Parse error
     assert responses[1]["error"]["code"] == -32600  # Invalid Request
-    assert responses[2]["error"]["code"] == -32601  # Method not found
-    assert responses[3]["error"]["code"] == -32602  # Invalid params
-    assert responses[4]["result"]["isError"] is True  # Unknown tool
-    assert responses[5]["result"]["isError"] is True  # Validation error (levels out of range)
-    assert responses[6] == {"jsonrpc": "2.0", "id": 5, "result": {}}  # Server stayed alive
+    assert responses[2]["error"]["code"] == -32602  # Invalid initialize protocolVersion
+    assert responses[3]["error"]["code"] == -32601  # Method not found
+    assert responses[4]["error"]["code"] == -32602  # Invalid params
+    assert responses[5]["result"]["isError"] is True  # Unknown tool
+    assert responses[6]["result"]["isError"] is True  # Validation error (levels out of range)
+    assert responses[7] == {"jsonrpc": "2.0", "id": 5, "result": {}}  # Server stayed alive
 
 
 def test_stdio_broken_pipe_exits_cleanly():

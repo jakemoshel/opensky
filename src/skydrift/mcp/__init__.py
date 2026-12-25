@@ -403,6 +403,12 @@ def _handle_jsonrpc_message(bridge: Bridge, msg: object) -> dict | None:
 
     if method == "initialize":
         requested = params.get("protocolVersion") if isinstance(params, dict) else None
+        if requested is not None and not isinstance(requested, str):
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": "Invalid params: 'protocolVersion' must be a string"},
+            }
         version = requested if requested in _SUPPORTED_PROTOCOL_VERSIONS else _DEFAULT_PROTOCOL_VERSION
         return {
             "jsonrpc": "2.0",
