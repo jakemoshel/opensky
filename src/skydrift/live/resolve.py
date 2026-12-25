@@ -12,8 +12,11 @@ target and this module finds it.
 from __future__ import annotations
 
 import asyncio
+import heapq
 import re
 import time
+from bisect import bisect_left
+from collections import OrderedDict
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from io import BytesIO
@@ -64,6 +67,229 @@ MIN_CHOICE_P = 0.5  # a less likely choice is a guess
 NONE_OF_THESE = "none of these"
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]+")
 _CAMEL_CASE = re.compile(r"(?<=[a-z])(?=[A-Z])")
+_WORD_RE = re.compile(r"[a-z0-9]+")
+_AX_INDEX_CACHE_MAX = 8
+
+
+def _sample_indices(n: int) -> tuple[int, ...]:
+    if n <= 8:
+        return tuple(range(n))
+    return (0, 1, 2, n // 4, n // 2, (3 * n) // 4, n - 2, n - 1)
+
+
+def _element_fingerprint(c: Any) -> tuple:
+    if not isinstance(c, dict):
+        return (type(c), c)
+    return (
+        id(c),
+        c.get("role"),
+        c.get("title"),
+        c.get("label"),
+        c.get("placeholder"),
+        c.get("id"),
+        c.get("value"),
+        c.get("x"),
+        c.get("y"),
+        c.get("w"),
+        c.get("h"),
+    )
+
+
+def _snapshot_fingerprint(candidates: list[Any]) -> tuple:
+    n = len(candidates)
+    return (n, tuple(_element_fingerprint(candidates[i]) for i in _sample_indices(n)))
+
+
+class _AxIndex:
+    """Per-snapshot lazy inverted index for exact, fuzzy, and choice AX lookups."""
+
+    __slots__ = (
+        "candidates",
+        "fingerprint",
+        "_exact_map",
+        "_match_built",
+        "_match_items",
+        "_match_word_to_idxs",
+        "_match_long_words",
+        "_match_role_to_idxs",
+        "_choice_built",
+        "_choice_usable",
+        "_choice_has_name",
+        "_choice_order",
+        "_choice_word_to_idxs",
+        "_choice_top_default",
+    )
+
+    def __init__(self, candidates: list[Any], fingerprint: tuple):
+        self.candidates = candidates
+        self.fingerprint = fingerprint
+        self._exact_map: dict[str, list[dict[str, Any]]] | None = None
+        self._match_built = False
+        self._match_items: list[tuple[dict[str, Any], str, float, Any]] = []
+        self._match_word_to_idxs: dict[str, list[int]] = {}
+        self._match_long_words: list[str] = []
+        self._match_role_to_idxs: dict[str, list[int]] = {}
+        self._choice_built = False
+        self._choice_usable: list[dict[str, Any]] = []
+        self._choice_has_name: list[bool] = []
+        self._choice_order: list[tuple[int, Any]] = []
+        self._choice_word_to_idxs: dict[str, list[int]] = {}
+        self._choice_top_default: list[int] = []
+
+    def get_exact_map(self) -> dict[str, list[dict[str, Any]]]:
+        if self._exact_map is None:
+            exact_map: dict[str, list[dict[str, Any]]] = {}
+            roles_ok = EXACT_INTERACTIVE_ROLES
+            for c in self.candidates:
+                if not isinstance(c, dict):
+                    continue
+                if c.get("role") not in roles_ok:
+                    continue
+                if c.get("w", 0) <= 0 or c.get("h", 0) <= 0:
+                    continue
+                seen_labels: set[str] | None = None
+                for key in ("title", "label", "placeholder"):
+                    val = c.get(key)
+                    if isinstance(val, str) and val:
+                        norm = " ".join(val.strip().lower().split())
+                        if norm:
+                            if seen_labels is None:
+                                seen_labels = {norm}
+                            elif norm in seen_labels:
+                                continue
+                            else:
+                                seen_labels.add(norm)
+                            bucket = exact_map.get(norm)
+                            if bucket is None:
+                                exact_map[norm] = [c]
+                            elif len(bucket) < 2:
+                                bucket.append(c)
+            self._exact_map = exact_map
+        return self._exact_map
+
+    def ensure_match_index(self) -> None:
+        if self._match_built:
+            return
+        items: list[tuple[dict[str, Any], str, float, Any]] = []
+        word_to_idxs: dict[str, list[int]] = {}
+        role_to_idxs: dict[str, list[int]] = {}
+        interactive = INTERACTIVE
+        word_re = _WORD_RE
+        for c in self.candidates:
+            if not isinstance(c, dict):
+                continue
+            if c.get("w", 1) <= 0 or c.get("h", 1) <= 0:
+                continue
+            role = c.get("role", "")
+            if role == "AXStaticText":
+                role_mult = 0.8
+            elif role in interactive:
+                role_mult = 1.0
+            else:
+                role_mult = 0.6
+            idx = len(items)
+            items.append((c, role, role_mult, c.get("y", 0)))
+            rb = role_to_idxs.get(role)
+            if rb is None:
+                role_to_idxs[role] = [idx]
+            else:
+                rb.append(idx)
+            parts = []
+            for k in ("title", "label", "placeholder", "id", "value"):
+                v = c.get(k)
+                if v:
+                    parts.append(str(v))
+            if parts:
+                text = " ".join(parts).lower()
+                cw: set[str] = set()
+                for w in word_re.findall(text):
+                    if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+                        w = w[:-1]
+                    cw.add(w)
+                for w in cw:
+                    wb = word_to_idxs.get(w)
+                    if wb is None:
+                        word_to_idxs[w] = [idx]
+                    else:
+                        wb.append(idx)
+        self._match_items = items
+        self._match_word_to_idxs = word_to_idxs
+        self._match_long_words = sorted(w for w in word_to_idxs if len(w) > 2)
+        self._match_role_to_idxs = role_to_idxs
+        self._match_built = True
+
+    def ensure_choice_index(self) -> None:
+        if self._choice_built:
+            return
+        usable: list[dict[str, Any]] = []
+        has_name: list[bool] = []
+        order: list[tuple[int, Any]] = []
+        word_to_idxs: dict[str, list[int]] = {}
+        word_re = _WORD_RE
+        for c in self.candidates:
+            if not isinstance(c, dict) or c.get("w", 0) <= 0 or c.get("h", 0) <= 0:
+                continue
+            idx = len(usable)
+            usable.append(c)
+            order.append((round(c.get("y", 0) / 8), c.get("x", 0)))
+            parts = []
+            for k in ("title", "label", "placeholder", "id"):
+                v = c.get(k)
+                if isinstance(v, str) and v:
+                    s = _sanitize_text(v, 80)
+                    if s:
+                        parts.append(s)
+            if parts:
+                has_name.append(True)
+                name_lower = " ".join(parts).lower()
+                nw: set[str] = set()
+                for w in word_re.findall(name_lower):
+                    if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+                        w = w[:-1]
+                    nw.add(w)
+                for w in nw:
+                    wb = word_to_idxs.get(w)
+                    if wb is None:
+                        word_to_idxs[w] = [idx]
+                    else:
+                        wb.append(idx)
+            else:
+                has_name.append(False)
+        self._choice_usable = usable
+        self._choice_has_name = has_name
+        self._choice_order = order
+        self._choice_word_to_idxs = word_to_idxs
+        if len(usable) > MAX_AX_CHOICES:
+            self._choice_top_default = heapq.nsmallest(
+                MAX_AX_CHOICES,
+                range(len(usable)),
+                key=lambda i: (not has_name[i], order[i], i),
+            )
+        else:
+            self._choice_top_default = []
+        self._choice_built = True
+
+
+_AX_INDEX_CACHE: OrderedDict[int, _AxIndex] = OrderedDict()
+
+
+def _get_ax_index(candidates: list[Any]) -> _AxIndex:
+    key = id(candidates)
+    fp = _snapshot_fingerprint(candidates)
+    entry = _AX_INDEX_CACHE.get(key)
+    if entry is not None and entry.candidates is candidates and entry.fingerprint == fp:
+        _AX_INDEX_CACHE.move_to_end(key)
+        return entry
+    entry = _AxIndex(candidates, fp)
+    _AX_INDEX_CACHE[key] = entry
+    _AX_INDEX_CACHE.move_to_end(key)
+    while len(_AX_INDEX_CACHE) > _AX_INDEX_CACHE_MAX:
+        _AX_INDEX_CACHE.popitem(last=False)
+    return entry
+
+
+def _invalidate_ax_index(candidates: list[Any]) -> None:
+    _AX_INDEX_CACHE.pop(id(candidates), None)
 
 
 def _norm_label(text: str) -> str:
@@ -76,6 +302,18 @@ def _sanitize_text(value: Any, max_len: int = 80) -> str:
     cleaned = _CONTROL_CHARS.sub(" ", value)
     cleaned = " ".join(cleaned.split())
     return cleaned[:max_len]
+
+
+def _matches_exact_candidate(c: dict[str, Any], want: str) -> bool:
+    if c.get("role") not in EXACT_INTERACTIVE_ROLES:
+        return False
+    if c.get("w", 0) <= 0 or c.get("h", 0) <= 0:
+        return False
+    for key in ("title", "label", "placeholder"):
+        val = c.get(key)
+        if isinstance(val, str) and val.strip() and _norm_label(val) == want:
+            return True
+    return False
 
 
 def match_exact(target: str, ax_result: dict[str, Any] | list[dict[str, Any]] | None) -> dict[str, Any] | None:
@@ -97,19 +335,20 @@ def match_exact(target: str, ax_result: dict[str, Any] | list[dict[str, Any]] | 
     want = _norm_label(target)
     if not want:
         return None
+    if isinstance(candidates, list):
+        bucket = _get_ax_index(candidates).get_exact_map().get(want)
+        if not bucket:
+            return None
+        if not all(_matches_exact_candidate(c, want) for c in bucket):
+            _invalidate_ax_index(candidates)
+            bucket = _get_ax_index(candidates).get_exact_map().get(want)
+            if not bucket:
+                return None
+        return bucket[0] if len(bucket) == 1 else None
     matches: list[dict[str, Any]] = []
     for c in candidates:
-        if not isinstance(c, dict):
-            continue
-        if c.get("role") not in EXACT_INTERACTIVE_ROLES:
-            continue
-        if c.get("w", 0) <= 0 or c.get("h", 0) <= 0:
-            continue
-        for key in ("title", "label", "placeholder"):
-            val = c.get(key)
-            if isinstance(val, str) and val.strip() and _norm_label(val) == want:
-                matches.append(c)
-                break
+        if isinstance(c, dict) and _matches_exact_candidate(c, want):
+            matches.append(c)
     if len(matches) != 1:
         return None
     return matches[0]
@@ -144,10 +383,10 @@ def exact_click_command(
 
 
 def words(text: str) -> list[str]:
-    out = []
-    for w in re.findall(r"[a-z0-9]+", text.lower()):
-        out.append(w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w)
-    return out
+    return [
+        w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w
+        for w in _WORD_RE.findall(text.lower())
+    ]
 
 
 @dataclass
@@ -201,25 +440,120 @@ def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tup
         if t in ROLE_WORDS:
             roles = (roles or set()) | ROLE_WORDS[t]
     content = [t for t in toks if t not in STOP and t not in ORDINALS and t not in ROLE_WORDS]
-    scored = [(score_candidate(content, roles, c), c) for c in candidates]
-    scored = [(s, c) for s, c in scored if s > 0]
-    if not scored:
+
+    if not isinstance(candidates, list):
+        scored = [(score_candidate(content, roles, c), c) for c in candidates]
+        scored = [(s, c) for s, c in scored if s > 0]
+        if not scored:
+            return None
+        best = max(s for s, _ in scored)
+        if best < threshold:
+            return None
+        if ordinal is None:
+            s, c = max(scored, key=lambda sc: (sc[0], -sc[1].get("y", 0)))
+            return c, s
+        group = [(s, c) for s, c in scored if s >= best - 0.15]
+        counts: dict[str, int] = {}
+        for _, c in group:
+            counts[c.get("role", "")] = counts.get(c.get("role", ""), 0) + 1
+        role = max(counts, key=lambda r: (counts[r], r in INTERACTIVE and r != "AXStaticText"))
+        group = sorted((c for _, c in group if c.get("role", "") == role), key=lambda c: (round(c.get("y", 0) / 8), c.get("x", 0)))
+        if not group:
+            return None
+        i = len(group) - 1 if ordinal == -1 else ordinal - 1
+        if i >= len(group):
+            return None
+        return group[i], best
+
+    if not candidates:
         return None
-    best = max(s for s, _ in scored)
+    if not content and not roles:
+        return None
+
+    ax_index = _get_ax_index(candidates)
+    ax_index.ensure_match_index()
+    items = ax_index._match_items
+    if not items:
+        return None
+
+    scored_indexed: list[tuple[int, float, dict, str, Any]] = []
+    if not content:
+        assert roles is not None
+        base_hit = 0.6 + 0.3
+        base_miss = 0.6 * 0.5
+        if threshold > 0.45:
+            cand_idxs: list[int] = []
+            for r in roles:
+                cand_idxs.extend(ax_index._match_role_to_idxs.get(r, ()))
+            for idx in cand_idxs:
+                c, role, role_mult, y = items[idx]
+                s = min(base_hit * role_mult, 1.0)
+                if s > 0:
+                    scored_indexed.append((idx, s, c, role, y))
+        else:
+            for idx, (c, role, role_mult, y) in enumerate(items):
+                s = (base_hit if role in roles else base_miss) * role_mult
+                if s > 1.0:
+                    s = 1.0
+                if s > 0:
+                    scored_indexed.append((idx, s, c, role, y))
+    else:
+        word_to_idxs = ax_index._match_word_to_idxs
+        long_words = ax_index._match_long_words
+        n_long = len(long_words)
+        hits: dict[int, int] = {}
+        for w in content:
+            matched_idxs: set[int] = set()
+            exact = word_to_idxs.get(w)
+            if exact:
+                matched_idxs.update(exact)
+            pos = bisect_left(long_words, w)
+            while pos < n_long:
+                lw = long_words[pos]
+                if not lw.startswith(w):
+                    break
+                if lw != w:
+                    matched_idxs.update(word_to_idxs[lw])
+                pos += 1
+            for k in range(3, len(w)):
+                p = word_to_idxs.get(w[:k])
+                if p:
+                    matched_idxs.update(p)
+            for idx in matched_idxs:
+                hits[idx] = hits.get(idx, 0) + 1
+        if roles and threshold <= 0.45:
+            for r in roles:
+                for idx in ax_index._match_role_to_idxs.get(r, ()):
+                    hits.setdefault(idx, 0)
+        n_content = len(content)
+        for idx, h in hits.items():
+            c, role, role_mult, y = items[idx]
+            s = h / n_content
+            if roles:
+                s = s + 0.3 if role in roles else s * 0.5
+            s *= role_mult
+            if s > 1.0:
+                s = 1.0
+            if s > 0:
+                scored_indexed.append((idx, s, c, role, y))
+
+    if not scored_indexed:
+        return None
+    best = max(sc[1] for sc in scored_indexed)
     if best < threshold:
         return None
     if ordinal is None:
-        s, c = max(scored, key=lambda sc: (sc[0], -sc[1].get("y", 0)))
+        _, s, c, _, _ = max(scored_indexed, key=lambda sc: (sc[1], -sc[4], -sc[0]))
         return c, s
     # Ordinals: among good matches, keep the most common role (rows of
     # results rather than the heading that also says "results"), then count
     # in reading order.
-    group = [(s, c) for s, c in scored if s >= best - 0.15]
+    group_indexed = sorted((sc for sc in scored_indexed if sc[1] >= best - 0.15), key=lambda sc: sc[0])
     counts: dict[str, int] = {}
-    for _, c in group:
-        counts[c.get("role", "")] = counts.get(c.get("role", ""), 0) + 1
+    for _, _, _, r, _ in group_indexed:
+        counts[r] = counts.get(r, 0) + 1
     role = max(counts, key=lambda r: (counts[r], r in INTERACTIVE and r != "AXStaticText"))
-    group = sorted((c for _, c in group if c.get("role", "") == role), key=lambda c: (round(c.get("y", 0) / 8), c.get("x", 0)))
+    group = sorted((c for _, _, c, r, _ in group_indexed if r == role), key=lambda c: (round(c.get("y", 0) / 8), c.get("x", 0)))
     if not group:
         return None
     i = len(group) - 1 if ordinal == -1 else ordinal - 1
@@ -235,17 +569,60 @@ def _reading_order(c: dict) -> tuple:
 def ax_choices(target: str, elements: list) -> list[dict]:
     """The visible elements to choose from, in reading order. When there are too
     many, those sharing words with `target` stay first, then those with a name."""
-    usable = [c for c in elements if isinstance(c, dict) and c.get("w", 0) > 0 and c.get("h", 0) > 0]
-    if len(usable) > MAX_AX_CHOICES:
-        spoken = set(words(target))
-        wanted = spoken - STOP or spoken  # "click open" names a button called Open
+    if not isinstance(elements, list):
+        usable = [c for c in elements if isinstance(c, dict) and c.get("w", 0) > 0 and c.get("h", 0) > 0]
+        if len(usable) > MAX_AX_CHOICES:
+            spoken = set(words(target))
+            wanted = spoken - STOP or spoken  # "click open" names a button called Open
 
-        def relevance(c: dict) -> tuple:
-            name = " ".join(_sanitize_text(c.get(k), 80) for k in ("title", "label", "placeholder", "id")).strip()
-            return -len(wanted.intersection(words(name))), not name, _reading_order(c)
+            def relevance(c: dict) -> tuple:
+                name = " ".join(_sanitize_text(c.get(k), 80) for k in ("title", "label", "placeholder", "id")).strip()
+                return -len(wanted.intersection(words(name))), not name, _reading_order(c)
 
-        usable = sorted(usable, key=relevance)[:MAX_AX_CHOICES]
-    return sorted(usable, key=_reading_order)
+            usable = heapq.nsmallest(MAX_AX_CHOICES, usable, key=relevance)
+        return sorted(usable, key=_reading_order)
+
+    if not elements:
+        return []
+    ax_index = _get_ax_index(elements)
+    ax_index.ensure_choice_index()
+    usable = ax_index._choice_usable
+    if len(usable) <= MAX_AX_CHOICES:
+        return sorted(usable, key=_reading_order)
+
+    spoken = set(words(target))
+    wanted = spoken - STOP or spoken  # "click open" names a button called Open
+    word_to_idxs = ax_index._choice_word_to_idxs
+    overlap: dict[int, int] = {}
+    for w in wanted:
+        idxs = word_to_idxs.get(w)
+        if idxs:
+            for idx in idxs:
+                overlap[idx] = overlap.get(idx, 0) + 1
+
+    has_name = ax_index._choice_has_name
+    order = ax_index._choice_order
+    if len(overlap) >= MAX_AX_CHOICES:
+        picked = [
+            idx
+            for idx, _ in heapq.nsmallest(
+                MAX_AX_CHOICES,
+                overlap.items(),
+                key=lambda kv: (-kv[1], not has_name[kv[0]], order[kv[0]], kv[0]),
+            )
+        ]
+    else:
+        picked = list(overlap.keys())
+        need = MAX_AX_CHOICES - len(picked)
+        for idx in ax_index._choice_top_default:
+            if idx not in overlap:
+                picked.append(idx)
+                need -= 1
+                if need == 0:
+                    break
+    # Preserve exact tie-breaking order (original relevance order before final stable reading-order sort).
+    picked.sort(key=lambda idx: (-overlap.get(idx, 0), not has_name[idx], order[idx], idx))
+    return sorted((usable[idx] for idx in picked), key=_reading_order)
 
 
 def spoken_name(c: dict) -> str:

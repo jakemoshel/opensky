@@ -416,6 +416,15 @@ class FastPath:
         self.last_repeatable: tuple[float, str, dict[str, Any]] | None = None
         # normalized trigger -> meaning
         self.preferences: dict[str, str] = {}
+        self._preferences_cache: (
+            tuple[
+                tuple[tuple[str, str], ...],
+                re.Pattern[str] | None,
+                dict[str, str],
+                tuple[tuple[re.Pattern[str], str], ...],
+            ]
+            | None
+        ) = None
         # user custom vocabulary: spoken phrase -> replacement
         self.custom_words: dict[str, str] = {}
         self._custom_words_cache: tuple[tuple[tuple[str, str], ...], re.Pattern[str] | None, dict[str, str]] | None = None
@@ -476,14 +485,75 @@ class FastPath:
         norm = strip_utterance(text or "")
         return bool(RESUME_RE.match(norm))
 
+    def _build_preferences_cache(
+        self, items: tuple[tuple[str, str], ...]
+    ) -> tuple[
+        tuple[tuple[str, str], ...],
+        re.Pattern[str] | None,
+        dict[str, str],
+        tuple[tuple[re.Pattern[str], str], ...],
+    ]:
+        lowers = [trigger.lower() for trigger, _ in items]
+        can_combine = True
+        word_lists: list[list[str]] = []
+        for low in lowers:
+            if not low or not (low[0].isalnum() or low[0] == "_") or not (low[-1].isalnum() or low[-1] == "_"):
+                can_combine = False
+                break
+            word_lists.append(re.findall(r"\w+", low))
+
+        if can_combine and len(set(lowers)) != len(lowers):
+            can_combine = False
+
+        if can_combine and len(lowers) > 1 and any(len(wl) > 1 for wl in word_lists):
+            # Check for proper prefix/suffix word overlap or substring inclusion across multi-word triggers.
+            prefixes: set[tuple[str, ...]] = set()
+            suffixes: set[tuple[str, ...]] = set()
+            for wl in word_lists:
+                for k in range(1, len(wl)):
+                    prefixes.add(tuple(wl[:k]))
+                    suffixes.add(tuple(wl[-k:]))
+            if prefixes & suffixes:
+                can_combine = False
+            else:
+                sorted_lows = sorted(lowers, key=len)
+                for i, short in enumerate(sorted_lows):
+                    for longer in sorted_lows[i + 1 :]:
+                        if short in longer:
+                            can_combine = False
+                            break
+                    if not can_combine:
+                        break
+
+        if can_combine:
+            alts = "|".join(re.escape(trigger) for trigger, _ in items)
+            combined = re.compile(rf"(?<!\w)(?:{alts})(?!\w)", re.I)
+            # Ensure no replacement text can trigger another preference rule.
+            if any(combined.search(meaning) for _, meaning in items):
+                can_combine = False
+            else:
+                lookup = {trigger.lower(): meaning for trigger, meaning in items}
+                return (items, combined, lookup, ())
+
+        compiled = tuple(
+            (re.compile(rf"(?<!\w){re.escape(trigger)}(?!\w)", re.I), meaning)
+            for trigger, meaning in items
+        )
+        return (items, None, {}, compiled)
+
     def apply_preferences(self, text: str) -> str:
         """Apply live session preference rules without rewriting a rule definition itself."""
         if not self.preferences or self.is_preference(text):
             return text
+        items = tuple(self.preferences.items())
+        if self._preferences_cache is None or self._preferences_cache[0] != items:
+            self._preferences_cache = self._build_preferences_cache(items)
+        _, combined, lookup, compiled = self._preferences_cache
+        if combined is not None:
+            return combined.sub(lambda m: lookup[m.group(0).lower()], text)
         out = text
-        for trigger, meaning in self.preferences.items():
-            pattern = re.compile(rf"(?<!\w){re.escape(trigger)}(?!\w)", re.I)
-            out = pattern.sub(lambda _: meaning, out)  # as written: a backslash is no regex escape
+        for pattern, meaning in compiled:
+            out = pattern.sub(lambda _, m=meaning: m, out)  # as written: a backslash is no regex escape
         return out
 
     def preference_instructions(self) -> list[str]:
