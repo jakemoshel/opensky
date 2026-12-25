@@ -206,6 +206,18 @@ _TOOL_SPECS = [
             "title": "skydrift_tasksArguments",
             "type": "object",
         },
+        "outputSchema": {
+            "properties": {
+                "result": {
+                    "items": {"additionalProperties": True, "type": "object"},
+                    "title": "Result",
+                    "type": "array",
+                }
+            },
+            "required": ["result"],
+            "title": "skydrift_tasksOutput",
+            "type": "object",
+        },
     },
     {
         "name": "skydrift_act",
@@ -223,6 +235,18 @@ _TOOL_SPECS = [
             },
             "required": ["lines"],
             "title": "skydrift_actArguments",
+            "type": "object",
+        },
+        "outputSchema": {
+            "properties": {
+                "result": {
+                    "items": {"type": "string"},
+                    "title": "Result",
+                    "type": "array",
+                }
+            },
+            "required": ["result"],
+            "title": "skydrift_actOutput",
             "type": "object",
         },
     },
@@ -271,6 +295,18 @@ _TOOL_SPECS = [
             },
             "required": ["questions"],
             "title": "skydrift_decideArguments",
+            "type": "object",
+        },
+        "outputSchema": {
+            "properties": {
+                "result": {
+                    "items": {"additionalProperties": True, "type": "object"},
+                    "title": "Result",
+                    "type": "array",
+                }
+            },
+            "required": ["result"],
+            "title": "skydrift_decideOutput",
             "type": "object",
         },
     },
@@ -325,6 +361,17 @@ def _validate_decision(item: object) -> dict:
     }
 
 
+def _list_tool_result(items: list) -> dict:
+    content = [
+        {
+            "type": "text",
+            "text": item if isinstance(item, str) else json.dumps(item, indent=2),
+        }
+        for item in items
+    ]
+    return {"content": content, "structuredContent": {"result": items}, "isError": False}
+
+
 def _call_stdio_tool(bridge: Bridge, name: str, args: dict) -> dict:
     if name == "skydrift_observe":
         data = dict(bridge.call_sync("observe"))
@@ -359,20 +406,20 @@ def _call_stdio_tool(bridge: Bridge, name: str, args: dict) -> dict:
         return {"content": [{"type": "text", "text": json.dumps(result)}], "isError": False}
     if name == "skydrift_tasks":
         result = bridge.call_sync("tasks")
-        return {"content": [{"type": "text", "text": json.dumps(result)}], "isError": False}
+        return _list_tool_result(result)
     if name == "skydrift_act":
         lines = args.get("lines")
         if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines):
             raise ValueError("'lines' must be a list of strings")
         result = bridge.call_sync("act", lines=lines)
-        return {"content": [{"type": "text", "text": json.dumps(result)}], "isError": False}
+        return _list_tool_result(result)
     if name == "skydrift_decide":
         questions = args.get("questions")
         if not isinstance(questions, list):
             raise ValueError("'questions' must be a list")
         normalized = [_validate_decision(q) for q in questions]
         result = bridge.call_sync("decide", questions=normalized)
-        return {"content": [{"type": "text", "text": json.dumps(result)}], "isError": False}
+        return _list_tool_result(result)
     if name == "skydrift_stop":
         result = bridge.call_sync("stop")
         return {"content": [{"type": "text", "text": json.dumps(result)}], "isError": False}

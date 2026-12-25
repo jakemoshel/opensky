@@ -91,6 +91,7 @@ def test_stdio_initialize_ping_and_tools_list_parity():
     for stdio_tool, sdk_tool in zip(stdio_tools, sdk_tools):
         assert stdio_tool["description"] == sdk_tool.description
         assert stdio_tool["inputSchema"] == sdk_tool.inputSchema
+        assert stdio_tool.get("outputSchema") == sdk_tool.outputSchema
 
 
 def test_stdio_tools_call_forwards_all_tools_over_unix_socket(monkeypatch):
@@ -106,9 +107,9 @@ def test_stdio_tools_call_forwards_all_tools_over_unix_socket(monkeypatch):
         elif op == "task_status":
             reply = {"value": {"id": req["id"], "state": "done"}}
         elif op == "tasks":
-            reply = {"value": [{"id": 7, "state": "done"}]}
+            reply = {"value": [{"id": 7, "state": "done"}, {"id": 8, "state": "active"}]}
         elif op == "act":
-            reply = {"value": ["circle 10 20 30 40 (ok)"]}
+            reply = {"value": ["circle 10 20 30 40 (ok)", "wait 10 (ok)"]}
         elif op == "decide":
             reply = {"value": [{"name": "ok", "probability": 0.9}]}
         elif op == "stop":
@@ -172,6 +173,31 @@ def test_stdio_tools_call_forwards_all_tools_over_unix_socket(monkeypatch):
         "provider": None,
         "decider": None,
     }
+    # List-returning tools match FastMCP: one text block per item + structuredContent.result
+    tasks_res = responses[3]["result"]
+    assert [json.loads(c["text"]) for c in tasks_res["content"]] == [
+        {"id": 7, "state": "done"},
+        {"id": 8, "state": "active"},
+    ]
+    assert tasks_res["structuredContent"] == {
+        "result": [{"id": 7, "state": "done"}, {"id": 8, "state": "active"}]
+    }
+
+    act_res = responses[4]["result"]
+    assert [c["text"] for c in act_res["content"]] == [
+        "circle 10 20 30 40 (ok)",
+        "wait 10 (ok)",
+    ]
+    assert act_res["structuredContent"] == {
+        "result": ["circle 10 20 30 40 (ok)", "wait 10 (ok)"]
+    }
+
+    decide_res = responses[5]["result"]
+    assert [json.loads(c["text"]) for c in decide_res["content"]] == [
+        {"name": "ok", "probability": 0.9}
+    ]
+    assert decide_res["structuredContent"] == {"result": [{"name": "ok", "probability": 0.9}]}
+
     # skydrift_decide normalizes Decision defaults
     assert seen[5] == {
         "op": "decide",
