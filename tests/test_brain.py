@@ -429,3 +429,31 @@ def test_replan_watch_reacts_to_frame_push_without_polling():
     latency_ms, interrupted = asyncio.run(go())
     assert interrupted
     assert latency_ms < 40.0, f"_replan_watch took {latency_ms:.2f} ms"
+
+
+def test_replan_watch_ignores_superseded_changed_frame_behind_heartbeat():
+    async def go() -> bool:
+        decider = FakeDecider({"risk": 0, "step_done": 0.9, "needs_replan": 0.9}, supports_images=True)
+        brain, *_ = make('done "ok"\n', decider=decider)
+        brain.task = "click button"
+        request_t = brain.clock.now()
+        task = asyncio.create_task(brain._replan_watch(request_t))
+        await asyncio.sleep(0.01)
+
+        # Push a changed frame immediately followed by an unchanged heartbeat before the loop wakes.
+        stale = Frame(b"stale", 1280, 831, brain.clock.now() + 0.001, changed=True)
+        stale.meta["changed_rect"] = [0, 0, 900, 600]
+        heartbeat = Frame(b"hb", 1280, 831, brain.clock.now() + 0.002, changed=False)
+        brain.ring.push(stale)
+        brain.ring.push(heartbeat)
+        await asyncio.sleep(0.02)
+
+        called = any("needs_replan" in c["questions"] for c in decider.calls)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        return called
+
+    assert not asyncio.run(go())

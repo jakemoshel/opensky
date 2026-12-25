@@ -917,21 +917,18 @@ class Brain:
         right after our own action) triggers a `needs_replan` question."""
         checked_seq = 0
         base = self.ring.newest()  # what the planner was shown
-
-        def _candidate(frame: Frame) -> bool:
-            if not frame.changed or frame.t <= request_t or frame.seq <= checked_seq:
-                return False
-            if self._last_dispatch_t is not None and frame.t - self._last_dispatch_t < 1.0:
-                return False
-            return True
-
+        seen_seq = base.seq if base is not None else 0
         while True:
-            f = await self.ring.wait_for(_candidate, 60.0)
+            if await self.ring.wait_for(lambda frame: frame.seq > seen_seq, 60.0) is None:
+                continue
+            f = self.ring.newest()
             if f is None:
                 continue
-            newest = self.ring.newest()
-            if newest is not None and _candidate(newest):
-                f = newest
+            seen_seq = f.seq
+            if not f.changed or f.t <= request_t or f.seq <= checked_seq:
+                continue
+            if self._last_dispatch_t is not None and f.t - self._last_dispatch_t < 1.0:
+                continue
             checked_seq = f.seq
             if self._small_change(f, base):
                 continue  # a caret, a counter, the pointer: not a stale plan
