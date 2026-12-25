@@ -493,14 +493,15 @@ class FastPath:
         dict[str, str],
         tuple[tuple[re.Pattern[str], str], ...],
     ]:
-        lowers = [trigger.casefold() for trigger, _ in items]
-        can_combine = True
+        can_combine = all(trigger.isascii() for trigger, _ in items)
+        lowers = [trigger.lower() for trigger, _ in items] if can_combine else []
         word_lists: list[list[str]] = []
-        for low in lowers:
-            if not low or not (low[0].isalnum() or low[0] == "_") or not (low[-1].isalnum() or low[-1] == "_"):
-                can_combine = False
-                break
-            word_lists.append(re.findall(r"\w+", low))
+        if can_combine:
+            for low in lowers:
+                if not low or not (low[0].isalnum() or low[0] == "_") or not (low[-1].isalnum() or low[-1] == "_"):
+                    can_combine = False
+                    break
+                word_lists.append(re.findall(r"\w+", low))
 
         if can_combine and len(set(lowers)) != len(lowers):
             can_combine = False
@@ -531,12 +532,12 @@ class FastPath:
             combined = re.compile(rf"(?<!\w)(?:{alts})(?!\w)", re.I)
             # Ensure no replacement text can match or combine with neighboring words to complete another trigger.
             if any(
-                combined.search(meaning) or bool(trigger_words.intersection(re.findall(r"\w+", meaning.casefold())))
+                combined.search(meaning) or bool(trigger_words.intersection(re.findall(r"\w+", meaning.lower())))
                 for _, meaning in items
             ):
                 can_combine = False
             else:
-                lookup = {trigger.casefold(): meaning for trigger, meaning in items}
+                lookup = {trigger.lower(): meaning for trigger, meaning in items}
                 return (items, combined, lookup, ())
 
         compiled = tuple(
@@ -556,9 +557,8 @@ class FastPath:
         if combined is not None:
             def _replace(m: re.Match[str]) -> str:
                 matched = m.group(0)
-                val = lookup.get(matched.casefold())
-                if val is not None:
-                    return val
+                if matched.isascii():
+                    return lookup[matched.lower()]
                 for trigger, meaning in items:
                     if re.fullmatch(re.escape(trigger), matched, re.I):
                         return meaning
