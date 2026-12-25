@@ -457,3 +457,19 @@ def test_replan_watch_ignores_superseded_changed_frame_behind_heartbeat():
         return called
 
     assert not asyncio.run(go())
+
+
+def test_replan_watch_catches_frame_pushed_before_watcher_starts():
+    async def go() -> bool:
+        decider = FakeDecider({"risk": 0, "step_done": 0.9, "needs_replan": 0.9}, supports_images=True)
+        brain, *_ = make('done "ok"\n', decider=decider)
+        brain.task = "click button"
+        request_t = brain.clock.now()
+        # Frame arrives after request_t, before _replan_watch begins executing.
+        early = Frame(b"early", 1280, 831, request_t + 0.01, changed=True)
+        early.meta["changed_rect"] = [0, 0, 900, 600]
+        brain.ring.push(early)
+        await asyncio.wait_for(brain._replan_watch(request_t), timeout=1.0)
+        return brain.interrupted.is_set()
+
+    assert asyncio.run(go())

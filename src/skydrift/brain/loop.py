@@ -917,7 +917,7 @@ class Brain:
         right after our own action) triggers a `needs_replan` question."""
         checked_seq = 0
         base = self.ring.newest()  # what the planner was shown
-        seen_seq = base.seq if base is not None else 0
+        seen_seq = base.seq if (base is not None and base.t <= request_t) else 0
         while True:
             if await self.ring.wait_for(lambda frame: frame.seq > seen_seq, 60.0) is None:
                 continue
