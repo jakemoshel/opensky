@@ -113,13 +113,14 @@ class OpenAIRealtimeBackend:
 
     async def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
         url = self.url()
-        kw: dict[str, Any] = {
-            "additional_headers": {"Authorization": f"Bearer {self._key}"},
-            "max_size": 16 << 20,
-        }
-        if url.startswith("wss://"):
-            kw["ssl"] = _ssl_context()
-        self._cm = connect(url, **kw)
+        if not url.startswith("wss://"):
+            raise ProviderError("OpenAI Realtime endpoints require wss://")
+        self._cm = connect(
+            url,
+            additional_headers={"Authorization": f"Bearer {self._key}"},
+            max_size=16 << 20,
+            ssl=_ssl_context(),
+        )
         self._ws = await self._cm.__aenter__()
         await self._send(self.session_update(system, tools))
 

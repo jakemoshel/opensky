@@ -13,6 +13,7 @@ import pytest
 from skydrift.live import base as live_base
 from skydrift.live.base import resample_pcm16
 from skydrift.live.openai import OpenAIRealtimeBackend, _ssl_context
+from skydrift.providers.base import ProviderError
 from skydrift.types import Frame
 
 
@@ -84,7 +85,7 @@ def test_resample_10s_buffer():
     assert len(out) == len(pcm) // 2
 
 
-def test_openai_realtime_reuses_ssl_context_and_skips_for_ws():
+def test_openai_realtime_reuses_ssl_context():
     async def _run():
         _ssl_context.cache_clear()
         ws = AsyncMock()
@@ -101,14 +102,20 @@ def test_openai_realtime_reuses_ssl_context_and_skips_for_ws():
             b2 = OpenAIRealtimeBackend(api_key="k", base_url="https://api.openai.com/v1")
             await b1.connect("sys", [])
             await b2.connect("sys", [])
-            b_ws = OpenAIRealtimeBackend(api_key="k", base_url="ws://127.0.0.1:9999/v1")
-            await b_ws.connect("sys", [])
 
         assert seen_ssl[0][1] is not None
         assert seen_ssl[0][1] is seen_ssl[1][1]
-        assert seen_ssl[2][1] is None
 
     asyncio.run(_run())
+
+
+@pytest.mark.parametrize("base_url", ["ws://realtime.example/v1", "ws://127.0.0.1:9999/v1"])
+def test_openai_realtime_rejects_plaintext_before_connecting(base_url):
+    backend = OpenAIRealtimeBackend(api_key="k", base_url=base_url)
+    with patch("skydrift.live.openai.connect") as dial:
+        with pytest.raises(ProviderError, match="require wss://"):
+            asyncio.run(backend.connect("sys", []))
+        dial.assert_not_called()
 
 
 def test_frame_b64_cache_and_invalidation():
