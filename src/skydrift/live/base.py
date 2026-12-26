@@ -7,8 +7,22 @@ agent transcripts, agent audio, function calls, barge-in, usage). The
 """
 from __future__ import annotations
 
+import array
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Protocol, Sequence
+import warnings
+
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        import audioop as _audioop
+except ImportError:
+    _audioop = None
+
+try:
+    import numpy as _np
+except ImportError:
+    _np = None
 
 from ..types import Frame, ToolSpec
 
@@ -91,12 +105,58 @@ def resample_pcm16(pcm: bytes, src: int, dst: int) -> bytes:
     """Linear resample of mono PCM16LE. Cheap and good enough for speech."""
     if src == dst or not pcm:
         return pcm
-    import array
+    nbytes = len(pcm) // 2 * 2
+    if nbytes == 0:
+        return b""
+    aligned = pcm if nbytes == len(pcm) else pcm[:nbytes]
+    n = nbytes // 2
+    m = max(1, int(n * dst / src))
+
+    if src > dst and src % dst == 0:
+        a = array.array("h")
+        a.frombytes(aligned)
+        step = src // dst
+        out = a[::step]
+        if len(out) > m:
+            del out[m:]
+        return out.tobytes()
+
+    if _audioop is not None and n >= 2:
+        res, _ = _audioop.ratecv(aligned, 2, 1, src, dst, None)
+        res_len = len(res) // 2
+        if res_len == m:
+            return res
+        if res_len > m:
+            return res[: 2 * m]
+        if res_len > 0:
+            return res + res[-2:] * (m - res_len)
+
+    if _np is not None and n >= 2:
+        arr = _np.frombuffer(aligned, dtype="<i2")
+        xs = _np.arange(m, dtype=_np.float64) * (src / dst)
+        return _np.interp(xs, _np.arange(n, dtype=_np.float64), arr).astype("<i2").tobytes()
 
     a = array.array("h")
-    a.frombytes(pcm[: len(pcm) // 2 * 2])
-    n = len(a)
-    m = max(1, int(n * dst / src))
+    a.frombytes(aligned)
+    if 2 * dst == 3 * src and n >= 3:
+        out = array.array("h", bytes(2 * m))
+        pairs = (n - 1) // 2
+        if pairs > 0:
+            s0 = a[0 : 2 * pairs : 2]
+            s1 = a[1 : 2 * pairs : 2]
+            s2 = a[2 : 2 * pairs + 1 : 2]
+            out[0 : 3 * pairs : 3] = s0
+            out[1 : 3 * pairs : 3] = array.array("h", (int(x + (y - x) * (2.0 / 3.0)) for x, y in zip(s0, s1)))
+            out[2 : 3 * pairs : 3] = array.array("h", (int(y + (z - y) * (1.0 / 3.0)) for y, z in zip(s1, s2)))
+        for i in range(3 * pairs, m):
+            x = i * (2.0 / 3.0)
+            j = int(x)
+            f = x - j
+            x0 = a[j] if j < n else a[-1]
+            x1 = a[j + 1] if j + 1 < n else x0
+            out[i] = int(x0 + (x1 - x0) * f)
+        return out.tobytes()
+
     out = array.array("h", bytes(2 * m))
     ratio = src / dst
     for i in range(m):
