@@ -135,15 +135,23 @@ public enum CommandParser {
     static let stringVerbs: Set<String> = ["type", "say", "done", "note", "open_app"]
 
     static func unquote(_ text: String) -> String {
-        let s = text.trimmingCharacters(in: .whitespaces)
-        guard s.count >= 2, let f = s.first, f == s.last, f == "\"" || f == "'" else { return s }
-        let inner = Array(s.dropFirst().dropLast())
+        unquote(text[...])
+    }
+
+    static func unquote(_ text: Substring) -> String {
+        let s = trimSpaces(text)
+        let u = s.utf8
+        guard u.count >= 2, let f = u.first, f == u.last, f == 0x22 || f == 0x27 else { return String(s) }
+        let inner = s[u.index(after: u.startIndex)..<u.index(before: u.endIndex)]
+        if !inner.utf8.contains(0x5C) { return String(inner) } // fast path: no backslash escapes
+        let chars = Array(inner)
         var out = ""
+        out.reserveCapacity(chars.count)
         var i = 0
-        while i < inner.count {
-            let ch = inner[i]
-            if ch == "\\", i + 1 < inner.count {
-                let n = inner[i + 1]
+        while i < chars.count {
+            let ch = chars[i]
+            if ch == "\\", i + 1 < chars.count {
+                let n = chars[i + 1]
                 switch n {
                 case "n": out.append("\n")
                 case "t": out.append("\t")
@@ -159,63 +167,285 @@ public enum CommandParser {
         return out
     }
 
+    static func trimSpaces(_ s: Substring) -> Substring {
+        var start = s.startIndex
+        var end = s.endIndex
+        while start < end {
+            let b = s.utf8[start]
+            if b == 0x20 || b == 0x09 {
+                start = s.utf8.index(after: start)
+            } else if b >= 0x80 {
+                let ch = s[start]
+                if ch.isWhitespace && !ch.isNewline {
+                    start = s.index(after: start)
+                } else {
+                    break
+                }
+            } else {
+                break
+            }
+        }
+        while end > start {
+            let prev = s.index(before: end)
+            let b = s.utf8[prev]
+            if b == 0x20 || b == 0x09 {
+                end = prev
+            } else if b >= 0x80 {
+                let ch = s[prev]
+                if ch.isWhitespace && !ch.isNewline {
+                    end = prev
+                } else {
+                    break
+                }
+            } else {
+                break
+            }
+        }
+        return s[start..<end]
+    }
+
+    @inline(__always)
+    private static func isASCIIWord(_ b: UInt8) -> Bool {
+        (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+    }
+
+    @inline(__always)
+    private static func isASCIIDigit(_ b: UInt8) -> Bool {
+        b >= 48 && b <= 57
+    }
+
     static func clean(_ line: String) -> String {
-        var s = line
-        for (a, b) in [("“", "\""), ("”", "\""), ("„", "\""), ("‘", "'"), ("’", "'")] {
-            s = s.replacingOccurrences(of: a, with: b)
+        var base = line
+        if base.utf8.contains(where: { $0 >= 0x80 }) {
+            for (a, b) in [("“", "\""), ("”", "\""), ("„", "\""), ("‘", "'"), ("’", "'")] {
+                if base.contains(a) {
+                    base = base.replacingOccurrences(of: a, with: b)
+                }
+            }
         }
-        s = s.trimmingCharacters(in: .whitespaces)
+        var s = trimSpaces(base[...])
         // strip one prefix: bullets, "1." / "1)", or backticks
-        if let r = s.range(of: #"^(?:[-*•>]+\s*|\d+[.)]\s+|`+)"#, options: .regularExpression) {
-            s.removeSubrange(r)
+        if let first = s.first {
+            if first == "-" || first == "*" || first == "•" || first == ">" {
+                var i = s.startIndex
+                while i < s.endIndex {
+                    let ch = s[i]
+                    if ch == "-" || ch == "*" || ch == "•" || ch == ">" {
+                        i = s.index(after: i)
+                    } else {
+                        break
+                    }
+                }
+                while i < s.endIndex && s[i].isWhitespace { i = s.index(after: i) }
+                s = s[i...]
+            } else if first == "`" {
+                var i = s.startIndex
+                while i < s.endIndex && s[i] == "`" { i = s.index(after: i) }
+                s = s[i...]
+            } else if let b = s.utf8.first, isASCIIDigit(b) {
+                var i = s.startIndex
+                while i < s.endIndex && isASCIIDigit(s.utf8[i]) { i = s.utf8.index(after: i) }
+                if i < s.endIndex && (s.utf8[i] == 0x2E || s.utf8[i] == 0x29) { // '.' or ')'
+                    let afterPunct = s.utf8.index(after: i)
+                    if afterPunct < s.endIndex && s[afterPunct].isWhitespace {
+                        var j = afterPunct
+                        while j < s.endIndex && s[j].isWhitespace { j = s.index(after: j) }
+                        s = s[j...]
+                    }
+                }
+            }
         }
-        while s.hasSuffix("`") { s.removeLast() }
-        s = s.trimmingCharacters(in: .whitespaces)
+        while s.utf8.last == 0x60 { s = s[..<s.utf8.index(before: s.endIndex)] }
+        s = trimSpaces(s)
         // click(10, 20) -> click 10, 20
-        if let r = s.range(of: #"^([A-Za-z_]+)\((.*)\)\s*;?$"#, options: .regularExpression), r == s.startIndex..<s.endIndex,
-            let open = s.firstIndex(of: "("), let close = s.lastIndex(of: ")")
-        {
-            s = String(s[..<open]) + " " + String(s[s.index(after: open)..<close])
+        var wordEnd = s.startIndex
+        while wordEnd < s.endIndex && isASCIIWord(s.utf8[wordEnd]) {
+            wordEnd = s.utf8.index(after: wordEnd)
         }
-        return s
+        if wordEnd > s.startIndex && wordEnd < s.endIndex && s.utf8[wordEnd] == 0x28 { // '('
+            var end = s.endIndex
+            if end > wordEnd && s.utf8[s.utf8.index(before: end)] == 0x3B { // ';'
+                end = s.utf8.index(before: end)
+            }
+            while end > wordEnd && s[s.index(before: end)].isWhitespace {
+                end = s.index(before: end)
+            }
+            let open = wordEnd
+            let afterOpen = s.utf8.index(after: open)
+            if end > afterOpen, s.utf8[s.utf8.index(before: end)] == 0x29 { // ')'
+                let close = s.utf8.index(before: end)
+                let inner = s[afterOpen..<close]
+                if !inner.utf8.contains(0x0A) {
+                    return String(s[..<open]) + " " + String(inner)
+                }
+            }
+        }
+        return String(s)
     }
 
     static func isNumber(_ t: String) -> Bool {
-        t.range(of: #"^-?\d+(?:\.\d+)?$"#, options: .regularExpression) != nil
+        isNumber(t[...])
+    }
+
+    private static func isNumber(_ t: Substring) -> Bool {
+        let utf8 = t.utf8
+        var i = utf8.startIndex
+        let end = utf8.endIndex
+        guard i < end else { return false }
+        if utf8[i] == 0x2D { // '-'
+            i = utf8.index(after: i)
+            guard i < end else { return false }
+        }
+        let digitStart = i
+        while i < end && isASCIIDigit(utf8[i]) { i = utf8.index(after: i) }
+        guard i > digitStart else { return false }
+        if i < end {
+            guard utf8[i] == 0x2E else { return false } // '.'
+            i = utf8.index(after: i)
+            let fracStart = i
+            while i < end && isASCIIDigit(utf8[i]) { i = utf8.index(after: i) }
+            guard i > fracStart, i == end else { return false }
+        }
+        return true
+    }
+
+    private static func parseNumber(_ t: Substring) -> Int? {
+        let utf8 = t.utf8
+        var i = utf8.startIndex
+        let end = utf8.endIndex
+        guard i < end else { return nil }
+        var neg = false
+        if utf8[i] == 0x2D { // '-'
+            neg = true
+            i = utf8.index(after: i)
+            guard i < end else { return nil }
+        }
+        let digitStart = i
+        var intVal = 0
+        var digits = 0
+        while i < end && isASCIIDigit(utf8[i]) {
+            if digits < 9 {
+                intVal = intVal * 10 + Int(utf8[i] - 48)
+            }
+            digits += 1
+            i = utf8.index(after: i)
+        }
+        guard i > digitStart else { return nil }
+        if i == end && digits <= 9 {
+            return neg ? -intVal : intVal
+        }
+        if i < end {
+            guard utf8[i] == 0x2E else { return nil } // '.'
+            i = utf8.index(after: i)
+            let fracStart = i
+            while i < end && isASCIIDigit(utf8[i]) { i = utf8.index(after: i) }
+            guard i > fracStart, i == end else { return nil }
+        }
+        guard let d = Double(t), d >= Double(Int32.min), d <= Double(Int32.max) else { return nil }
+        return Int(d.rounded(.toNearestOrEven))
+    }
+
+    @inline(__always)
+    private static func asciiLowercased(_ s: Substring) -> String {
+        let u = s.utf8
+        if !u.contains(where: { $0 >= 65 && $0 <= 90 }) { return String(s) }
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(u.count)
+        for b in u { bytes.append((b >= 65 && b <= 90) ? b + 32 : b) }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     static func nums(_ tokens: [String], _ n: Int) -> [Int]? {
         guard tokens.count >= n else { return nil }
         var out: [Int] = []
-        for t in tokens.prefix(n) {
-            guard isNumber(t), let d = Double(t),
-                  d >= Double(Int32.min), d <= Double(Int32.max) else { return nil }
-            out.append(Int(d.rounded(.toNearestOrEven)))
+        out.reserveCapacity(n)
+        for idx in 0..<n {
+            guard let v = parseNumber(tokens[idx][...]) else { return nil }
+            out.append(v)
+        }
+        return out
+    }
+
+    private static func numsSub(_ tokens: [Substring], _ n: Int) -> [Int]? {
+        guard tokens.count >= n else { return nil }
+        var out: [Int] = []
+        out.reserveCapacity(n)
+        for idx in 0..<n {
+            guard let v = parseNumber(tokens[idx]) else { return nil }
+            out.append(v)
         }
         return out
     }
 
     /// "10 20 some text" -> ([10, 20], "some text") for `n` = 2.
     static func numsThenText(_ rest: String, _ n: Int) -> (nums: [Int], text: String)? {
-        let pattern = #"^(?:-?\d+(?:\.\d+)?(?:[\s,]+|$)){\#(n)}"#
-        guard let r = rest.range(of: pattern, options: .regularExpression) else { return nil }
-        let tokens = rest[r].split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init)
-        guard let v = nums(tokens, n) else { return nil }
-        return (v, unquote(String(rest[r.upperBound...])))
+        numsThenText(rest[...], n)
+    }
+
+    private static func numsThenText(_ rest: Substring, _ n: Int) -> (nums: [Int], text: String)? {
+        var out: [Int] = []
+        out.reserveCapacity(n)
+        let utf8 = rest.utf8
+        var i = rest.startIndex
+        let end = rest.endIndex
+        for _ in 0..<n {
+            guard i < end else { return nil }
+            let start = i
+            if utf8[i] == 0x2D {
+                i = utf8.index(after: i)
+                guard i < end else { return nil }
+            }
+            let dStart = i
+            while i < end && isASCIIDigit(utf8[i]) { i = utf8.index(after: i) }
+            guard i > dStart else { return nil }
+            if i < end && utf8[i] == 0x2E {
+                i = utf8.index(after: i)
+                let fStart = i
+                while i < end && isASCIIDigit(utf8[i]) { i = utf8.index(after: i) }
+                guard i > fStart else { return nil }
+            }
+            let tokenEnd = i
+            if i < end {
+                let b = utf8[i]
+                if b != 0x2C && b != 0x20 && b != 0x09 && !(b >= 0x80 && rest[i].isWhitespace) {
+                    return nil
+                }
+            }
+            guard let val = parseNumber(rest[start..<tokenEnd]) else { return nil }
+            out.append(val)
+            while i < end {
+                let b = utf8[i]
+                if b == 0x2C || b == 0x20 || b == 0x09 {
+                    i = utf8.index(after: i)
+                } else if b >= 0x80 && rest[i].isWhitespace {
+                    i = rest.index(after: i)
+                } else {
+                    break
+                }
+            }
+        }
+        return (out, unquote(rest[i...]))
     }
 
     /// Parse one line. nil for blank lines, comments and prose.
     public static func parse(_ line: String, width: Int? = nil, height: Int? = nil, index: Int = 0) -> ParsedLine? {
         let s = clean(line)
         if s.isEmpty || s.hasPrefix("#") || s.hasPrefix("//") { return nil }
-        guard let vr = s.range(of: #"^[A-Za-z_]+"#, options: .regularExpression) else { return nil }
-        let verbWord = String(s[vr])
-        let rest = String(s[vr.upperBound...]).trimmingCharacters(in: .whitespaces)
+        var verbEnd = s.startIndex
+        while verbEnd < s.endIndex && isASCIIWord(s.utf8[verbEnd]) {
+            verbEnd = s.utf8.index(after: verbEnd)
+        }
+        guard verbEnd > s.startIndex else { return nil }
+        let verbWord = s[..<verbEnd]
         // \b after verb: next char must not be a word char
-        if let next = s[vr.upperBound...].first, next.isNumber { return nil }
-        let verbRaw = verbWord.lowercased()
+        if verbEnd < s.endIndex {
+            let nb = s.utf8[verbEnd]
+            if isASCIIDigit(nb) || (nb >= 0x80 && s[verbEnd].isNumber) { return nil }
+        }
+        let verbRaw = asciiLowercased(verbWord)
         let verb = verbAliases[verbRaw] ?? verbRaw
         guard verbs.contains(verb) else { return nil }
+        let restSub = trimSpaces(s[verbEnd...])
 
         func ok(_ c: Command) -> ParsedLine { ParsedLine(raw: s, index: index, result: .command(c)) }
         func bad(_ r: String) -> ParsedLine { ParsedLine(raw: s, index: index, result: .rejected(r)) }
@@ -225,10 +455,11 @@ public enum CommandParser {
         }
 
         if stringVerbs.contains(verb) {
-            var r = rest
-            let quoted = r.count >= 2 && (r.first == "\"" || r.first == "'") && r.last == r.first
-            if !quoted, verbWord.first?.isUppercase == true { return nil }
-            if r.hasPrefix(":") { r = String(r.dropFirst()).trimmingCharacters(in: .whitespaces) }
+            var r = restSub
+            let ru = r.utf8
+            let quoted = ru.count >= 2 && (ru.first == 0x22 || ru.first == 0x27) && ru.last == ru.first
+            if !quoted, let fb = verbWord.utf8.first, fb >= 65 && fb <= 90 { return nil }
+            if ru.first == 0x3A { r = trimSpaces(r[ru.index(after: ru.startIndex)...]) }
             let text = unquote(r)
             switch verb {
             case "type":
@@ -238,30 +469,52 @@ public enum CommandParser {
             case "say": return ok(.say(text: text))
             case "done": return ok(.done(text: text))
             case "open_app":
-                let name = text.trimmingCharacters(in: .whitespaces)
+                let name = String(trimSpaces(text[...]))
                 return AppName.isSafe(name) ? ok(.openApp(name: name)) : bad("open_app needs an app name, not a path or URL")
             default: return ok(.note(text: text))
             }
         }
 
-        let tokens = rest.split(whereSeparator: { $0 == " " || $0 == "," || $0 == "\t" }).map(String.init)
-        let firstIsNum = tokens.first.map { $0.range(of: #"^-?\d"#, options: .regularExpression) != nil } ?? false
+        // Fast substring tokenizer on ASCII space / comma / tab.
+        var tokens: [Substring] = []
+        tokens.reserveCapacity(6)
+        do {
+            let ru = restSub.utf8
+            var i = ru.startIndex
+            let end = ru.endIndex
+            while i < end {
+                while i < end && (ru[i] == 0x20 || ru[i] == 0x2C || ru[i] == 0x09) { i = ru.index(after: i) }
+                guard i < end else { break }
+                let start = i
+                while i < end && ru[i] != 0x20 && ru[i] != 0x2C && ru[i] != 0x09 { i = ru.index(after: i) }
+                tokens.append(restSub[start..<i])
+            }
+        }
+        let firstIsNum: Bool = {
+            guard let first = tokens.first else { return false }
+            let u = first.utf8
+            guard let b0 = u.first else { return false }
+            if isASCIIDigit(b0) { return true }
+            if b0 == 0x2D, u.count >= 2 { return isASCIIDigit(u[u.index(after: u.startIndex)]) }
+            return false
+        }()
 
         switch verb {
         case "move", "double":
-            guard let xy = nums(tokens, 2) else { return firstIsNum ? bad("\(verb) needs X Y") : nil }
+            guard let xy = numsSub(tokens, 2) else { return firstIsNum ? bad("\(verb) needs X Y") : nil }
             if !inBounds(xy[0], xy[1]) { return bad("point \(xy[0]),\(xy[1]) outside screenshot") }
             return ok(verb == "move" ? .move(x: xy[0], y: xy[1]) : .double(x: xy[0], y: xy[1]))
         case "click":
-            guard let xy = nums(tokens, 2) else { return firstIsNum ? bad("click needs X Y") : nil }
+            guard let xy = numsSub(tokens, 2) else { return firstIsNum ? bad("click needs X Y") : nil }
             if !inBounds(xy[0], xy[1]) { return bad("point \(xy[0]),\(xy[1]) outside screenshot") }
             var button: MouseButton = (verbRaw == "rightclick" || verbRaw == "right_click") ? .right : .left
             var count = 1
             for t in tokens.dropFirst(2) {
-                let tl = t.lowercased()
+                let tl = asciiLowercased(t)
                 if let b = MouseButton(rawValue: tl) {
                     button = b
-                } else if tl.range(of: #"^x\d+$"#, options: .regularExpression) != nil, let n = Int(tl.dropFirst()) {
+                } else if tl.utf8.count >= 2, tl.utf8.first == 0x78,
+                          tl.utf8.dropFirst().allSatisfy(isASCIIDigit), let n = Int(tl.dropFirst()) {
                     count = n
                 } else {
                     return bad("unknown click option '\(t)'")
@@ -270,46 +523,46 @@ public enum CommandParser {
             if !(1...3).contains(count) { return bad("click count must be 1-3") }
             return ok(.click(x: xy[0], y: xy[1], button: button, count: count))
         case "drag":
-            guard let v = nums(tokens, 4) else { return bad("drag needs X1 Y1 X2 Y2") }
+            guard let v = numsSub(tokens, 4) else { return bad("drag needs X1 Y1 X2 Y2") }
             if !(inBounds(v[0], v[1]) && inBounds(v[2], v[3])) { return bad("drag point outside screenshot") }
             return ok(.drag(x1: v[0], y1: v[1], x2: v[2], y2: v[3]))
         case "scroll":
-            guard let v = nums(tokens, 4) else { return bad("scroll needs X Y DX DY") }
+            guard let v = numsSub(tokens, 4) else { return bad("scroll needs X Y DX DY") }
             if !inBounds(v[0], v[1]) { return bad("scroll point outside screenshot") }
             return ok(.scroll(x: v[0], y: v[1], dx: v[2], dy: v[3]))
         case "inspect":
-            guard let v = nums(tokens, 4) else { return bad("inspect needs X Y W H") }
+            guard let v = numsSub(tokens, 4) else { return bad("inspect needs X Y W H") }
             if v[2] <= 0 || v[3] <= 0 { return bad("inspect needs positive W H") }
             return ok(.inspect(x: v[0], y: v[1], w: v[2], h: v[3]))
         case "copy_region":
-            guard let v = nums(tokens, 4) else { return bad("copy_region needs X Y W H") }
+            guard let v = numsSub(tokens, 4) else { return bad("copy_region needs X Y W H") }
             if v[2] <= 0 || v[3] <= 0 { return bad("copy_region needs positive W H") }
             if !inBounds(v[0], v[1]) { return bad("copy_region point outside screenshot") }
             return ok(.copyRegion(x: v[0], y: v[1], w: v[2], h: v[3]))
         case "circle":
-            guard tokens.count == 4, let v = nums(tokens, 4) else { return firstIsNum ? bad("circle needs X Y W H") : nil }
+            guard tokens.count == 4, let v = numsSub(tokens, 4) else { return firstIsNum ? bad("circle needs X Y W H") : nil }
             if v[2] <= 0 || v[3] <= 0 { return bad("circle needs positive W H") }
             if !inBounds(v[0], v[1]) { return bad("circle point outside screenshot") }
             return ok(.circle(x: v[0], y: v[1], w: v[2], h: v[3]))
         case "box":
-            guard let (v, text) = numsThenText(rest, 4) else { return firstIsNum ? bad("box needs X Y W H") : nil }
+            guard let (v, text) = numsThenText(restSub, 4) else { return firstIsNum ? bad("box needs X Y W H") : nil }
             if v[2] <= 0 || v[3] <= 0 { return bad("box needs positive W H") }
             if !inBounds(v[0], v[1]) { return bad("box point outside screenshot") }
             if text.count > maxCaptionChars { return bad("box caption longer than \(maxCaptionChars) chars") }
             return ok(.box(x: v[0], y: v[1], w: v[2], h: v[3], text: text.isEmpty ? nil : text))
         case "label":
-            guard let (v, text) = numsThenText(rest, 2) else { return firstIsNum ? bad("label needs X Y \"text\"") : nil }
+            guard let (v, text) = numsThenText(restSub, 2) else { return firstIsNum ? bad("label needs X Y \"text\"") : nil }
             if text.isEmpty { return bad("label needs text") }
             if !inBounds(v[0], v[1]) { return bad("label point outside screenshot") }
             if text.count > maxCaptionChars { return bad("label text longer than \(maxCaptionChars) chars") }
             return ok(.label(x: v[0], y: v[1], text: text))
         case "tile":
-            guard tokens.count == 1, let layout = TileLayout(rawValue: tokens[0].lowercased()) else {
+            guard tokens.count == 1, let layout = TileLayout(rawValue: asciiLowercased(tokens[0])) else {
                 return verbWord.first?.isUppercase == true ? nil : bad("tile needs left|right|max|main")
             }
             return ok(.tile(layout: layout.rawValue))
         case "open_url":
-            guard let (rawURL, rawApp) = parseOpenURLArgs(rest) else {
+            guard let (rawURL, rawApp) = parseOpenURLArgs(String(restSub)) else {
                 return verbWord.first?.isUppercase == true ? nil : bad("bad_url")
             }
             guard SafeURL.validate(rawURL) != nil else { return bad("bad_url") }
@@ -320,27 +573,29 @@ public enum CommandParser {
             return ok(.openURL(url: rawURL, app: nil))
         case "press":
             guard let first = tokens.first else { return bad("press needs KEY[+KEY]") }
-            let combo = rest.contains("+") ? Keys.parseCombo(rest.replacingOccurrences(of: " ", with: "")) : Keys.parseCombo(first)
-            guard let keys = combo else { return bad("unknown key in '\(rest)'") }
+            let restStr = String(restSub)
+            let combo = restSub.utf8.contains(0x2B) ? Keys.parseCombo(restStr.replacingOccurrences(of: " ", with: "")) : Keys.parseCombo(String(first))
+            guard let keys = combo else { return bad("unknown key in '\(restStr)'") }
             return ok(.press(keys: keys))
         case "hold", "release":
             guard let first = tokens.first else { return bad("\(verb) needs KEY") }
-            if first.lowercased() == "mouse" {
+            let firstLower = asciiLowercased(first)
+            if firstLower == "mouse" {
                 if verb == "release" { return ok(.releaseMouse) }
-                let b = tokens.count > 1 ? tokens[1].lowercased() : "left"
+                let b = tokens.count > 1 ? asciiLowercased(tokens[1]) : "left"
                 guard let button = MouseButton(rawValue: b) else { return bad("unknown mouse button '\(tokens[1])'") }
                 return ok(.holdMouse(button: button))
             }
-            if verb == "release", first.lowercased() == "all" { return ok(.release(key: "all")) }
-            guard let key = Keys.normalize(first) else { return bad("unknown key '\(first)'") }
+            if verb == "release", firstLower == "all" { return ok(.release(key: "all")) }
+            guard let key = Keys.normalize(String(first)) else { return bad("unknown key '\(first)'") }
             return ok(verb == "hold" ? .hold(key: key) : .release(key: key))
         case "wait":
-            guard let v = nums(tokens, 1) else { return bad("wait needs MS") }
+            guard let v = numsSub(tokens, 1) else { return bad("wait needs MS") }
             if !(0...maxWaitMs).contains(v[0]) { return bad("wait must be 0-\(maxWaitMs) ms") }
             return ok(.wait(ms: v[0]))
         case "task":
-            let parts = rest.split(separator: " ", maxSplits: 1).map(String.init)
-            let sub = parts.first?.lowercased() ?? ""
+            let parts = restSub.split(separator: " ", maxSplits: 1)
+            let sub = parts.first.map(asciiLowercased) ?? ""
             let tail = parts.count > 1 ? parts[1] : ""
             switch sub {
             case "add":
@@ -348,7 +603,7 @@ public enum CommandParser {
                 if text.isEmpty { return bad("task add needs text") }
                 return ok(.taskAdd(text: text))
             case "activate", "done":
-                let tid = tail.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                let tid = trimSpaces(tail).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
                 guard let id = Int(tid), id >= 0 else { return bad("task \(sub) needs a numeric ID") }
                 return ok(sub == "activate" ? .taskActivate(id: id) : .taskDone(id: id))
             default:
@@ -526,8 +781,9 @@ public enum BrowserApps {
         guard !lower.isEmpty else { return false }
         if normalizedNames.contains(lower) { return true }
         // Strip parenthesized channel suffix like "Dia (Beta)".
-        if let r = lower.range(of: #"\s*\([^)]+\)$"#, options: .regularExpression) {
-            lower = String(lower[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
+        let stripped = AppName.baseName(lower)
+        if stripped != lower {
+            lower = stripped
             if normalizedNames.contains(lower) { return true }
         }
         for suffix in channelSuffixes where lower.hasSuffix(suffix) {
@@ -567,10 +823,73 @@ public enum AppName {
         return parts.dropLast().joined(separator: " ")
     }
 
-    private static func baseName(_ name: String) -> String {
-        guard let r = name.range(of: #"\s*\([^)]+\)$"#, options: .regularExpression) else { return name }
-        let stem = String(name[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
-        return stem.isEmpty ? name : stem
+    static func baseName(_ name: String) -> String {
+        let utf8 = name.utf8
+        guard utf8.last == 0x29 else { return name } // ')'
+        var i = utf8.index(before: utf8.endIndex)
+        let closeIdx = i
+        var openIdx: String.Index?
+        while i > utf8.startIndex {
+            i = utf8.index(before: i)
+            let b = utf8[i]
+            if b == 0x29 { return name } // nested ')'
+            if b == 0x28 { // '('
+                openIdx = i
+                break
+            }
+        }
+        guard let open = openIdx, utf8.index(after: open) < closeIdx else { return name }
+        var stemEnd = open
+        while stemEnd > name.startIndex {
+            let prev = name.index(before: stemEnd)
+            let b = utf8[prev]
+            if b == 0x20 || b == 0x09 || (b >= 0x80 && name[prev].isWhitespace) {
+                stemEnd = prev
+            } else {
+                break
+            }
+        }
+        guard stemEnd > name.startIndex else { return name }
+        return String(name[..<stemEnd])
+    }
+
+    private static func caseInsensitiveEqual(_ a: String, _ b: String) -> Bool {
+        let au = a.utf8
+        let bu = b.utf8
+        var ai = au.startIndex
+        var bi = bu.startIndex
+        let aEnd = au.endIndex
+        let bEnd = bu.endIndex
+        while ai < aEnd && bi < bEnd {
+            let ab = au[ai]
+            let bb = bu[bi]
+            if ab >= 0x80 || bb >= 0x80 {
+                return a.compare(b, options: .caseInsensitive) == .orderedSame
+            }
+            let al = (ab >= 65 && ab <= 90) ? ab + 32 : ab
+            let bl = (bb >= 65 && bb <= 90) ? bb + 32 : bb
+            if al != bl { return false }
+            ai = au.index(after: ai)
+            bi = bu.index(after: bi)
+        }
+        return ai == aEnd && bi == bEnd
+    }
+
+    private static func letters(_ n: String) -> String {
+        let utf8 = n.utf8
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(utf8.count)
+        for b in utf8 {
+            if b >= 0x80 {
+                return String(String.UnicodeScalarView(n.lowercased().unicodeScalars.filter(CharacterSet.alphanumerics.contains)))
+            }
+            if b >= 65 && b <= 90 {
+                bytes.append(b + 32)
+            } else if (b >= 97 && b <= 122) || (b >= 48 && b <= 57) {
+                bytes.append(b)
+            }
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     /// The one installed app called exactly `name` (ignoring case), else the
@@ -584,25 +903,47 @@ public enum AppName {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
 
+        var cachedLetters: [(name: String, full: String, base: String)]?
+
         func exactly(_ n: String) -> String? {
-            installed.first { $0.compare(n, options: .caseInsensitive) == .orderedSame }
+            installed.first { caseInsensitiveEqual($0, n) }
         }
         func byBaseName(_ n: String) -> String? {
-            let found = Set(installed.filter { baseName($0).compare(n, options: .caseInsensitive) == .orderedSame })
-            return found.count == 1 ? found.first : nil
-        }
-        func letters(_ n: String) -> String {
-            String(String.UnicodeScalarView(n.lowercased().unicodeScalars.filter(CharacterSet.alphanumerics.contains)))
+            var match: String?
+            for app in installed {
+                let candidate = app.utf8.last == 0x29 ? baseName(app) : app
+                if caseInsensitiveEqual(candidate, n) {
+                    if let prev = match, prev != app { return nil }
+                    match = app
+                }
+            }
+            return match
         }
         func spelled(_ n: String) -> String? {
             let key = letters(n)
             guard !key.isEmpty else { return nil }
-            let found = Set(installed.filter {
-                let full = letters($0)
-                let base = letters(baseName($0))
-                return (!full.isEmpty && full == key) || (!base.isEmpty && base == key)
-            })
-            return found.count == 1 ? found.first : nil
+            let entries: [(name: String, full: String, base: String)]
+            if let existing = cachedLetters {
+                entries = existing
+            } else {
+                var built: [(String, String, String)] = []
+                built.reserveCapacity(installed.count)
+                for app in installed {
+                    let full = letters(app)
+                    let base = app.utf8.last == 0x29 ? letters(baseName(app)) : full
+                    built.append((app, full, base))
+                }
+                cachedLetters = built
+                entries = built
+            }
+            var match: String?
+            for entry in entries {
+                if (!entry.full.isEmpty && entry.full == key) || (!entry.base.isEmpty && entry.base == key) {
+                    if let prev = match, prev != entry.name { return nil }
+                    match = entry.name
+                }
+            }
+            return match
         }
         func resolve(_ candidate: String) -> String? {
             if let hit = exactly(candidate) { return hit }
@@ -639,12 +980,22 @@ public struct LineParser {
     }
 
     public mutating func feed(_ chunk: String) -> [ParsedLine] {
+        guard !chunk.isEmpty else { return [] }
         buffer += chunk
         var out: [ParsedLine] = []
-        while let nl = buffer.firstIndex(of: "\n") {
-            let line = String(buffer[..<nl])
-            buffer = String(buffer[buffer.index(after: nl)...])
+        var cursor = buffer.startIndex
+        let utf8 = buffer.utf8
+        while let nl = utf8[cursor...].firstIndex(of: 0x0A) {
+            let line = String(buffer[cursor..<nl])
+            cursor = utf8.index(after: nl)
             out += handle(line)
+        }
+        if cursor != buffer.startIndex {
+            if cursor == buffer.endIndex {
+                buffer.removeAll(keepingCapacity: true)
+            } else {
+                buffer = String(buffer[cursor...])
+            }
         }
         return out
     }
@@ -657,16 +1008,18 @@ public struct LineParser {
 
     mutating func handle(_ rawLine: String) -> [ParsedLine] {
         var line = rawLine
-        let stripped = line.trimmingCharacters(in: .whitespaces)
-        if stripped.hasPrefix("```") {
+        let strippedSub = CommandParser.trimSpaces(line[...])
+        if strippedSub.hasPrefix("```") {
             inFence.toggle()
-            let rest = String(stripped.drop(while: { $0 == "`" })).trimmingCharacters(in: .whitespaces)
-            let isTag = rest.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil
+            let rest = CommandParser.trimSpaces(strippedSub.drop(while: { $0 == "`" }))
+            let isTag = !rest.isEmpty && rest.utf8.allSatisfy { b in
+                (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 45
+            }
             if rest.isEmpty || (isTag && !CommandParser.verbs.contains(rest.lowercased())) { return [] }
-            line = rest
+            line = String(rest)
         }
         guard let p = CommandParser.parse(line, width: width, height: height, index: count) else {
-            if !stripped.isEmpty { prose.append(stripped) }
+            if !strippedSub.isEmpty { prose.append(String(strippedSub)) }
             return []
         }
         count += 1

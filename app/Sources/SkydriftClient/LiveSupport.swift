@@ -72,16 +72,18 @@ public enum AXSearch {
     }
 
     /// Chrome and Electron build their accessibility tree only once a client
-    /// asks for it. Done once per process instance.
-    static func wakeAccessibility(pid: pid_t) {
-        guard let id = ProcessIdentity.of(pid) else { return }
+    /// asks for it. Done once per process instance. Returns `false` when the
+    /// app timed out (`.cannotComplete`), so callers can skip further AX IPCs.
+    @discardableResult
+    static func wakeAccessibility(pid: pid_t) -> Bool {
+        guard let id = ProcessIdentity.of(pid) else { return true }
         wakeLock.lock()
         let known = woken.contains(id)
         wakeLock.unlock()
-        guard !known else { return }
+        guard !known else { return true }
         // An app that did not answer in time is asked again next time.
         let app = AXNode.application(pid: pid)
-        guard app.set("AXManualAccessibility", kCFBooleanTrue) != .cannotComplete else { return }
+        guard app.set("AXManualAccessibility", kCFBooleanTrue) != .cannotComplete else { return false }
         // Without this one Dia reads its pages out, but gives every word the size zero,
         // so nothing can be highlighted. It answers with an error and does it anyway.
         if BrowserApps.isBrowser(NSRunningApplication(processIdentifier: pid)?.localizedName ?? "") {
@@ -91,6 +93,7 @@ public enum AXSearch {
         woken.append(id)
         if woken.count > 64 { woken.removeFirst() }
         wakeLock.unlock()
+        return true
     }
     private static let wakeLock = NSLock()
     nonisolated(unsafe) private static var woken: [ProcessIdentity] = []

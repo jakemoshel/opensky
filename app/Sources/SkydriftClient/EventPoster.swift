@@ -13,6 +13,11 @@ public enum PostTarget: Hashable, Sendable {
 
 public protocol EventPoster: AnyObject {
     func post(_ e: OSEvent, to target: PostTarget) throws
+    func withWindowCache<T>(_ body: () throws -> T) rethrows -> T
+}
+
+public extension EventPoster {
+    func withWindowCache<T>(_ body: () throws -> T) rethrows -> T { try body() }
 }
 
 public enum PostError: Error, CustomStringConvertible, Equatable {
@@ -44,6 +49,12 @@ public final class CGEventPoster: EventPoster {
     let source: CGEventSource?
     /// Last position we sent to each target, used for button events without coordinates.
     var lastPoint: [PostTarget: CGPoint] = [:]
+    /// Injectable window list provider for deterministic testing.
+    var windowListProvider: () -> [[String: Any]]? = {
+        CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+    }
+    /// Active per-batch cache of normal on-screen windows keyed by pid.
+    private var batchWindowCache: [pid_t: [(id: CGWindowID, bounds: CGRect)]]?
 
     public init() {
         source = CGEventSource(stateID: .privateState)
@@ -52,28 +63,55 @@ public final class CGEventPoster: EventPoster {
         source?.localEventsSuppressionInterval = 0
     }
 
+    public func withWindowCache<T>(_ body: () throws -> T) rethrows -> T {
+        let alreadyActive = batchWindowCache != nil
+        if !alreadyActive { batchWindowCache = [:] }
+        defer { if !alreadyActive { batchWindowCache = nil } }
+        return try body()
+    }
+
     public static var canPost: Bool { CGPreflightPostEventAccess() }
 
     /// kCGMouseEventWindowUnderMousePointer(ThatCanHandleThisEvent).
     static let windowUnderPointer = CGEventField(rawValue: 91)!
     static let windowThatCanHandle = CGEventField(rawValue: 92)!
 
+    private static func windows(for pid: pid_t, in info: [[String: Any]]) -> [(id: CGWindowID, bounds: CGRect)] {
+        var result: [(id: CGWindowID, bounds: CGRect)] = []
+        for w in info {
+            guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid, (w[kCGWindowLayer as String] as? Int) == 0,
+                  let id = w[kCGWindowNumber as String] as? CGWindowID,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat]
+            else { continue }
+            let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+            result.append((id, r))
+        }
+        return result
+    }
+
+    private static func pickWindowID(from windows: [(id: CGWindowID, bounds: CGRect)], at p: CGPoint) -> CGWindowID? {
+        for w in windows where w.bounds.contains(p) { return w.id }
+        return windows.first?.id
+    }
+
     /// The target app's on-screen window under `p`, else its frontmost normal window.
     public static func windowID(pid: pid_t, at p: CGPoint) -> CGWindowID? {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return nil
         }
-        var fallback: CGWindowID?
-        for w in info {
-            guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid, (w[kCGWindowLayer as String] as? Int) == 0,
-                let id = w[kCGWindowNumber as String] as? CGWindowID,
-                let b = w[kCGWindowBounds as String] as? [String: CGFloat]
-            else { continue }
-            let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
-            if r.contains(p) { return id }
-            if fallback == nil { fallback = id }
+        return pickWindowID(from: windows(for: pid, in: info), at: p)
+    }
+
+    func cachedWindowID(pid: pid_t, at p: CGPoint) -> CGWindowID? {
+        if let cached = batchWindowCache?[pid] {
+            return Self.pickWindowID(from: cached, at: p)
         }
-        return fallback
+        guard let info = windowListProvider() else { return nil }
+        let list = Self.windows(for: pid, in: info)
+        if batchWindowCache != nil {
+            batchWindowCache?[pid] = list
+        }
+        return Self.pickWindowID(from: list, at: p)
     }
 
     func tag(_ ev: CGEvent, flags: UInt64) {
@@ -123,7 +161,7 @@ public final class CGEventPoster: EventPoster {
             if e.kind == .mouseDown || e.kind == .mouseUp {
                 ev.setIntegerValueField(.mouseEventClickState, value: Int64(e.clickState))
             }
-            if case .process(let pid) = target, let wid = Self.windowID(pid: pid, at: point) {
+            if case .process(let pid) = target, let wid = cachedWindowID(pid: pid, at: point) {
                 // Events posted to a process skip the window server's hit test;
                 // without a window number AppKit cannot route the click.
                 ev.setIntegerValueField(Self.windowUnderPointer, value: Int64(wid))

@@ -387,34 +387,36 @@ public final class Executor {
     /// Runs on the exec queue and takes `stateLock`, which main takes too: never call `DispatchQueue.main.sync` under that lock.
     func postAll(_ evs: [OSEvent], to target: PostTarget, requiredForegroundPID: pid_t? = nil) throws {
         do {
-            for e in evs {
-                // Observe outside the executor lock, including after any
-                // pacing delay, before posting subsequent protected input.
-                if let requiredForegroundPID {
-                    guard foregroundPID() == requiredForegroundPID else { throw PostError.foregroundChanged }
-                    if e.kind == .scroll {
-                        guard let x = e.x, let y = e.y,
-                              windowOwner(CGPoint(x: x, y: y)) == requiredForegroundPID
-                        else { throw PostError.foregroundChanged }
+            try poster.withWindowCache {
+                for e in evs {
+                    // Observe outside the executor lock, including after any
+                    // pacing delay, before posting subsequent protected input.
+                    if let requiredForegroundPID {
+                        guard foregroundPID() == requiredForegroundPID else { throw PostError.foregroundChanged }
+                        if e.kind == .scroll {
+                            guard let x = e.x, let y = e.y,
+                                  windowOwner(CGPoint(x: x, y: y)) == requiredForegroundPID
+                            else { throw PostError.foregroundChanged }
+                        }
                     }
-                }
-                if e.kind == .sleep {
-                    if cancelled { throw PostError.cancelled }
-                    try poster.post(e, to: target)
-                    continue
-                }
-                try stateLock.withLock {
-                    if cancelled { throw PostError.cancelled }
-                    try poster.post(e, to: target)
-                    postedCount += 1
-                    // Track only events actually posted, including partial chords and drags.
-                    switch e.kind {
-                    case .keyDown:
-                        if let key = e.key, !heldState.keys.contains(key) { heldState.keys.append(key) }
-                    case .keyUp: heldState.keys.removeAll { $0 == e.key }
-                    case .mouseDown: heldState.button = e.button
-                    case .mouseUp: heldState.button = nil
-                    default: break
+                    if e.kind == .sleep {
+                        if cancelled { throw PostError.cancelled }
+                        try poster.post(e, to: target)
+                        continue
+                    }
+                    try stateLock.withLock {
+                        if cancelled { throw PostError.cancelled }
+                        try poster.post(e, to: target)
+                        postedCount += 1
+                        // Track only events actually posted, including partial chords and drags.
+                        switch e.kind {
+                        case .keyDown:
+                            if let key = e.key, !heldState.keys.contains(key) { heldState.keys.append(key) }
+                        case .keyUp: heldState.keys.removeAll { $0 == e.key }
+                        case .mouseDown: heldState.button = e.button
+                        case .mouseUp: heldState.button = nil
+                        default: break
+                        }
                     }
                 }
             }
@@ -451,21 +453,25 @@ public final class Executor {
             return false
         }
         if changed { return fail("target_changed") }
-        AXSearch.wakeAccessibility(pid: pid)
+        var axTimedOut = !AXSearch.wakeAccessibility(pid: pid)
         let app = AXNode.application(pid: pid)
 
-        // AX first.
-        switch preferAX ? cmd : .wait(ms: 0) {
-        case .click(_, _, let button, let count) where button == .left && count == 1:
-            if let p = cursor, let hit = app.elementOrDeepest(at: p) {
-                if let out = axClick(hit, planned: planned, cursor: p) { return out }
+        // AX first (skip immediately if wakeAccessibility already timed out).
+        if !axTimedOut {
+            switch preferAX ? cmd : .wait(ms: 0) {
+            case .click(_, _, let button, let count) where button == .left && count == 1:
+                if let p = cursor {
+                    let (hit, timedOut) = app.elementOrDeepestWithTimeout(at: p)
+                    if timedOut { axTimedOut = true }
+                    if let hit, let out = axClick(hit, planned: planned, cursor: p) { return out }
+                }
+            case .type(let text):
+                if let out = axType(text, app: app, planned: planned) { return out }
+            case .press(let keys) where keys.count == 1:
+                if let out = axPress(keys[0], app: app, planned: planned) { return out }
+            default:
+                break
             }
-        case .type(let text):
-            if let out = axType(text, app: app, planned: planned) { return out }
-        case .press(let keys) where keys.count == 1:
-            if let out = axPress(keys[0], app: app, planned: planned) { return out }
-        default:
-            break
         }
 
         // Fallback: events to the process; the real pointer stays put.
@@ -476,7 +482,7 @@ public final class Executor {
             return fail("\(error)")
         }
         var observed: [String: String] = ["pid": String(pid)]
-        if let f = app.focused { observed.merge(f.summary.mapValues { $0 }, uniquingKeysWith: { a, _ in a }) }
+        if !axTimedOut, let f = app.focused { observed.merge(f.summary.mapValues { $0 }, uniquingKeysWith: { a, _ in a }) }
         return ExecOutcome(ok: true, via: planned.isEmpty ? "noop" : "pid-events", postedAt: t, observed: observed, planned: planned, cursor: cursor)
     }
 

@@ -32,24 +32,40 @@ public struct AXNode: CustomStringConvertible {
         return err == .success ? value : nil
     }
 
+    /// Several attributes in one round trip, returning the underlying AXError
+    /// so callers can short-circuit immediately on `.cannotComplete` / timeout.
+    func attrsWithError(_ names: [String]) -> (values: [String: CFTypeRef]?, error: AXError) {
+        var out: CFArray?
+        let err = AXUIElementCopyMultipleAttributeValues(element, names as CFArray, AXCopyMultipleAttributeOptions(), &out)
+        guard err == .success, let values = out as? [CFTypeRef], values.count == names.count else {
+            return (nil, err)
+        }
+        var dict: [String: CFTypeRef] = [:]
+        dict.reserveCapacity(names.count)
+        for (name, v) in zip(names, values) {
+            // Missing attributes come back as an AXValue wrapping an AXError, or as null.
+            if !(CFGetTypeID(v) == AXValueGetTypeID() && AXValueGetType(v as! AXValue) == .axError) && CFGetTypeID(v) != CFNullGetTypeID() {
+                dict[name] = v
+            }
+        }
+        return (dict, .success)
+    }
+
     /// Several attributes in one round trip. Attributes the element lacks are
     /// left out; nil when the app did not answer.
     public func attrs(_ names: [String]) -> [String: CFTypeRef]? {
-        var out: CFArray?
-        let err = AXUIElementCopyMultipleAttributeValues(element, names as CFArray, AXCopyMultipleAttributeOptions(), &out)
-        guard err == .success, let values = out as? [CFTypeRef], values.count == names.count else { return nil }
-        let present = zip(names, values).filter { _, v in
-            // Missing attributes come back as an AXValue wrapping an AXError, or as null.
-            !(CFGetTypeID(v) == AXValueGetTypeID() && AXValueGetType(v as! AXValue) == .axError) && CFGetTypeID(v) != CFNullGetTypeID()
-        }
-        return Dictionary(uniqueKeysWithValues: present.map { ($0, $1) })
+        attrsWithError(names).values
     }
 
-    public func string(_ name: String) -> String? {
-        guard let v = attr(name) else { return nil }
+    static func stringValue(_ v: CFTypeRef?) -> String? {
+        guard let v else { return nil }
         if let s = v as? String { return s }
         if let n = v as? NSNumber { return n.stringValue }
         return nil
+    }
+
+    public func string(_ name: String) -> String? {
+        Self.stringValue(attr(name))
     }
 
     public var role: String { string(kAXRoleAttribute) ?? "" }
@@ -93,11 +109,42 @@ public struct AXNode: CustomStringConvertible {
     /// while the app's windows sit on another Space), so also try the main and
     /// focused window, the focused element's window, and window children.
     public var allWindows: [AXNode] {
-        var out = windows
-        let extra = [node(kAXMainWindowAttribute), node(kAXFocusedWindowAttribute), focused?.node(kAXWindowAttribute),
-                     focused.flatMap { $0.role == "AXWindow" ? $0 : nil }]
-        for case let w? in extra where !out.contains(where: { CFEqual($0.element, w.element) }) { out.append(w) }
-        for c in children where c.role == "AXWindow" && !out.contains(where: { CFEqual($0.element, c.element) }) { out.append(c) }
+        guard let v = attrs([
+            kAXWindowsAttribute,
+            kAXMainWindowAttribute,
+            kAXFocusedWindowAttribute,
+            kAXFocusedUIElementAttribute,
+            kAXChildrenAttribute,
+        ]) else { return [] }
+        var out = (v[kAXWindowsAttribute] as? [AXUIElement] ?? []).map(AXNode.init)
+        func appendUnique(_ w: AXNode) {
+            if !out.contains(where: { CFEqual($0.element, w.element) }) { out.append(w) }
+        }
+        if let main = v[kAXMainWindowAttribute], CFGetTypeID(main) == AXUIElementGetTypeID() {
+            appendUnique(AXNode(main as! AXUIElement))
+        }
+        if let fw = v[kAXFocusedWindowAttribute], CFGetTypeID(fw) == AXUIElementGetTypeID() {
+            appendUnique(AXNode(fw as! AXUIElement))
+        }
+        if let fe = v[kAXFocusedUIElementAttribute], CFGetTypeID(fe) == AXUIElementGetTypeID() {
+            let focusedNode = AXNode(fe as! AXUIElement)
+            if let fv = focusedNode.attrs([kAXWindowAttribute, kAXRoleAttribute]) {
+                if let win = fv[kAXWindowAttribute], CFGetTypeID(win) == AXUIElementGetTypeID() {
+                    appendUnique(AXNode(win as! AXUIElement))
+                }
+                if Self.stringValue(fv[kAXRoleAttribute]) == "AXWindow" {
+                    appendUnique(focusedNode)
+                }
+            }
+        }
+        if let kids = v[kAXChildrenAttribute] as? [AXUIElement] {
+            for raw in kids {
+                let c = AXNode(raw)
+                if !out.contains(where: { CFEqual($0.element, c.element) }), c.role == "AXWindow" {
+                    out.append(c)
+                }
+            }
+        }
         return out
     }
 
@@ -118,7 +165,8 @@ public struct AXNode: CustomStringConvertible {
 
     /// Frame in Quartz global points (top-left origin).
     public var frame: CGRect? {
-        guard let p = attr(kAXPositionAttribute), let s = attr(kAXSizeAttribute) else { return nil }
+        guard let v = attrs([kAXPositionAttribute, kAXSizeAttribute]),
+              let p = v[kAXPositionAttribute], let s = v[kAXSizeAttribute] else { return nil }
         return Self.rect(position: p, size: s)
     }
 
@@ -149,43 +197,74 @@ public struct AXNode: CustomStringConvertible {
         AXUIElementSetAttributeValue(element, name as CFString, value)
     }
 
+    func elementWithError(at point: CGPoint) -> (node: AXNode?, error: AXError) {
+        var out: AXUIElement?
+        let err = AXUIElementCopyElementAtPosition(element, Float(point.x), Float(point.y), &out)
+        guard err == .success, let e = out else { return (nil, err) }
+        return (AXNode(e), .success)
+    }
+
     /// Hit test. On an application element the app itself answers, so this
     /// works even when other windows cover the point.
     public func element(at point: CGPoint) -> AXNode? {
-        var out: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(element, Float(point.x), Float(point.y), &out) == .success, let e = out else {
-            return nil
+        elementWithError(at: point).node
+    }
+
+    func elementOrDeepestWithTimeout(at p: CGPoint) -> (node: AXNode?, timedOut: Bool) {
+        let (rawHit, err) = elementWithError(at: p)
+        if err == .cannotComplete { return (nil, true) }
+
+        // Inactive apps can answer with an element that does not hold the point
+        // (often their menu bar); ignore such hits.
+        var hit: (node: AXNode, role: String)?
+        if let h = rawHit {
+            let (v, attrErr) = h.attrsWithError([kAXRoleAttribute, kAXPositionAttribute, kAXSizeAttribute])
+            if attrErr == .cannotComplete { return (nil, true) }
+            let role = Self.stringValue(v?[kAXRoleAttribute]) ?? ""
+            if role == "AXApplication" {
+                hit = (h, role)
+            } else if let pos = v?[kAXPositionAttribute], let size = v?[kAXSizeAttribute],
+                      Self.rect(position: pos, size: size)?.contains(p) == true {
+                hit = (h, role)
+            }
         }
-        return AXNode(e)
+        // A hit on a leaf is final; a hit on a container (window, group) is
+        // refined by walking down, because some apps answer coarse hit tests
+        // when their window is not on the current Space.
+        let containers: Set<String> = ["AXApplication", "AXWindow", "AXGroup", "AXScrollArea", "AXSplitGroup", "AXLayoutArea"]
+        if let h = hit, !containers.contains(h.role) { return (h.node, false) }
+        var best: (AXNode, CGFloat)?
+        let roots = hit.map { $0.role == "AXApplication" ? allWindows : [$0.node] } ?? allWindows
+        var stack: [AXNode] = []
+        for root in roots {
+            let (rv, rErr) = root.attrsWithError([kAXPositionAttribute, kAXSizeAttribute])
+            if rErr == .cannotComplete { return (best?.0, true) }
+            if let pos = rv?[kAXPositionAttribute], let size = rv?[kAXSizeAttribute],
+               Self.rect(position: pos, size: size)?.contains(p) == true {
+                stack.append(root)
+            }
+        }
+        var seen = 0
+        while let n = stack.popLast(), seen < 3000 {
+            seen += 1
+            let (nv, nErr) = n.attrsWithError([kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute])
+            if nErr == .cannotComplete { return (best?.0, true) }
+            guard let pos = nv?[kAXPositionAttribute], let size = nv?[kAXSizeAttribute],
+                  let f = Self.rect(position: pos, size: size), f.contains(p) else { continue }
+            let area = f.width * f.height
+            if best == nil || area <= best!.1 { best = (n, area) }
+            if let kids = nv?[kAXChildrenAttribute] as? [AXUIElement] {
+                stack.append(contentsOf: kids.map(AXNode.init))
+            }
+        }
+        return (best?.0, false)
     }
 
     /// Hit test with a fallback: when the app does not answer the hit test
     /// (seen right after launch), walk its windows for the smallest element
     /// whose frame holds the point.
     public func elementOrDeepest(at p: CGPoint) -> AXNode? {
-        // Inactive apps can answer with an element that does not hold the point
-        // (often their menu bar); ignore such hits.
-        let hit = element(at: p).flatMap { h -> AXNode? in
-            guard h.role != "AXApplication" else { return h }
-            return (h.frame?.contains(p) ?? false) ? h : nil
-        }
-        // A hit on a leaf is final; a hit on a container (window, group) is
-        // refined by walking down, because some apps answer coarse hit tests
-        // when their window is not on the current Space.
-        let containers: Set<String> = ["AXApplication", "AXWindow", "AXGroup", "AXScrollArea", "AXSplitGroup", "AXLayoutArea"]
-        if let h = hit, !containers.contains(h.role) { return h }
-        var best: (AXNode, CGFloat)?
-        let roots = hit.map { $0.role == "AXApplication" ? allWindows : [$0] } ?? allWindows
-        var stack = roots.filter { $0.frame?.contains(p) ?? false }
-        var seen = 0
-        while let n = stack.popLast(), seen < 3000 {
-            seen += 1
-            guard let f = n.frame, f.contains(p) else { continue }
-            let area = f.width * f.height
-            if best == nil || area <= best!.1 { best = (n, area) }
-            stack.append(contentsOf: n.children)
-        }
-        return best?.0
+        elementOrDeepestWithTimeout(at: p).node
     }
 
     /// Depth-first search, bounded so a huge tree cannot stall the executor.
@@ -211,20 +290,54 @@ public struct AXNode: CustomStringConvertible {
 
     /// A password field (NSSecureTextField reports role AXTextField with
     /// subrole AXSecureTextField). Its value is never read back or reported.
-    public var isSecure: Bool { AXSearch.isSecure(role: role, subrole: subrole) }
+    public var isSecure: Bool {
+        guard let v = attrs([kAXRoleAttribute, kAXSubroleAttribute]) else { return false }
+        return AXSearch.isSecure(role: Self.stringValue(v[kAXRoleAttribute]) ?? "",
+                                 subrole: Self.stringValue(v[kAXSubroleAttribute]) ?? "")
+    }
 
-    public var summary: [String: String] {
+    static func buildSummary(from attrs: [String: CFTypeRef]?, fetchValue: () -> String?) -> [String: String] {
+        guard let attrs else { return ["role": ""] }
+        let role = stringValue(attrs[kAXRoleAttribute]) ?? ""
+        let subrole = stringValue(attrs[kAXSubroleAttribute]) ?? ""
         var d = ["role": role]
-        if !title.isEmpty { d["title"] = title }
-        if !identifier.isEmpty { d["id"] = identifier }
-        if !label.isEmpty { d["label"] = label }
-        if !isSecure, let v = value, !v.isEmpty { d["value"] = String(v.prefix(200)) }
+        if let t = stringValue(attrs[kAXTitleAttribute]), !t.isEmpty { d["title"] = t }
+        if let id = stringValue(attrs[kAXIdentifierAttribute]), !id.isEmpty { d["id"] = id }
+        if let l = stringValue(attrs[kAXDescriptionAttribute]), !l.isEmpty { d["label"] = l }
+        // Invariant: NEVER fetch kAXValueAttribute before checking role/subrole is not a secure text field.
+        if !AXSearch.isSecure(role: role, subrole: subrole), let v = fetchValue(), !v.isEmpty {
+            d["value"] = String(v.prefix(200))
+        }
         return d
     }
 
+    public var summary: [String: String] {
+        let v = attrs([
+            kAXRoleAttribute,
+            kAXSubroleAttribute,
+            kAXTitleAttribute,
+            kAXIdentifierAttribute,
+            kAXDescriptionAttribute,
+        ])
+        return Self.buildSummary(from: v, fetchValue: { self.value })
+    }
+
     public var description: String {
+        guard let v = attrs([
+            kAXRoleAttribute,
+            kAXSubroleAttribute,
+            kAXTitleAttribute,
+            kAXDescriptionAttribute,
+            kAXIdentifierAttribute,
+        ]) else { return "" }
+        let role = Self.stringValue(v[kAXRoleAttribute]) ?? ""
+        let subrole = Self.stringValue(v[kAXSubroleAttribute]) ?? ""
+        let title = Self.stringValue(v[kAXTitleAttribute]) ?? ""
+        let label = Self.stringValue(v[kAXDescriptionAttribute]) ?? ""
+        let identifier = Self.stringValue(v[kAXIdentifierAttribute]) ?? ""
         let name = [title, label, identifier].first(where: { !$0.isEmpty }) ?? ""
-        return "\(role)\(name.isEmpty ? "" : " '\(name)'")\(value.map { " value='\($0.prefix(60))'" } ?? "")"
+        let val = AXSearch.isSecure(role: role, subrole: subrole) ? nil : value
+        return "\(role)\(name.isEmpty ? "" : " '\(name)'")\(val.map { " value='\($0.prefix(60))'" } ?? "")"
     }
 }
 
