@@ -64,7 +64,13 @@ class Frame:
         return "image/jpeg"
 
     def b64(self) -> str:
-        return base64.b64encode(self.jpeg).decode("ascii")
+        raw = self.jpeg
+        cached = getattr(self, "_b64_cache", None)
+        if cached is not None and cached[0] is raw:
+            return cached[1]
+        encoded = base64.b64encode(raw).decode("ascii")
+        object.__setattr__(self, "_b64_cache", (raw, encoded))
+        return encoded
 
     def data_url(self) -> str:
         return f"data:image/jpeg;base64,{self.b64()}"
