@@ -35,8 +35,6 @@ jobs:
         run: scripts/install.sh --debug
       - name: Verify installed bundle
         run: codesign --verify --deep --strict app/build/OpenSkyDiver.app
-      - name: Python tests
-        run: make test-python
       - name: Swift tests
         run: app/scripts/test.sh
       - name: Render light and dark UI fixtures
@@ -59,6 +57,18 @@ jobs:
           retention-days: 7
       - name: Doctor runs
         run: make doctor
+
+  python:
+    name: Python tests (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m venv .venv
+      - run: make test-python
 
   secrets:
     name: Secret scan (gitleaks)
@@ -83,7 +93,7 @@ jobs:
   release:
     name: Publish macOS preview
     if: github.repository == 'jakemoshel/openskydiver' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: [test, secrets]
+    needs: [test, python, secrets]
     runs-on: macos-15
     timeout-minutes: 40
     permissions:
