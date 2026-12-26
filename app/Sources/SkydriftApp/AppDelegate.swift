@@ -15,6 +15,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var commandMonitors: [Any] = []
     private var commandDown: TimeInterval?
     private var checkingForUpdates = false
+    private var installingUpdate = false
+    private var update: UpdateCheck.Release?
+    private var updateTimer: Timer?
+    private let canSelfUpdate = Updater.canReplace(Bundle.main.bundleURL)
+    private var installedVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
 
     private func watchStopGesture() {
         let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
@@ -65,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         watchStopGesture()
         if state.voiceOnDisk { state.prepareVoice() }
         updateIcon()
+        if canSelfUpdate { watchForUpdates() }
 
         if state.onboarded {
             state.connect()
@@ -140,7 +146,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         state.permissions.refresh()
         if state.permissions.missing { permissions.badge = NSMenuItemBadge(string: "!") }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        if canSelfUpdate, let update {
+            menu.addItem(withTitle: "Install OpenSkyDiver \(update.version) and Relaunch", action: #selector(installUpdate), keyEquivalent: "")
+        } else {
+            menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        }
         menu.addItem(withTitle: "Quit OpenSkyDiver", action: #selector(quit), keyEquivalent: "q")
         menu.items.forEach { $0.target = self }
         return menu
@@ -178,25 +188,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(installUpdate) {
+            if installingUpdate { item.title = "Installing Update…" }
+            return !installingUpdate
+        }
         guard item.action == #selector(checkForUpdates) else { return true }
         item.title = checkingForUpdates ? "Checking for Updates…" : "Check for Updates…"
-        return !checkingForUpdates
+        return !checkingForUpdates && !installingUpdate
+    }
+
+    /// Quietly, so the menu can offer a new release before anyone asks.
+    private func watchForUpdates() {
+        lookForUpdate()
+        updateTimer = Timer.scheduledTimer(withTimeInterval: 6 * 60 * 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lookForUpdate() }
+        }
+    }
+
+    private func lookForUpdate() {
+        Task {
+            if let release = try? await UpdateCheck.available(for: installedVersion) { update = release }
+        }
     }
 
     @objc private func checkForUpdates() {
-        guard !checkingForUpdates else { return }
+        guard !checkingForUpdates, !installingUpdate else { return }
         checkingForUpdates = true
-        let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let installed = installedVersion
         Task {
             defer { checkingForUpdates = false }
             let alert = NSAlert()
             let page: URL
+            var offersInstall = false
             do {
                 if let release = try await UpdateCheck.available(for: installed) {
+                    update = release
+                    offersInstall = canSelfUpdate
                     alert.messageText = "OpenSkyDiver \(release.tag_name) is available"
-                    alert.informativeText = "You’re running \(installed). View the release notes and download on GitHub."
+                    alert.informativeText = canSelfUpdate
+                        ? "You’re running \(installed). Installing replaces this app and reopens it. macOS may ask you to grant permissions again."
+                        : "You’re running \(installed), built from source. Update it from its folder: switch to the new tag and run make app."
                     page = release.page
                 } else {
+                    update = nil
                     alert.messageText = "You’re up to date"
                     alert.informativeText = "OpenSkyDiver \(installed) is the newest version available to you."
                     page = UpdateCheck.releasesPage
@@ -206,10 +240,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 alert.informativeText = "Try again later or check the public release list on GitHub."
                 page = UpdateCheck.releasesPage
             }
-            alert.addButton(withTitle: "OK")
+            if offersInstall { alert.addButton(withTitle: "Install and Relaunch") }
+            alert.addButton(withTitle: offersInstall ? "Later" : "OK")
             alert.addButton(withTitle: "View Releases")
             NSApp.activate(ignoringOtherApps: true)
-            if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(page) }
+            let answer = alert.runModal()
+            if offersInstall, answer == .alertFirstButtonReturn {
+                installUpdate()
+            } else if answer == (offersInstall ? .alertThirdButtonReturn : .alertSecondButtonReturn) {
+                NSWorkspace.shared.open(page)
+            }
+        }
+    }
+
+    @objc private func installUpdate() {
+        guard !installingUpdate, let release = update else { return }
+        installingUpdate = true
+        let app = Bundle.main.bundleURL
+        Task {
+            defer { installingUpdate = false }
+            do {
+                let staged = try await Updater.prepare(release, replacing: app, identifier: Bundle.main.bundleIdentifier ?? "")
+                if state.canStop {
+                    let alert = NSAlert()
+                    alert.messageText = "Install the update now?"
+                    alert.informativeText = "OpenSkyDiver is busy. Installing stops what it’s doing and relaunches."
+                    alert.addButton(withTitle: "Install and Relaunch")
+                    alert.addButton(withTitle: "Later")
+                    NSApp.activate(ignoringOtherApps: true)
+                    guard alert.runModal() == .alertFirstButtonReturn else { return staged.discard() }
+                    state.turnOff()
+                }
+                try Updater.replace(app, with: staged)
+                try Updater.relaunch(app)
+                NSApp.terminate(nil)
+            } catch {
+                AppLog.shared.write("update failed: \(error.localizedDescription)")
+                let alert = NSAlert()
+                alert.messageText = "Couldn’t install the update"
+                alert.informativeText = "\(error.localizedDescription) You can install it from the disk image instead."
+                alert.addButton(withTitle: "OK")
+                alert.addButton(withTitle: "View Releases")
+                NSApp.activate(ignoringOtherApps: true)
+                if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(release.page) }
+            }
         }
     }
 
