@@ -154,6 +154,43 @@ import Testing
         #expect(providerCalls == 2)
     }
 
+    @Test func windowCacheIsThreadSafeUnderConcurrentCancellation() {
+        let poster = CGEventPoster()
+        let pid: pid_t = 77_777
+        poster.windowListProvider = {
+            [
+                [
+                    kCGWindowOwnerPID as String: pid,
+                    kCGWindowLayer as String: 0,
+                    kCGWindowNumber as String: CGWindowID(501),
+                    kCGWindowBounds as String: ["X": CGFloat(0), "Y": CGFloat(0), "Width": CGFloat(500), "Height": CGFloat(500)],
+                ],
+            ]
+        }
+
+        let group = DispatchGroup()
+        for _ in 0..<4 {
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                for _ in 0..<500 {
+                    poster.withWindowCache {
+                        _ = poster.cachedWindowID(pid: pid, at: CGPoint(x: 100, y: 100))
+                    }
+                }
+                group.leave()
+            }
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                for _ in 0..<500 {
+                    let wid = poster.cachedWindowID(pid: pid, at: CGPoint(x: 100, y: 100))
+                    #expect(wid == 501)
+                }
+                group.leave()
+            }
+        }
+        group.wait()
+    }
+
     @Test func hungFixtureAppShortCircuitsAXQueries() throws {
         let candidates = [".build/debug/FixtureApp", ".build/release/FixtureApp"]
         guard let path = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {

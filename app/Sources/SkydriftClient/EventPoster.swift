@@ -54,7 +54,11 @@ public final class CGEventPoster: EventPoster {
         CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
     }
     /// Active per-batch cache of normal on-screen windows keyed by pid.
+    /// Guarded by `windowCacheLock` because `Executor.releaseAll()` can post
+    /// from the main thread while `postAll()` exits `withWindowCache` on the exec queue.
+    private let windowCacheLock = NSLock()
     private var batchWindowCache: [pid_t: [(id: CGWindowID, bounds: CGRect)]]?
+    private var windowCacheDepth = 0
 
     public init() {
         source = CGEventSource(stateID: .privateState)
@@ -64,9 +68,16 @@ public final class CGEventPoster: EventPoster {
     }
 
     public func withWindowCache<T>(_ body: () throws -> T) rethrows -> T {
-        let alreadyActive = batchWindowCache != nil
-        if !alreadyActive { batchWindowCache = [:] }
-        defer { if !alreadyActive { batchWindowCache = nil } }
+        windowCacheLock.withLock {
+            if windowCacheDepth == 0 { batchWindowCache = [:] }
+            windowCacheDepth += 1
+        }
+        defer {
+            windowCacheLock.withLock {
+                windowCacheDepth -= 1
+                if windowCacheDepth == 0 { batchWindowCache = nil }
+            }
+        }
         return try body()
     }
 
@@ -103,13 +114,15 @@ public final class CGEventPoster: EventPoster {
     }
 
     func cachedWindowID(pid: pid_t, at p: CGPoint) -> CGWindowID? {
-        if let cached = batchWindowCache?[pid] {
+        if let cached = windowCacheLock.withLock({ batchWindowCache?[pid] }) {
             return Self.pickWindowID(from: cached, at: p)
         }
         guard let info = windowListProvider() else { return nil }
         let list = Self.windows(for: pid, in: info)
-        if batchWindowCache != nil {
-            batchWindowCache?[pid] = list
+        windowCacheLock.withLock {
+            if batchWindowCache != nil {
+                batchWindowCache?[pid] = list
+            }
         }
         return Self.pickWindowID(from: list, at: p)
     }
