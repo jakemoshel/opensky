@@ -2515,10 +2515,12 @@ class Session:
         if gen != self.generation:
             return
 
-        if self.live is None and (navigation := (
-            self.fastpath.browser_navigation(rewritten)
-            or self.fastpath.app_navigation(rewritten, spoken=item.get("_confirmed_voice") is True)
-        )) is not None:
+        navigation = None
+        if self.live is None:
+            navigation = self.fastpath.browser_navigation(rewritten) or self.fastpath.app_navigation(
+                rewritten, spoken=item.get("_confirmed_voice") is True,
+            )
+        if navigation is not None:
             self.log("path", path="local rule", kind="navigation", commands=[navigation.raw])
             outcomes = await self._run_direct_commands([navigation], gen, request=rewritten)
             if not (outcomes and outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})")):
@@ -2530,7 +2532,10 @@ class Session:
 
         # Resume and preference commands still belong to the session itself.
         session_command = self.fastpath.is_resume(rewritten) or self.fastpath.is_preference(rewritten)
-        if self.live is None and (not self.cloud_first or session_command):
+        if (
+            self.live is None and (navigation is None or navigation.verb != "open_app")
+            and (not self.cloud_first or session_command)
+        ):
             frame = self.ring.newest()
             center = (frame.width // 2, frame.height // 2) if frame else (640, 400)
             nth = paper_pick(rewritten) if is_browser_app(app_name) else None
