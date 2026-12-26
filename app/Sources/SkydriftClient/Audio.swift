@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 import Foundation
 
@@ -42,6 +43,7 @@ extension AVAudioConverter {
 public struct PCMChunker {
     public let samplesPerChunk: Int
     var pending: [Int16] = []
+    var readOffset = 0
 
     public init(chunkMs: Int = 40, sampleRate: Int = 24_000) {
         precondition((20...40).contains(chunkMs), "chunks are 20-40 ms")
@@ -50,23 +52,49 @@ public struct PCMChunker {
 
     /// Little-endian PCM16 chunks ready to send.
     public mutating func push(_ samples: [Int16]) -> [Data] {
-        pending += samples
+        if readOffset == pending.count {
+            pending.removeAll(keepingCapacity: true)
+            readOffset = 0
+        }
+        pending.append(contentsOf: samples)
+        let available = pending.count - readOffset
+        guard available >= samplesPerChunk else { return [] }
+        let chunkCount = available / samplesPerChunk
         var out: [Data] = []
-        while pending.count >= samplesPerChunk {
-            let chunk = pending.prefix(samplesPerChunk)
-            pending.removeFirst(samplesPerChunk)
-            out.append(Self.littleEndian(Array(chunk)))
+        out.reserveCapacity(chunkCount)
+        for _ in 0..<chunkCount {
+            let end = readOffset + samplesPerChunk
+            out.append(Self.littleEndian(pending[readOffset..<end]))
+            readOffset = end
+        }
+        if readOffset == pending.count {
+            pending.removeAll(keepingCapacity: true)
+            readOffset = 0
+        } else if readOffset >= max(samplesPerChunk * 4, pending.count / 2) {
+            pending.removeFirst(readOffset)
+            readOffset = 0
         }
         return out
     }
 
     public mutating func flush() -> Data? {
-        guard !pending.isEmpty else { return nil }
-        defer { pending.removeAll() }
-        return Self.littleEndian(pending)
+        guard readOffset < pending.count else { return nil }
+        defer {
+            pending.removeAll()
+            readOffset = 0
+        }
+        return Self.littleEndian(pending[readOffset...])
     }
 
     public static func littleEndian(_ s: [Int16]) -> Data {
+        littleEndian(s[...])
+    }
+
+    private static func littleEndian(_ s: ArraySlice<Int16>) -> Data {
+        guard !s.isEmpty else { return Data() }
+        #if _endian(little)
+        return s.withUnsafeBytes { Data($0) }
+        #else
         var d = Data(capacity: s.count * 2)
         for v in s {
             let u = UInt16(bitPattern: v)
@@ -74,6 +102,7 @@ public struct PCMChunker {
             d.append(UInt8(u >> 8))
         }
         return d
+        #endif
     }
 }
 
@@ -81,16 +110,26 @@ public struct PCMChunker {
 public enum AudioLevel {
     public static func rms(_ s: [Int16]) -> Double {
         guard !s.isEmpty else { return 0 }
-        var sum = 0.0
-        for v in s { let f = Double(v) / 32768; sum += f * f }
-        return (sum / Double(s.count)).squareRoot()
+        return withUnsafeTemporaryAllocation(of: Float.self, capacity: s.count) { floats in
+            var rmsValue: Float = 0
+            s.withUnsafeBufferPointer { buf in
+                vDSP_vflt16(buf.baseAddress!, 1, floats.baseAddress!, 1, vDSP_Length(buf.count))
+                vDSP_rmsqv(floats.baseAddress!, 1, &rmsValue, vDSP_Length(buf.count))
+            }
+            return Double(rmsValue) / 32768.0
+        }
     }
 
     public static func level(_ s: [Int16]) -> Double { level(rms: rms(s)) }
 
     /// Same for samples in -1...1.
     public static func level(_ s: [Float]) -> Double {
-        s.isEmpty ? 0 : level(rms: Double(s.reduce(0) { $0 + $1 * $1 } / Float(s.count)).squareRoot())
+        guard !s.isEmpty else { return 0 }
+        var rmsValue: Float = 0
+        s.withUnsafeBufferPointer { buf in
+            vDSP_rmsqv(buf.baseAddress!, 1, &rmsValue, vDSP_Length(buf.count))
+        }
+        return level(rms: Double(rmsValue))
     }
 
     static func level(rms r: Double) -> Double {

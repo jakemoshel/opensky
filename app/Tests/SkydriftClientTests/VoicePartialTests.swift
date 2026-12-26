@@ -626,4 +626,50 @@ import Testing
         #expect(await detSlow.pauses.last == 0.85)
         eSlow.turnOff()
     }
+
+    @Test func holdToTalkWithUnifiedSkipsPartialsWhenOnlySpeechPreviewIsWired() async {
+        let e = await engine(.holdToTalk, partials: false)
+        e.version = .unified
+        e.onSpeechPreview = { _, _, _, _, _ in }
+        for _ in 0..<60 {
+            fakes.say([loud])
+        }
+        await settle()
+        #expect(await transcriber.calls.isEmpty)
+        e.keyUp()
+        await fakes.wait("final") { log.finals.count == 1 }
+        #expect(await transcriber.calls == [60 * VoiceAudio.chunk])
+        e.turnOff()
+    }
+
+    @Test func phononNanoSkipsPartialsWhenSpeechPreviewsAreUnavailable() async {
+        let e = fakes.engine()
+        e.version = .phononNano
+        e.mode = .holdToTalk
+        e.onSpeechPreview = { _, _, _, _, _ in }
+        e.speechPreviewsAvailable = { false }
+        var finals: [String] = []
+        e.onTranscript = { text, _, _ in finals.append(text) }
+        e.keyDown()
+        await fakes.wait("holding to talk") { e.state == .hearing }
+        for _ in 0..<60 {
+            fakes.say([loud])
+        }
+        await settle()
+        #expect(await transcriber.calls.isEmpty)
+        e.keyUp()
+        await fakes.wait("final") { finals.count == 1 }
+        #expect(await transcriber.calls == [60 * VoiceAudio.chunk])
+        e.turnOff()
+    }
+
+    @Test func handsFreeBurstIngestProcessesAllChunksWithReadCursor() async {
+        let e = await engine(.handsFree, partials: false)
+        // Emit 60 chunks (15.36 s) + 2 quiet chunks in a single burst
+        let burst = [Float](repeating: 0.9, count: 60 * VoiceAudio.chunk) + [Float](repeating: 0.0, count: 2 * VoiceAudio.chunk)
+        fakes.source.emit?(burst)
+        await fakes.wait("burst final") { log.finals.count == 1 }
+        #expect(await transcriber.calls == [62 * VoiceAudio.chunk])
+        e.turnOff()
+    }
 }

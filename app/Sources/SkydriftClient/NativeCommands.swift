@@ -470,10 +470,38 @@ public enum AppCatalog {
 
     static let finder = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
 
+    private struct DirStamp: Equatable {
+        let sec: Int
+        let nsec: Int
+        let ino: UInt64
+    }
+
+    private struct CachedListing {
+        let watchedDirs: [(path: String, stamp: DirStamp?)]
+        let entries: [Entry]
+    }
+
+    private static let cacheLock = NSLock()
+    private static var listingCache: [[String]: CachedListing] = [:]
+
+    private static func dirStamp(_ path: String) -> DirStamp? {
+        var st = stat()
+        guard stat(path, &st) == 0 else { return nil }
+        return DirStamp(sec: st.st_mtimespec.tv_sec, nsec: st.st_mtimespec.tv_nsec, ino: st.st_ino)
+    }
+
+    static func invalidateCache() {
+        cacheLock.withLock { listingCache.removeAll() }
+    }
+
     /// Every app `open_app` can open. Finder is listed on its own: the rest of
     /// its folder is system helpers.
     static func installed() -> [Entry] {
-        installed(in: folders) + (FileManager.default.fileExists(atPath: finder.path) ? [entry(finder)] : [])
+        var entries = installed(in: folders)
+        if dirStamp(finder.path) != nil {
+            entries.append(entry(finder))
+        }
+        return entries
     }
 
     static func exactVoiceApp(_ target: String) -> String? {
@@ -488,17 +516,54 @@ public enum AppCatalog {
     private static func entry(_ url: URL) -> Entry { Entry(name: url.deletingPathExtension().lastPathComponent, url: url) }
 
     /// `.app` bundles in `folders` and one level below (`Utilities`).
+    /// Cached by directory mtime + inode across all watched folders and
+    /// subdirectories, so any add/remove/rename invalidates immediately.
     static func installed(in folders: [URL]) -> [Entry] {
+        let key = folders.map(\.path)
+        let cached: CachedListing? = cacheLock.withLock { listingCache[key] }
+        if let cached, cached.watchedDirs.allSatisfy({ dirStamp($0.path) == $0.stamp }) {
+            return cached.entries
+        }
+
         // Only dotfiles are skipped: macOS flags the Safari link as hidden.
         func list(_ dir: URL) -> [URL] {
             ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey], options: [])) ?? [])
                 .filter { !$0.lastPathComponent.hasPrefix(".") }
         }
         func isApp(_ u: URL) -> Bool { u.pathExtension.lowercased() == "app" }
-        return folders.flatMap { folder -> [URL] in
+
+        var watchedDirs: [(path: String, stamp: DirStamp?)] = []
+        watchedDirs.reserveCapacity(folders.count * 2)
+        var entries: [Entry] = []
+
+        for folder in folders {
+            let folderPath = folder.path
+            watchedDirs.append((folderPath, dirStamp(folderPath)))
             let top = list(folder)
-            return top.filter(isApp) + top.filter { !isApp($0) && $0.hasDirectoryPath }.flatMap(list).filter(isApp)
-        }.map(entry)
+            var subdirs: [URL] = []
+            for item in top {
+                if isApp(item) {
+                    entries.append(entry(item))
+                } else if item.hasDirectoryPath {
+                    subdirs.append(item)
+                }
+            }
+            for sub in subdirs {
+                let subPath = sub.path
+                watchedDirs.append((subPath, dirStamp(subPath)))
+                for item in list(sub) where isApp(item) {
+                    entries.append(entry(item))
+                }
+            }
+        }
+
+        cacheLock.withLock {
+            if listingCache.count >= 16, listingCache[key] == nil {
+                listingCache.removeAll()
+            }
+            listingCache[key] = CachedListing(watchedDirs: watchedDirs, entries: entries)
+        }
+        return entries
     }
 
     /// Resolve an explicitly named bundle outside the usual Applications folders.

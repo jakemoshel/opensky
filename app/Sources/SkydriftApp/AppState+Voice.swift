@@ -60,11 +60,13 @@ extension AppState {
         }
         voice.onNote = { AppLog.shared.write($0) }
         voice.onSpeechStarted = { [weak self] app in self?.speechStarted(app) }
-        // Keep the listening state and Send control without displaying interim words.
-        voice.onPartial = { [weak self] _ in self?.overlay.model.partialTranscript("Listening") }
         voice.onSpeechPreview = { [weak self] text, app, stable, _, focus in
             guard let self, !self.answering else { return }
             self.session?.sendSpeechPreview(text, app: app, stablePrefix: stable, gateOnly: true, focus: focus)
+        }
+        voice.speechPreviewsAvailable = { [weak self] in
+            guard let self, !self.answering else { return false }
+            return self.session?.canSendSpeechPreview(gateOnly: true) == true
         }
         voice.wakeShortcutsAvailable = { [weak self] in self?.session?.supportsWakeShortcutPreview == true }
         voice.heldShortcutsAvailable = { [weak self] in self?.session?.supportsHeldShortcutPreview == true }
@@ -150,6 +152,8 @@ extension AppState {
         answering = confirmation != nil
         spokenDraftConfirmation = confirmation?.prompt.isDraftSend == true ? confirmation?.id : nil
         overlay.model.speechStarted()
+        // Keep the listening state and Send control without running partial ASR for interim words.
+        overlay.model.partialTranscript("Listening")
         if spokenDraftConfirmation != nil { return }
         // Talking over a question never approves it. A running task keeps
         // asking until the words turn out to be meant for it.

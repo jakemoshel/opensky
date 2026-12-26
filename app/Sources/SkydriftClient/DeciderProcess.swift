@@ -87,9 +87,20 @@ public final class DeciderProcess: @unchecked Sendable {
         guard let p = process else { return }
         process = nil
         guard p.isRunning else { return }
-        p.terminate()
-        let deadline = Date().addingTimeInterval(grace)
-        while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
-        if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+        let exited = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in exited.signal() }
+        if p.isRunning {
+            p.terminate()
+            if p.isRunning {
+                _ = exited.wait(timeout: .now() + grace)
+            }
+        }
+        if p.isRunning {
+            kill(p.processIdentifier, SIGKILL)
+            if p.isRunning {
+                _ = exited.wait(timeout: .now() + 0.5)
+            }
+        }
+        p.terminationHandler = nil
     }
 }

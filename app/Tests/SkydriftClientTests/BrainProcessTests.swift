@@ -108,6 +108,32 @@ import Testing
         #expect(b.process == nil && b.lifeline == nil)
     }
 
+    @Test func hungBrainThatIgnoresTermIsKilledWithSigkill() throws {
+        let script = FileManager.default.temporaryDirectory.appendingPathComponent("skydrift-hung-\(UUID().uuidString)")
+        try """
+        #!/bin/sh
+        trap '' TERM
+        echo "SKYDRIFT_READY port=28765"
+        while :; do /bin/sleep 0.1; done
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        defer { try? FileManager.default.removeItem(at: script) }
+
+        let b = BrainProcess()
+        b.install = BrainLaunch.Install(python: script.path)
+        b.logURL = scratchLog("hung")
+        b.startTimeout = 5
+        b.stopGrace = 0.25
+        #expect(b.start(host: "127.0.0.1", port: 0, providerSpec: "fake:demo", keys: [:]) == .started)
+        let p = try #require(b.process)
+        let began = ContinuousClock.now
+        b.stop()
+        let elapsed = ContinuousClock.now - began
+        #expect(!b.running && b.process == nil && b.lifeline == nil)
+        #expect(!p.isRunning && p.terminationReason == .uncaughtSignal && p.terminationStatus == SIGKILL)
+        #expect(elapsed < .seconds(2))
+    }
+
     @Test(.enabled(if: BrainProcessTests.hasVenv)) func startsTheRepoBrainAndStopsIt() throws {
         let b = BrainProcess()
         b.install = BrainLaunch.Install(python: Self.venvPython, root: Self.root)

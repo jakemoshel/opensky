@@ -29,6 +29,30 @@ import Testing
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             DispatchQueue.main.async { continuation.resume() }
         }
-        #expect(closed == 1 && !connection.isOpen && connection.task == nil)
+        #expect(closed == 1 && !connection.isOpen && connection.task == nil && connection.session == nil)
+    }
+
+    @Test func hundredReconnectCyclesDeallocateEveryBrainConnection() throws {
+        final class WeakBox {
+            weak var value: BrainConnection?
+            init(_ value: BrainConnection) { self.value = value }
+        }
+        let url = try #require(URL(string: "ws://127.0.0.1:1/v1/session"))
+        var boxes: [WeakBox] = []
+        boxes.reserveCapacity(100)
+        for _ in 0..<100 {
+            autoreleasepool {
+                let connection = BrainConnection(url: url)
+                boxes.append(WeakBox(connection))
+                connection.connect()
+                connection.close()
+            }
+        }
+        let deadline = Date().addingTimeInterval(2)
+        while boxes.contains(where: { $0.value != nil }), Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        let leaked = boxes.filter { $0.value != nil }.count
+        #expect(leaked == 0)
     }
 }

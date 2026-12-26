@@ -67,16 +67,75 @@ extension JSONValue: ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, Ex
     public init(nilLiteral: ()) { self = .null }
 }
 
+enum ProtocolJSON {
+    private static let envelopeEncoderKey = "dev.skydrift.protocol.envelopeEncoder"
+    private static let plainEncoderKey = "dev.skydrift.protocol.plainEncoder"
+    private static let decoderKey = "dev.skydrift.protocol.decoder"
+
+    static var envelopeEncoder: JSONEncoder {
+        if let enc = Thread.current.threadDictionary[envelopeEncoderKey] as? JSONEncoder { return enc }
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        Thread.current.threadDictionary[envelopeEncoderKey] = enc
+        return enc
+    }
+
+    static var plainEncoder: JSONEncoder {
+        if let enc = Thread.current.threadDictionary[plainEncoderKey] as? JSONEncoder { return enc }
+        let enc = JSONEncoder()
+        Thread.current.threadDictionary[plainEncoderKey] = enc
+        return enc
+    }
+
+    static var decoder: JSONDecoder {
+        if let dec = Thread.current.threadDictionary[decoderKey] as? JSONDecoder { return dec }
+        let dec = JSONDecoder()
+        Thread.current.threadDictionary[decoderKey] = dec
+        return dec
+    }
+
+    static func encodeEnvelope<T: Encodable>(_ value: T) throws -> String {
+        String(decoding: try envelopeEncoder.encode(value), as: UTF8.self)
+    }
+}
+
 extension JSONValue {
+    /// Convert a Foundation `JSONSerialization` object into a `JSONValue` without throwing `DecodingError`s.
+    static func from(jsonObject obj: Any) throws -> JSONValue {
+        if obj is NSNull { return .null }
+        if let s = obj as? String { return .string(s) }
+        if let n = obj as? NSNumber {
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return .bool(n.boolValue) }
+            return .number(n.doubleValue)
+        }
+        if let a = obj as? [Any] {
+            return .array(try a.map(from(jsonObject:)))
+        }
+        if let d = obj as? [String: Any] {
+            var out = [String: JSONValue](minimumCapacity: d.count)
+            for (k, v) in d { out[k] = try from(jsonObject: v) }
+            return .object(out)
+        }
+        throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "not JSON"))
+    }
+
+    /// Decode UTF-8 JSON bytes into a `JSONValue` via `JSONSerialization` (zero `DecodingError` storm).
+    public static func from(jsonData data: Data) throws -> JSONValue {
+        let obj = try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
+        return try from(jsonObject: obj)
+    }
+
     /// Encode any Encodable into a JSONValue (round trip through JSON).
     public static func from<T: Encodable>(_ value: T) throws -> JSONValue {
-        let data = try JSONEncoder().encode(value)
-        return try JSONDecoder().decode(JSONValue.self, from: data)
+        if let existing = value as? JSONValue { return existing }
+        let data = try ProtocolJSON.plainEncoder.encode(value)
+        return try from(jsonData: data)
     }
 
     /// Decode a JSONValue into a Decodable type.
     public func decode<T: Decodable>(_ type: T.Type) throws -> T {
-        let data = try JSONEncoder().encode(self)
-        return try JSONDecoder().decode(type, from: data)
+        if type == JSONValue.self, let v = self as? T { return v }
+        let data = try ProtocolJSON.plainEncoder.encode(self)
+        return try ProtocolJSON.decoder.decode(type, from: data)
     }
 }
