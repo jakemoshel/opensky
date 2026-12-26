@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections import deque
+from functools import lru_cache
 import json
 import ssl
 from typing import Any, AsyncIterator, Sequence
@@ -21,7 +23,12 @@ from websockets.exceptions import ConnectionClosed
 
 from ..providers.base import ProviderError
 from ..types import Frame, ToolSpec
-from .base import LiveEvent, Usage
+from .base import LiveEvent, Usage, resample_pcm16
+
+
+@lru_cache(maxsize=1)
+def _ssl_context() -> ssl.SSLContext:
+    return ssl.create_default_context(cafile=certifi.where())
 
 
 def usage_from(u: dict[str, Any]) -> Usage:
@@ -70,7 +77,7 @@ class OpenAIRealtimeBackend:
         self._ws = None
         self._cm = None
         self._lock = asyncio.Lock()
-        self._images: list[str] = []
+        self._images: deque[str] = deque()
         self._seq = 0
         self.frames_sent = 0
         self.reconnects = 0
@@ -105,12 +112,14 @@ class OpenAIRealtimeBackend:
         return {"type": "session.update", "session": session}
 
     async def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
-        self._cm = connect(
-            self.url(),
-            ssl=ssl.create_default_context(cafile=certifi.where()),
-            additional_headers={"Authorization": f"Bearer {self._key}"},
-            max_size=16 << 20,
-        )
+        url = self.url()
+        kw: dict[str, Any] = {
+            "additional_headers": {"Authorization": f"Bearer {self._key}"},
+            "max_size": 16 << 20,
+        }
+        if url.startswith("wss://"):
+            kw["ssl"] = _ssl_context()
+        self._cm = connect(url, **kw)
         self._ws = await self._cm.__aenter__()
         await self._send(self.session_update(system, tools))
 
@@ -121,8 +130,6 @@ class OpenAIRealtimeBackend:
             await self._ws.send(json.dumps(payload))
 
     async def send_audio(self, pcm: bytes, rate: int) -> None:
-        from .base import resample_pcm16
-
         await self._send(
             {"type": "input_audio_buffer.append", "audio": base64.b64encode(resample_pcm16(pcm, rate, 24000)).decode()}
         )
@@ -141,7 +148,7 @@ class OpenAIRealtimeBackend:
         )
         self._images.append(item_id)
         while len(self._images) > self.keep_images:
-            old = self._images.pop(0)
+            old = self._images.popleft()
             await self._send({"type": "conversation.item.delete", "item_id": old})
         self.frames_sent += 1
         return True
