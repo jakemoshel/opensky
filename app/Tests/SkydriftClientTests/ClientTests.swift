@@ -388,12 +388,46 @@ import Testing
         #expect(c.flush() == nil)
     }
 
+    @Test func chunkerHandlesBurstAndStreamingCompactionByteExactly() {
+        let samples: [Int16] = [Int16.min, -1, 0, 1, 0x0102, Int16.max]
+        let le = PCMChunker.littleEndian(samples)
+        #expect(Array(le) == [0x00, 0x80, 0xFF, 0xFF, 0x00, 0x00, 0x01, 0x00, 0x02, 0x01, 0xFF, 0x7F])
+
+        // 60 s burst at 24 kHz = 1,440,000 samples = 1,500 chunks of 960 samples
+        let sixtySec = (0..<1_440_000).map { Int16(truncatingIfNeeded: $0 &* 13) }
+        var burst = PCMChunker(chunkMs: 40)
+        let burstChunks = burst.push(sixtySec)
+        #expect(burstChunks.count == 1500)
+        #expect(burst.flush() == nil)
+
+        // Streaming in unaligned 1024-sample buffers must produce identical byte stream
+        var stream = PCMChunker(chunkMs: 40)
+        var streamData = Data()
+        var offset = 0
+        while offset < sixtySec.count {
+            let end = min(offset + 1024, sixtySec.count)
+            for chunk in stream.push(Array(sixtySec[offset..<end])) { streamData.append(chunk) }
+            offset = end
+        }
+        if let tail = stream.flush() { streamData.append(tail) }
+        let burstData = burstChunks.reduce(into: Data()) { $0.append($1) }
+        #expect(streamData == burstData)
+    }
+
     @Test func levelFollowsLoudness() {
         #expect(AudioLevel.level([Int16](repeating: 0, count: 100)) == 0)
+        #expect(AudioLevel.level([Float](repeating: 0, count: 100)) == 0)
+        #expect(AudioLevel.level([Int16]()) == 0)
+        #expect(AudioLevel.level([Float]()) == 0)
         let loud = (0..<480).map { Int16(16000 * sin(Double($0) / 3)) }
         let quiet = loud.map { $0 / 100 }
         #expect(AudioLevel.level(loud) > 0.8)
         #expect(AudioLevel.level(quiet) < AudioLevel.level(loud))
+        // Verify vDSP RMS matches scalar reference closely for Int16 and Float
+        let refRMS = (loud.reduce(0.0) { $0 + pow(Double($1) / 32768.0, 2) } / Double(loud.count)).squareRoot()
+        #expect(abs(AudioLevel.rms(loud) - refRMS) < 1e-5)
+        let floats = loud.map { Float($0) / 32768.0 }
+        #expect(abs(AudioLevel.level(floats) - AudioLevel.level(loud)) < 1e-5)
     }
 
     @Test func micStreamerHandlesGeneratedBuffersWithoutTheMic() {
