@@ -190,13 +190,26 @@ public final class BrainProcess {
         return String(decoding: d.suffix(bytes), as: UTF8.self)
     }
 
+    var stopGrace: TimeInterval = 3
+
     func stopNow() {
         guard let p = process else { return }
         if p.isRunning {
-            p.terminate()
-            let deadline = Date().addingTimeInterval(3)
-            while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+            let exited = DispatchSemaphore(value: 0)
+            p.terminationHandler = { _ in exited.signal() }
+            if p.isRunning {
+                p.terminate()
+                if p.isRunning {
+                    _ = exited.wait(timeout: .now() + stopGrace)
+                }
+            }
+            if p.isRunning {
+                kill(p.processIdentifier, SIGKILL)
+                if p.isRunning {
+                    _ = exited.wait(timeout: .now() + 0.5)
+                }
+            }
+            p.terminationHandler = nil
         }
         forget()
     }

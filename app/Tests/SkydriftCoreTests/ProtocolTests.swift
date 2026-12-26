@@ -174,4 +174,72 @@ import Testing
         #expect(payload["frontmost_pid"] == .number(92))
     }
 
+    @Test func typedEnvelopeMatchesEnvelopeByteForByteAcrossLargePayloads() throws {
+        let elements = (0..<300).map { i in
+            AXElementInfo(
+                role: i % 3 == 0 ? "AXButton" : (i % 3 == 1 ? "AXTextField" : "AXLink"),
+                title: "Item \(i)",
+                label: "Label \(i)",
+                placeholder: i % 3 == 1 ? "Placeholder \(i)" : nil,
+                id: "el_\(i)",
+                value: i % 5 == 0 ? "v_\(i)" : nil,
+                x: (i * 17) % 1280,
+                y: (i * 29) % 800,
+                w: 120,
+                h: 28
+            )
+        }
+        let ax = AXResult(queryID: "ax_300", app: "Safari", elements: elements,
+                          windows: [[0, 0, 1280, 800]], frame: [1280, 800], truncated: false, display: 1)
+        let itf = InputTextFinal(
+            text: "click submit", focusedIsText: false, focusedRole: "AXWebArea", appName: "Safari",
+            appPID: 42, axSnapshot: ax, display: 1, focusedIsAddressBar: false,
+            heard: HeardTiming(speechMS: 900, pauseMS: 250, waitMS: 120, sttMS: 80),
+            deliberate: true, utteranceID: 3
+        )
+        let meta = FrameMeta(seq: 77, width: 1280, height: 800, display: 1, scale: 2.0, changedRect: [0, 0, 400, 300])
+
+        let axLegacy = try Envelope(type: EventType.axResult, id: "evt_ax", session: "s_1", ts: 12.5, data: try JSONValue.from(ax)).encoded()
+        let axTyped = try TypedEnvelope(type: EventType.axResult, id: "evt_ax", session: "s_1", ts: 12.5, data: ax).encoded()
+        #expect(axTyped == axLegacy)
+
+        let itfLegacy = try Envelope(type: EventType.inputTextFinal, id: "evt_itf", session: "s_1", ts: 13.0, data: try JSONValue.from(itf)).encoded()
+        let itfTyped = try TypedEnvelope(type: EventType.inputTextFinal, id: "evt_itf", session: "s_1", ts: 13.0, data: itf).encoded()
+        #expect(itfTyped == itfLegacy)
+
+        let metaLegacy = try Envelope(type: EventType.mediaFrameMeta, id: "evt_fm", session: "s_1", ts: 14.0, data: try JSONValue.from(meta)).encoded()
+        let metaTyped = try TypedEnvelope(type: EventType.mediaFrameMeta, id: "evt_fm", session: "s_1", ts: 14.0, data: meta).encoded()
+        #expect(metaTyped == metaLegacy)
+    }
+
+    @Test func incomingEnvelopeDecodesFiftyCommandBatchDirectly() throws {
+        let cmds: [WireCommand] = (0..<50).map { i in
+            let args: [String: JSONValue] = [
+                "x": .number(Double(100 + i)),
+                "y": .number(Double(200 + i)),
+                "button": .string("left"),
+            ]
+            return WireCommand(cmdID: "c_\(i)", line: "click \(100 + i) \(200 + i)", frameSeq: UInt32(10 + i),
+                               mode: "drive", verb: "click", args: args)
+        }
+        let batch = CommandsEvent(cmds: cmds, turn: "t_1", frameSeq: 10)
+        let wire = try TypedEnvelope(type: EventType.commands, id: "evt_50", session: "s_1", ts: 99.5, data: batch).encoded()
+
+        let incoming = try IncomingEnvelope.decode(wire)
+        #expect(incoming.type == EventType.commands && incoming.id == "evt_50" && incoming.session == "s_1" && incoming.ts == 99.5)
+        let decoded = try incoming.payload(CommandsEvent.self)
+        #expect(decoded == batch)
+
+        let materialized = try incoming.envelope()
+        #expect(try materialized.payload(CommandsEvent.self) == batch)
+    }
+
+    @Test func envelopeDataMutationInvalidatesRawPayloadCache() throws {
+        let wire = #"{"type":"say","id":"e1","ts":1,"data":{"text":"before"}}"#
+        var env = try Envelope.decode(wire)
+        #expect(try env.payload(SayEvent.self).text == "before")
+        env.data = ["text": "after"]
+        #expect(try env.payload(SayEvent.self).text == "after")
+    }
+
 }

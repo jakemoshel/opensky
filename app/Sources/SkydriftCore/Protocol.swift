@@ -45,15 +45,28 @@ public enum EventType {
     public static let error = "error"
 }
 
-/// `{"type", "id", "session", "ts", "data"}`.
-public struct Envelope: Codable, Equatable, Sendable {
+private struct EnvelopeHeader: Decodable {
+    let type: String
+    let id: String
+    let session: String?
+    let ts: Double
+}
+
+private struct TypedPayloadContainer<Payload: Decodable>: Decodable {
+    let data: Payload
+}
+
+/// Encodes an envelope with a typed payload in a single `JSONEncoder` pass,
+/// producing byte-identical wire JSON to `Envelope` without round-tripping
+/// through `JSONValue`.
+public struct TypedEnvelope<Payload: Encodable>: Encodable {
     public var type: String
     public var id: String
     public var session: String?
     public var ts: Double
-    public var data: JSONValue
+    public var data: Payload
 
-    public init(type: String, id: String = Envelope.newID(), session: String? = nil, ts: Double, data: JSONValue = [:]) {
+    public init(type: String, id: String = Envelope.newID(), session: String? = nil, ts: Double, data: Payload) {
         self.type = type
         self.id = id
         self.session = session
@@ -61,22 +74,137 @@ public struct Envelope: Codable, Equatable, Sendable {
         self.data = data
     }
 
+    public func encoded() throws -> String {
+        try ProtocolJSON.encodeEnvelope(self)
+    }
+}
+
+/// Lightweight decoded envelope header paired with the raw UTF-8 JSON bytes
+/// of the wire message. Decodes typed payloads directly from `rawData`
+/// without constructing an intermediate `JSONValue` tree.
+public struct IncomingEnvelope: Sendable {
+    public let type: String
+    public let id: String
+    public let session: String?
+    public let ts: Double
+    public let rawData: Data
+
+    public static func decode(_ text: String) throws -> IncomingEnvelope {
+        try decode(Data(text.utf8))
+    }
+
+    public static func decode(_ raw: Data) throws -> IncomingEnvelope {
+        let header = try ProtocolJSON.decoder.decode(EnvelopeHeader.self, from: raw)
+        return IncomingEnvelope(type: header.type, id: header.id, session: header.session, ts: header.ts, rawData: raw)
+    }
+
+    /// Decode `data` directly into a typed payload from the raw wire bytes.
+    public func payload<T: Decodable>(_ type: T.Type) throws -> T {
+        try ProtocolJSON.decoder.decode(TypedPayloadContainer<T>.self, from: rawData).data
+    }
+
+    /// Materialize a full `Envelope` when dynamic `JSONValue` access is needed.
+    public func envelope() throws -> Envelope {
+        try Envelope.decode(rawData)
+    }
+}
+
+/// `{"type", "id", "session", "ts", "data"}`.
+public struct Envelope: Codable, Equatable, Sendable {
+    public var type: String
+    public var id: String
+    public var session: String?
+    public var ts: Double
+    public var data: JSONValue {
+        didSet { rawEnvelopeData = nil }
+    }
+    private var rawEnvelopeData: Data?
+
+    private enum CodingKeys: String, CodingKey {
+        case type, id, session, ts, data
+    }
+
+    public init(type: String, id: String = Envelope.newID(), session: String? = nil, ts: Double, data: JSONValue = [:]) {
+        self.type = type
+        self.id = id
+        self.session = session
+        self.ts = ts
+        self.data = data
+        self.rawEnvelopeData = nil
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = try c.decode(String.self, forKey: .type)
+        id = try c.decode(String.self, forKey: .id)
+        session = try c.decodeIfPresent(String.self, forKey: .session)
+        ts = try c.decode(Double.self, forKey: .ts)
+        data = try c.decode(JSONValue.self, forKey: .data)
+        rawEnvelopeData = nil
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(type, forKey: .type)
+        try c.encode(id, forKey: .id)
+        try c.encodeIfPresent(session, forKey: .session)
+        try c.encode(ts, forKey: .ts)
+        try c.encode(data, forKey: .data)
+    }
+
+    public static func == (lhs: Envelope, rhs: Envelope) -> Bool {
+        lhs.type == rhs.type && lhs.id == rhs.id && lhs.session == rhs.session
+            && lhs.ts == rhs.ts && lhs.data == rhs.data
+    }
+
     public static func newID() -> String {
         "evt_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(20).lowercased()
     }
 
     public func encoded() throws -> String {
-        let enc = JSONEncoder()
-        enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return String(decoding: try enc.encode(self), as: UTF8.self)
+        try ProtocolJSON.encodeEnvelope(self)
     }
 
     public static func decode(_ text: String) throws -> Envelope {
-        try JSONDecoder().decode(Envelope.self, from: Data(text.utf8))
+        try decode(Data(text.utf8))
+    }
+
+    public static func decode(_ raw: Data) throws -> Envelope {
+        if let obj = try? JSONSerialization.jsonObject(with: raw, options: []),
+           let dict = obj as? [String: Any],
+           let type = dict["type"] as? String,
+           let id = dict["id"] as? String,
+           let tsNum = dict["ts"] as? NSNumber,
+           CFGetTypeID(tsNum) != CFBooleanGetTypeID(),
+           let rawDataVal = dict["data"]
+        {
+            let session: String?
+            if let s = dict["session"] {
+                if s is NSNull {
+                    session = nil
+                } else if let str = s as? String {
+                    session = str
+                } else {
+                    return try ProtocolJSON.decoder.decode(Envelope.self, from: raw)
+                }
+            } else {
+                session = nil
+            }
+            var env = Envelope(type: type, id: id, session: session, ts: tsNum.doubleValue,
+                               data: try JSONValue.from(jsonObject: rawDataVal))
+            env.rawEnvelopeData = raw
+            return env
+        }
+        return try ProtocolJSON.decoder.decode(Envelope.self, from: raw)
     }
 
     /// Decode `data` into a typed payload.
-    public func payload<T: Decodable>(_ type: T.Type) throws -> T { try data.decode(type) }
+    public func payload<T: Decodable>(_ type: T.Type) throws -> T {
+        if let rawEnvelopeData {
+            return try ProtocolJSON.decoder.decode(TypedPayloadContainer<T>.self, from: rawEnvelopeData).data
+        }
+        return try data.decode(type)
+    }
 }
 
 // MARK: - Typed payloads (client -> brain)

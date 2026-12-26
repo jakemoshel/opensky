@@ -8,11 +8,12 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
     /// Bearer token of a brain this app started.
     let token: String?
     public var onEvent: ((Envelope) -> Void)?
+    public var onIncoming: ((IncomingEnvelope) -> Void)?
     public var onMedia: ((MediaFrame) -> Void)?
     public var onOpen: (() -> Void)?
     public var onClose: ((String) -> Void)?
     var task: URLSessionWebSocketTask?
-    lazy var session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
+    var session: URLSession?
     public private(set) var isOpen = false
     public private(set) var sentFrames = 0
     public private(set) var sentEvents = 0
@@ -20,6 +21,12 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
     public init(url: URL, token: String? = nil) {
         self.url = url
         self.token = token
+    }
+
+    private func invalidateSession() {
+        let current = session
+        session = nil
+        current?.invalidateAndCancel()
     }
 
     /// The WebSocket upgrade request. The token never leaves this Mac unencrypted.
@@ -32,12 +39,17 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
     }
 
     public func connect() {
-        let t = session.webSocketTask(with: request)
-        t.maximumMessageSize = 16 << 20
         let previous = task
-        task = t
+        task = nil
         isOpen = false
         previous?.cancel(with: .goingAway, reason: nil)
+        invalidateSession()
+
+        let s = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
+        session = s
+        let t = s.webSocketTask(with: request)
+        t.maximumMessageSize = 16 << 20
+        task = t
         t.resume()
         receive(on: t)
     }
@@ -47,10 +59,20 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
         task = nil
         isOpen = false
         socket?.cancel(with: .normalClosure, reason: nil)
+        invalidateSession()
     }
 
     public func send(_ env: Envelope) {
         guard let socket = task, let text = try? env.encoded() else { return }
+        sendEncoded(text, on: socket)
+    }
+
+    public func send<T: Encodable>(_ env: TypedEnvelope<T>) {
+        guard let socket = task, let text = try? env.encoded() else { return }
+        sendEncoded(text, on: socket)
+    }
+
+    private func sendEncoded(_ text: String, on socket: URLSessionWebSocketTask) {
         sentEvents += 1
         socket.send(.string(text)) { [weak self, weak socket] error in
             if let socket, let error { self?.reportClose("send failed: \(error.localizedDescription)", socket: socket) }
@@ -71,6 +93,16 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
     @discardableResult
     func sendCapture(_ frame: MediaFrame, metadata: Envelope, completed: @escaping (Bool) -> Void) -> Bool {
         guard let socket = task, let text = try? metadata.encoded() else { return false }
+        return sendCaptureEncoded(frame, text: text, on: socket, completed: completed)
+    }
+
+    @discardableResult
+    func sendCapture<T: Encodable>(_ frame: MediaFrame, metadata: TypedEnvelope<T>, completed: @escaping (Bool) -> Void) -> Bool {
+        guard let socket = task, let text = try? metadata.encoded() else { return false }
+        return sendCaptureEncoded(frame, text: text, on: socket, completed: completed)
+    }
+
+    private func sendCaptureEncoded(_ frame: MediaFrame, text: String, on socket: URLSessionWebSocketTask, completed: @escaping (Bool) -> Void) -> Bool {
         final class Result: @unchecked Sendable {
             let lock = NSLock()
             private var error: Error?
@@ -125,7 +157,7 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
                 let decoded: Inbound?
                 switch message {
                 case .string(let string):
-                    decoded = (try? Envelope.decode(string)).map(Inbound.event)
+                    decoded = (try? IncomingEnvelope.decode(string)).map(Inbound.incoming)
                 case .data(let data):
                     decoded = (try? MediaFrame.decode(data)).map(Inbound.media)
                 @unknown default:
@@ -133,7 +165,12 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
                 }
                 DispatchQueue.main.async { [weak self, weak socket] in
                     guard let self, let socket, self.task === socket else { return }
-                    if case .event(let event)? = decoded { self.onEvent?(event) }
+                    if case .incoming(let incoming)? = decoded {
+                        self.onIncoming?(incoming)
+                        if let onEvent = self.onEvent, let event = try? incoming.envelope() {
+                            onEvent(event)
+                        }
+                    }
                     if case .media(let media)? = decoded { self.onMedia?(media) }
                     // A callback may close or replace this socket. Never start
                     // a second receive loop on the replacement.
@@ -144,7 +181,7 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
     }
 
     private enum Inbound {
-        case event(Envelope)
+        case incoming(IncomingEnvelope)
         case media(MediaFrame)
     }
 
@@ -161,6 +198,7 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
         isOpen = false
         task = nil
         socket.cancel(with: .goingAway, reason: nil)
+        invalidateSession()
         onClose?(why)
     }
 

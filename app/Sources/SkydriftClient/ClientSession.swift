@@ -171,7 +171,7 @@ public final class ClientSession {
     public func start() {
         KeyboardLayout.shared.startObserving()  // before any command needs a key code
         connection.onOpen = { [weak self] in self?.opened() }
-        connection.onEvent = { [weak self] in self?.handle($0) }
+        connection.onIncoming = { [weak self] in self?.handle($0) }
         connection.onMedia = { [weak self] m in
             guard let self, m.kind == .voice, self.config.speakLive, !self.stopped else { return }
             self.voice.play(m.payload)
@@ -227,6 +227,7 @@ public final class ClientSession {
         queuedAfterStopID = nil
         captureSends.reset()
         captureSendEpoch = UUID()
+        connection.onIncoming = nil
         connection.onEvent = nil
         connection.onOpen = nil
         connection.onClose = nil
@@ -476,8 +477,7 @@ public final class ClientSession {
 
     func send<T: Encodable>(_ type: String, _ payload: T) {
         guard !config.requiresAppPlannerPolicy || sessionID != nil else { return }
-        guard let data = try? JSONValue.from(payload) else { return }
-        connection.send(Envelope(type: type, session: sessionID, ts: clock.now(), data: data))
+        connection.send(TypedEnvelope(type: type, session: sessionID, ts: clock.now(), data: payload))
     }
 
     public func resumeInput() {
@@ -607,12 +607,8 @@ public final class ClientSession {
         // necessarily the preceding delivery. Never claim it is a heartbeat
         // or that only a small region moved when an intermediate image was dropped.
         if ready.coalesced || lastCaptureWasSnapshot { f.changedRect = nil }
-        guard let data = try? JSONValue.from(f.meta) else {
-            captureSends.reset()
-            return
-        }
         let frame = MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg)
-        let meta = Envelope(type: EventType.mediaFrameMeta, session: sessionID, ts: clock.now(), data: data)
+        let meta = TypedEnvelope(type: EventType.mediaFrameMeta, session: sessionID, ts: clock.now(), data: f.meta)
         let accepted = connection.sendCapture(frame, metadata: meta) { [weak self] sent in
             guard let self, self.captureSendEpoch == epoch else { return }
             guard sent, self.connection.isOpen else {
@@ -689,7 +685,67 @@ public final class ClientSession {
 
     // MARK: - Incoming
 
+    private enum EventSource {
+        case envelope(Envelope)
+        case incoming(IncomingEnvelope)
+
+        var type: String {
+            switch self {
+            case .envelope(let e): return e.type
+            case .incoming(let i): return i.type
+            }
+        }
+
+        func payload<T: Decodable>(_ type: T.Type) throws -> T {
+            switch self {
+            case .envelope(let e): return try e.payload(type)
+            case .incoming(let i): return try i.payload(type)
+            }
+        }
+
+        func jsonValueData() -> JSONValue {
+            switch self {
+            case .envelope(let e): return e.data
+            case .incoming(let i): return (try? i.envelope().data) ?? [:]
+            }
+        }
+    }
+
+    private struct ActionGenerationPayload<T: Decodable>: Decodable {
+        let value: T
+        let actionGeneration: JSONValue?
+
+        private enum CodingKeys: String, CodingKey { case action_generation }
+
+        init(from decoder: Decoder) throws {
+            value = try T(from: decoder)
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            actionGeneration = try c.decodeIfPresent(JSONValue.self, forKey: .action_generation)
+        }
+    }
+
+    private struct InkDrawWithKind: Decodable {
+        let draw: InkDraw
+        let kind: String?
+
+        private enum CodingKeys: String, CodingKey { case kind }
+
+        init(from decoder: Decoder) throws {
+            draw = try InkDraw(from: decoder)
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            kind = try c.decodeIfPresent(String.self, forKey: .kind)
+        }
+    }
+
     func handle(_ env: Envelope) {
+        handleEvent(.envelope(env))
+    }
+
+    func handle(_ incoming: IncomingEnvelope) {
+        handleEvent(.incoming(incoming))
+    }
+
+    private func handleEvent(_ env: EventSource) {
         guard !config.requiresAppPlannerPolicy || sessionID != nil || env.type == EventType.sessionCreated else { return }
         switch env.type {
         case EventType.sessionCreated:
@@ -729,8 +785,9 @@ public final class ClientSession {
                 events.label(l)
             }
         case EventType.commands:
-            if let c = try? env.payload(CommandsEvent.self) {
-                if stopped || !stopBarrier.acceptsAction(env.data["action_generation"]) {
+            if let decoded = try? env.payload(ActionGenerationPayload<CommandsEvent>.self) {
+                let c = decoded.value
+                if stopped || !stopBarrier.acceptsAction(decoded.actionGeneration) {
                     let error = stopped ? "stopped" : "stale_action"
                     send(EventType.commandResults, CommandResults(results: c.cmds.map {
                         CommandResult(cmdID: $0.cmd_id, ok: false, at: clock.now(), error: error)
@@ -747,8 +804,9 @@ public final class ClientSession {
                 if s.outcome == "block" { overlay?.model.showError(s.reason.map { String($0.prefix(40)) } ?? "Blocked for safety") }
             }
         case EventType.confirmRequest:
-            if let r = try? env.payload(ConfirmRequest.self) {
-                if stopped || !stopBarrier.acceptsAction(env.data["action_generation"]) {
+            if let decoded = try? env.payload(ActionGenerationPayload<ConfirmRequest>.self) {
+                let r = decoded.value
+                if stopped || !stopBarrier.acceptsAction(decoded.actionGeneration) {
                     send(EventType.confirmReply, ConfirmReply(confirmID: r.confirm_id, approved: false))
                 } else {
                     confirm(r)
@@ -756,7 +814,9 @@ public final class ClientSession {
             }
         case EventType.inkDraw:
             guard !stopped, stopBarrier.pendingID == nil else { return }
-            if let i = try? env.payload(InkDraw.self) { ink(Self.taught(i, kind: env.data["kind"]?.string)) }
+            if let decoded = try? env.payload(InkDrawWithKind.self) {
+                ink(Self.taught(decoded.draw, kind: decoded.kind))
+            }
         case EventType.say:
             guard !stopped, stopBarrier.pendingID == nil else { return }
             if let s = try? env.payload(SayEvent.self) {
@@ -799,7 +859,7 @@ public final class ClientSession {
                 events.liveActivity(a)
             }
         case EventType.authChatGPTStatus, EventType.authChatGPTLogin, "planner.verify":
-            events.auth(env.type, env.data)
+            events.auth(env.type, env.jsonValueData())
         case EventType.clockReport:
             if let c = try? env.payload(ClockReport.self) { events.clock(c) }
         case EventType.error:
