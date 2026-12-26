@@ -159,4 +159,10 @@ import Testing
         #expect(AppName.match("whatsapp", in: installed) == "\u{200E}WhatsApp")
         #expect(AppName.match("NonExistentApp", in: installed) == nil)
     }
+
+    @Test func localizedNumberedListPrefixesAreStripped() {
+        #expect(CommandParser.parse("１. click 10 20", width: 1000, height: 1000)?.command == .click(x: 10, y: 20, button: .left, count: 1))
+        #expect(CommandParser.parse("１２) press return", width: 1000, height: 1000)?.command == .press(keys: ["return"]))
+        #expect(CommandParser.parse("١. click 50 60", width: 1000, height: 1000)?.command == .click(x: 50, y: 60, button: .left, count: 1))
+    }
 }

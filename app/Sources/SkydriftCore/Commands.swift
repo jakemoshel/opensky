@@ -214,6 +214,11 @@ public enum CommandParser {
         b >= 48 && b <= 57
     }
 
+    @inline(__always)
+    private static func isDecimalDigit(_ ch: Character) -> Bool {
+        ch.unicodeScalars.count == 1 && ch.unicodeScalars.first?.properties.numericType == .decimal
+    }
+
     static func clean(_ line: String) -> String {
         var base = line
         if base.utf8.contains(where: { $0 >= 0x80 }) {
@@ -247,6 +252,17 @@ public enum CommandParser {
                 while i < s.endIndex && isASCIIDigit(s.utf8[i]) { i = s.utf8.index(after: i) }
                 if i < s.endIndex && (s.utf8[i] == 0x2E || s.utf8[i] == 0x29) { // '.' or ')'
                     let afterPunct = s.utf8.index(after: i)
+                    if afterPunct < s.endIndex && s[afterPunct].isWhitespace {
+                        var j = afterPunct
+                        while j < s.endIndex && s[j].isWhitespace { j = s.index(after: j) }
+                        s = s[j...]
+                    }
+                }
+            } else if let b = s.utf8.first, b >= 0x80, isDecimalDigit(first) {
+                var i = s.startIndex
+                while i < s.endIndex && isDecimalDigit(s[i]) { i = s.index(after: i) }
+                if i < s.endIndex && (s[i] == "." || s[i] == ")") {
+                    let afterPunct = s.index(after: i)
                     if afterPunct < s.endIndex && s[afterPunct].isWhitespace {
                         var j = afterPunct
                         while j < s.endIndex && s[j].isWhitespace { j = s.index(after: j) }
