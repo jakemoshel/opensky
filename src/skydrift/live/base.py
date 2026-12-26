@@ -129,7 +129,7 @@ def resample_pcm16(pcm: bytes, src: int, dst: int) -> bytes:
         if res_len > m:
             return res[: 2 * m]
         if res_len > 0:
-            return res + res[-2:] * (m - res_len)
+            return res + aligned[-2:] * (m - res_len)
 
     if _np is not None and n >= 2:
         arr = _np.frombuffer(aligned, dtype="<i2")

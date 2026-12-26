@@ -72,7 +72,13 @@ def test_resample_fallback_without_audioop_or_numpy(monkeypatch):
     assert len(out_44) == max(1, int((len(pcm_44) // 2) * 24000 / 44100)) * 2
 
 
-def test_resample_huge_60s_buffer():
+def test_resample_holds_final_source_sample():
+    pcm = array.array("h", [0, 3000]).tobytes()
+    expected = array.array("h", [0, 2000, 3000]).tobytes()
+    assert resample_pcm16(pcm, 16000, 24000) == expected
+
+
+def test_resample_10s_buffer():
     pcm = _sine_pcm16(48000, 10.0)
     out = resample_pcm16(pcm, 48000, 24000)
     assert len(out) == len(pcm) // 2
