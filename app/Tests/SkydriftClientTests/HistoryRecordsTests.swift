@@ -87,4 +87,160 @@ import Testing
         #expect(new.map(\.id) == ["s_b/4", "4", "3"])
         #expect(Array(new.dropFirst()) == old)
     }
+
+    @Test func updatingCapsInMemoryTasksAtHistoryLimit() {
+        var records: [TaskRecord] = []
+        for i in 0..<5_000 {
+            records = records.updating(
+                TaskUpdated(taskID: "\(i)", state: "done", title: "Task \(i)"),
+                session: "s_bulk",
+                mode: "drive",
+                now: monday.addingTimeInterval(Double(i))
+            )
+        }
+        #expect(records.count == HistoryStore.limit)
+        #expect(records.first?.id == "s_bulk/4999")
+        #expect(records.last?.id == "s_bulk/\(5_000 - HistoryStore.limit)")
+
+        // Updating an existing task in a full list updates in place without evicting.
+        let updated = records.updating(
+            TaskUpdated(taskID: "4999", state: "done", title: "Task 4999 edited"),
+            session: "s_bulk",
+            mode: "drive",
+            now: tuesday
+        )
+        #expect(updated.count == HistoryStore.limit)
+        #expect(updated.first?.title == "Task 4999 edited")
+        #expect(updated.last?.id == records.last?.id)
+    }
+
+    @Test func rapidBurstCoalescesWritesAndFlushPersistsLatestState() throws {
+        let s = try store()
+        defer { try? FileManager.default.removeItem(at: s.url) }
+
+        var tasks: [TaskRecord] = []
+        for t in 0..<50 {
+            let tid = "\(t + 1)"
+            tasks = tasks.updating(TaskUpdated(taskID: tid, state: "active", title: "Burst \(t)"), session: "s_burst", mode: "drive", now: monday)
+            s.save(tasks)
+            for stepIndex in 0..<15 {
+                let cid = "c_\(t)_\(stepIndex)"
+                tasks = tasks.adding(Step(id: cid, line: "click \(stepIndex) 0", text: "Clicked", status: .done, ok: true, via: "ax"), session: "s_burst")
+                tasks = tasks.timing(ClockReport(cmd_id: cid, obs: 5, net: 3, inf: 80, disp: 4, app: 6, fb: 2), session: "s_burst")
+                s.save(tasks)
+            }
+            tasks = tasks.updating(TaskUpdated(taskID: tid, state: "done", title: "Burst \(t)"), session: "s_burst", mode: "drive", now: monday + 5)
+            s.save(tasks)
+        }
+
+        // Simulate app quit: flush synchronously persists the latest snapshot.
+        s.flush()
+        #expect(s.diskWriteCount <= 2)
+
+        // Read back through a fresh HistoryStore instance (simulating relaunch).
+        let reloaded = HistoryStore(url: s.url).load()
+        #expect(reloaded.count == 50)
+        #expect(reloaded.first?.id == "s_burst/50")
+        #expect(reloaded.first?.state == "done")
+        #expect(reloaded.first?.steps.count == 15)
+        #expect(reloaded.first?.steps.last?.think == 80)
+    }
+
+    @Test func hugeHistoryRoundTripsThroughFlush() throws {
+        let s = try store()
+        defer { try? FileManager.default.removeItem(at: s.url) }
+
+        let steps = (0..<40).map { i in
+            Step(id: "c_\(i)", line: "click \(i) \(i)", text: "Clicked \(i)", status: .done, ok: true, via: "ax", see: 10, send: 5, think: 120, act: 8, app: 12, check: 7)
+        }
+        let records = (0..<200).map { i in
+            TaskRecord(id: "s_big/\(i)", title: "Big task \(i)", state: "done", started: monday, ended: monday + 10, mode: "drive", steps: steps)
+        }
+        s.save(records)
+        s.flush()
+
+        let reloaded = HistoryStore(url: s.url).load()
+        #expect(reloaded.count == 200)
+        #expect(reloaded.allSatisfy { $0.steps.count == 40 })
+        #expect(reloaded.first?.id == "s_big/0")
+        #expect(reloaded.last?.id == "s_big/199")
+    }
+
+    @Test func debouncedSaveWritesLatestSnapshotWithoutExplicitFlush() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("skydrift-history-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let s = HistoryStore(url: url, debounce: 0.05)
+
+        let first = [TaskRecord]().updating(task("active", "First"), session: "s_a", mode: "drive", now: monday)
+        let second = first.updating(task("done", "Second"), session: "s_a", mode: "drive", now: monday + 2)
+        s.save(first)
+        s.save(second)
+
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(s.diskWriteCount == 1)
+
+        let reloaded = HistoryStore(url: url).load()
+        #expect(reloaded.count == 1)
+        #expect(reloaded.first?.title == "Second")
+        #expect(reloaded.first?.state == "done")
+    }
+
+    @Test func clearSupersedesPendingDebouncedSave() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("skydrift-history-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let s = HistoryStore(url: url, debounce: 1.0)
+
+        s.save([TaskRecord]().updating(task("done", "Keep"), session: "s_a", mode: "drive", now: monday))
+        s.clear()
+
+        let reloaded = HistoryStore(url: url).load()
+        #expect(reloaded.isEmpty)
+    }
+
+    @Test func missingAndCorruptedHistoryFilesRecoverCleanly() throws {
+        let missing = try store()
+        defer { try? FileManager.default.removeItem(at: missing.url) }
+        #expect(missing.load().isEmpty)
+
+        let corrupt = try store("{not valid json")
+        defer { try? FileManager.default.removeItem(at: corrupt.url) }
+        #expect(corrupt.load().isEmpty)
+
+        // Saving after corruption overwrites with valid JSON.
+        corrupt.save([TaskRecord]().updating(task("done", "Recovered"), session: "s_a", mode: "drive", now: monday))
+        corrupt.flush()
+        let recovered = HistoryStore(url: corrupt.url).load()
+        #expect(recovered.map(\.title) == ["Recovered"])
+    }
+
+    @Test func historyViewDayGroupingMatchesCalendarBoundaries() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        let now = Date(timeIntervalSince1970: 1_700_050_000)  // midday UTC
+        let todayStart = calendar.startOfDay(for: now)
+        let yesterdayStart = calendar.date(byAdding: .day, value: -1, to: todayStart)!
+        let tomorrowStart = calendar.date(byAdding: .day, value: 1, to: todayStart)!
+
+        func record(_ id: String, at date: Date) -> TaskRecord {
+            TaskRecord(id: id, title: id, state: "done", started: date, ended: date, mode: "drive")
+        }
+
+        let input = [
+            record("future", at: tomorrowStart),
+            record("today_late", at: tomorrowStart.addingTimeInterval(-1)),
+            record("today_start", at: todayStart),
+            record("yesterday_late", at: todayStart.addingTimeInterval(-1)),
+            record("yesterday_start", at: yesterdayStart),
+            record("earlier", at: yesterdayStart.addingTimeInterval(-1)),
+        ]
+
+        let grouped = HistoryView.groupByDay(input, now: now, calendar: calendar)
+        #expect(grouped.map(\.0) == ["Today", "Yesterday", "Earlier"])
+        #expect(grouped[0].1.map(\.id) == ["today_late", "today_start"])
+        #expect(grouped[1].1.map(\.id) == ["yesterday_late", "yesterday_start"])
+        #expect(grouped[2].1.map(\.id) == ["future", "earlier"])
+
+        // Empty input produces no groups.
+        #expect(HistoryView.groupByDay([], now: now, calendar: calendar).isEmpty)
+    }
 }

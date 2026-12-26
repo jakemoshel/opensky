@@ -266,6 +266,7 @@ extension AppState {
     func shutDown(grace: TimeInterval = 0.5) {
         turnOff()
         closeSession()
+        history?.flush()
         deciderProcess.stop()
         deciderInstaller.stop()
         guard let p = brain.process, p.isRunning else { return }  // only a brain this app started
