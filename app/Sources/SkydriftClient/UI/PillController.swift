@@ -183,7 +183,7 @@ public final class PillController: NSObject, NSPopoverDelegate {
         message.close()
         settle?.invalidate()
         panel.orderOut(nil)
-        model.pillRect = nil
+        if model.pillRect != nil { model.pillRect = nil }
     }
 
     /// Displays came, went or changed size.
@@ -238,7 +238,8 @@ public final class PillController: NSObject, NSPopoverDelegate {
         let next = CGRect(x: screen.frame.minX + local.minX, y: screen.frame.maxY - local.maxY, width: local.width, height: local.height)
         let old = rect
         rect = next
-        model.pillRect = Displays.toQuartz(next)
+        let quartz = Displays.toQuartz(next)
+        if model.pillRect != quartz { model.pillRect = quartz }
         settle?.invalidate()
         guard animated, old != .zero else { return finishPlacing() }
         // Room for both sizes until the spring settles; the pill hangs from
@@ -265,7 +266,8 @@ public final class PillController: NSObject, NSPopoverDelegate {
 
     private func move(by d: CGVector) {
         rect = rect.offsetBy(dx: d.dx, dy: d.dy)
-        model.pillRect = Displays.toQuartz(rect)
+        let quartz = Displays.toQuartz(rect)
+        if model.pillRect != quartz { model.pillRect = quartz }
         panel.setFrame(panel.frame.offsetBy(dx: d.dx, dy: d.dy), display: true)
     }
 

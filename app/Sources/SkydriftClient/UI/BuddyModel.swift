@@ -16,6 +16,23 @@ public final class BuddyModel: ObservableObject {
         public var scale: Double = 1
     }
 
+    /// High-frequency agent cursor state, separated from `BuddyModel` so 60 Hz
+    /// cursor flight invalidates only the cursor layer.
+    public final class CursorModel: ObservableObject {
+        @Published public internal(set) var pose = Pose()
+        @Published public internal(set) var showsCursor = false
+
+        public init() {}
+
+        func setPose(_ next: Pose) {
+            if pose != next { pose = next }
+        }
+
+        func setShowsCursor(_ next: Bool) {
+            if showsCursor != next { showsCursor = next }
+        }
+    }
+
     /// The answer card.
     public struct Bubble: Equatable {
         public enum Style: Equatable { case transcript, say }
@@ -113,8 +130,9 @@ public final class BuddyModel: ObservableObject {
 
     @Published public private(set) var state: BuddyState = .idle
     @Published public private(set) var labelText = ""
-    @Published public private(set) var pose = Pose()
-    @Published public private(set) var showsCursor = false
+    public let cursor = CursorModel()
+    public var pose: Pose { cursor.pose }
+    public var showsCursor: Bool { cursor.showsCursor }
     @Published public private(set) var bubble: Bubble?
     @Published public private(set) var confirm: Confirm?
     @Published public private(set) var ink: [Ink] = []
@@ -188,12 +206,13 @@ public final class BuddyModel: ObservableObject {
     }
 
     public func set(state s: BuddyState, text: String? = nil) {
-        if s == .listening || s == .idle, state == .working || state == .thinking || state == .done { heard = nil }
-        state = s
-        labelText = text ?? s.word
-        if s != .working { acting = nil }
-        if s != .waiting { confirm = nil }
-        if s != .working && s != .waiting && flight == nil { showsCursor = false }
+        if s == .listening || s == .idle, state == .working || state == .thinking || state == .done, heard != nil { heard = nil }
+        if state != s { state = s }
+        let nextLabel = text ?? s.word
+        if labelText != nextLabel { labelText = nextLabel }
+        if s != .working, acting != nil { acting = nil }
+        if s != .waiting, confirm != nil { confirm = nil }
+        if s != .working && s != .waiting && flight == nil { cursor.setShowsCursor(false) }
         stateReset = s == .done ? Self.now + 0.35 : (s == .error ? Self.now + 4 : nil)
         onWake?()
     }
@@ -202,9 +221,9 @@ public final class BuddyModel: ObservableObject {
     func began(_ command: Command, simulated: Bool = false) {
         guard let doing = ActionWords.doing(command) else { return }
         let words = simulated ? "Dry run: " + doing : doing
-        heard = nil
-        notice = nil
-        acting = words
+        if heard != nil { heard = nil }
+        if notice != nil { notice = nil }
+        if acting != words { acting = words }
         if state != .working { set(state: .working, text: words) }
     }
 
@@ -229,21 +248,24 @@ public final class BuddyModel: ObservableObject {
             confirmed = "Browser window ready"
             waiting = "Waiting for the page"
         default:
-            if let words = ActionWords.clicked(outcome) { acting = words } // a dry run clicks nothing
+            if let words = ActionWords.clicked(outcome), acting != words { acting = words } // a dry run clicks nothing
             return
         }
         if outcome.via == "dry-run" || outcome.via == "virtual" {
-            acting = "Dry run: opening simulated"
+            let next = "Dry run: opening simulated"
+            if acting != next { acting = next }
         } else if !outcome.ok {
             if outcome.error == "cancelled" {
-                acting = "Opening canceled"
+                let next = "Opening canceled"
+                if acting != next { acting = next }
             } else {
                 showError("Couldn’t open \(destination)")
             }
         } else {
             // A Workspace ACK can mean only that the process started. A URL
             // ACK does not prove the page loaded, even with a visible window.
-            acting = outcome.observed["window_visible"] == "true" ? confirmed : waiting
+            let next = outcome.observed["window_visible"] == "true" ? confirmed : waiting
+            if acting != next { acting = next }
         }
     }
 
@@ -268,25 +290,25 @@ public final class BuddyModel: ObservableObject {
     /// The user's own words, transcribed or typed.
     public func transcript(_ text: String) {
         guard !text.isEmpty else { return }
-        notice = nil
-        hearing = nil
-        bubble = nil
+        if notice != nil { notice = nil }
+        if hearing != nil { hearing = nil }
+        if bubble != nil { bubble = nil }
         heard = Heard(text: text, until: Self.now + Self.heardFor)
         onWake?()
     }
 
     /// The user began to speak: the last request is history.
     public func speechStarted() {
-        hearing = nil
-        heard = nil
-        notice = nil
-        bubble = nil
+        if hearing != nil { hearing = nil }
+        if heard != nil { heard = nil }
+        if notice != nil { notice = nil }
+        if bubble != nil { bubble = nil }
     }
 
     /// What the user said so far. Only the pill and the command bar show it.
     public func partialTranscript(_ text: String) {
         guard !text.isEmpty else { return }
-        hearing = text
+        if hearing != text { hearing = text }
     }
 
     /// The sentence came to nothing, or the microphone is off.
@@ -295,7 +317,7 @@ public final class BuddyModel: ObservableObject {
     }
 
     public func requestConfirm(id: String, summary: String, countdown: Double) {
-        notice = nil
+        if notice != nil { notice = nil }
         set(state: .waiting)
         confirm = Confirm(id: id, prompt: ConfirmPrompt(summary: summary), total: max(1, countdown), start: Self.now)
         onWake?()
@@ -313,15 +335,18 @@ public final class BuddyModel: ObservableObject {
         guard var c = confirm else { return }
         let t = Self.now
         if inside, c.hoverStart == nil { c.hoverStart = t }
-        if !inside, let h = c.hoverStart { c.pausedFor += t - h; c.hoverStart = nil }
+        else if !inside, let h = c.hoverStart { c.pausedFor += t - h; c.hoverStart = nil }
+        else { return }
         confirm = c
     }
 
     /// Loudness 0...1. Room noise at the bottom of the scale counts as silence.
     public func setMicLevel(_ level: Double) {
         let floor = 0.12
-        levels = (levels + [min(1, max(0, (level - floor) / (1 - floor)))]).suffix(LineGeometry.points)
-        if !micOn { objectWillChange.send() }  // `pill` depends on it only then
+        let wasAudible = (levels.last ?? 0) > 0
+        let sample = min(1, max(0, (level - floor) / (1 - floor)))
+        levels = (levels + [sample]).suffix(LineGeometry.points)
+        if !micOn, state == .listening, (sample > 0) != wasAudible { objectWillChange.send() }  // `pill` depends on it only then
     }
 
     public func draw(_ i: Ink) {
@@ -338,16 +363,20 @@ public final class BuddyModel: ObservableObject {
 
     func moveMark(_ id: UUID, to shape: TextMark.Shape?) {
         guard let i = marks.firstIndex(where: { $0.id == id }) else { return }
-        if let shape { marks[i].shape = shape } else { marks.remove(at: i) }
+        if let shape {
+            if marks[i].shape != shape { marks[i].shape = shape }
+        } else {
+            marks.remove(at: i)
+        }
     }
 
     /// Move the agent's cursor to a global point. Nothing waits for it.
     public func fly(to target: CGPoint) {
-        let start = followPointer && !showsCursor ? Displays.pointer : pose.tip
-        showsCursor = true
+        let start = followPointer && !cursor.showsCursor ? Displays.pointer : cursor.pose.tip
+        cursor.setShowsCursor(true)
         if Sky.Motion.reduced {
             flight = nil
-            pose = Pose(tip: target)
+            cursor.setPose(Pose(tip: target))
         } else {
             flight = Flight.plan(from: start, to: target, at: Self.now)
         }
@@ -371,27 +400,35 @@ public final class BuddyModel: ObservableObject {
 
     /// The session closed: nothing it asked or started is still true.
     func endActivity() {
-        hearing = nil
-        heard = nil
+        if hearing != nil { hearing = nil }
+        if heard != nil { heard = nil }
         flight = nil
         set(state: .idle)
-        showsCursor = false
+        cursor.setShowsCursor(false)
     }
 
     public func clearCallouts() {
-        ink = []
-        marks = []
-        bubble = nil
+        if !ink.isEmpty { ink = [] }
+        if !marks.isEmpty { marks = [] }
+        if bubble != nil { bubble = nil }
     }
 
-    func dropMarks() { marks = [] }
+    func dropMarks() {
+        if !marks.isEmpty { marks = [] }
+    }
 
-    func removeInk(_ ids: Set<UUID>) { ink.removeAll { ids.contains($0.id) } }
+    func removeInk(_ ids: Set<UUID>) {
+        guard !ids.isEmpty, ink.contains(where: { ids.contains($0.id) }) else { return }
+        ink.removeAll { ids.contains($0.id) }
+    }
 
     /// Screen callouts point at one app; another one in front makes them wrong.
     /// The answer card hangs from the pill and stays visible for its own timer.
     func appActivated(_ pid: pid_t, own: pid_t = ProcessInfo.processInfo.processIdentifier) {
-        if pid != own, pid != calloutApp { (ink, marks) = ([], []) }
+        if pid != own, pid != calloutApp {
+            if !ink.isEmpty { ink = [] }
+            if !marks.isEmpty { marks = [] }
+        }
     }
 
     // MARK: - Time
@@ -406,12 +443,13 @@ public final class BuddyModel: ObservableObject {
 
     public func advance(pointer: CGPoint, now t: Double = BuddyModel.now) {
         if let f = flight {
-            let p = f.pose(at: t)
-            pose = Pose(tip: p.point, tilt: p.tilt, scale: p.scale)
             if f.finished(at: t) {
                 flight = nil
-                pose = Pose(tip: f.end)
-                if state != .working && state != .waiting { showsCursor = false }
+                cursor.setPose(Pose(tip: f.end))
+                if state != .working && state != .waiting { cursor.setShowsCursor(false) }
+            } else {
+                let p = f.pose(at: t)
+                cursor.setPose(Pose(tip: p.point, tilt: p.tilt, scale: p.scale))
             }
         }
         if let r = stateReset, t > r { set(state: .idle) }

@@ -3,14 +3,60 @@ import WebKit
 
 /// Hosts a local JSON Render catalog inside the existing click-through panel.
 struct AnnotationView: NSViewRepresentable {
-    struct Reply {
+    struct Reply: Equatable {
         let text: String
         let frame: CGRect
         let below: Bool
     }
 
+    struct SpecKey: Equatable {
+        let circles: [BuddyModel.Ink]
+        let labels: [CalloutsView.PlacedCaption]
+        let reply: Reply?
+        let origin: CGPoint
+        let color: OverlayColor
+
+        func buildSpec() -> [String: Any] {
+            var elements: [String: [String: Any]] = [:]
+            elements.reserveCapacity(circles.count + labels.count + (reply == nil ? 1 : 2))
+            var children: [String] = []
+            children.reserveCapacity(circles.count + labels.count + (reply == nil ? 0 : 1))
+            func append(_ type: String, key: String, props: [String: Any]) {
+                children.append(key)
+                elements[key] = ["type": type, "props": props, "children": [] as [String]]
+            }
+            let tint = String(format: "#%06X", color.hex)
+            for item in circles where !item.rect.isEmpty && !item.rect.isInfinite {
+                let rect = item.rect
+                let props: [String: Any] = [
+                    "x": rect.minX - origin.x, "y": rect.minY - origin.y,
+                    "width": rect.width, "height": rect.height,
+                    "color": tint, "stroke": color.stroke,
+                ]
+                append("Circle", key: item.id.uuidString, props: props)
+            }
+            for item in labels {
+                let ink = item.ink
+                let place = item.place
+                append("Label", key: ink.id.uuidString, props: [
+                    "text": ink.text ?? "", "x": place.frame.minX, "y": place.frame.minY,
+                    "width": place.frame.width, "fromX": place.start.x, "fromY": place.start.y,
+                    "targetX": place.target.x, "targetY": place.target.y, "color": tint,
+                ])
+            }
+            if let reply {
+                append("Reply", key: "reply", props: [
+                    "text": reply.text, "x": reply.frame.minX, "y": reply.frame.minY,
+                    "width": reply.frame.width, "height": reply.frame.height, "below": reply.below,
+                ])
+            }
+            elements["overlay"] = ["type": "Overlay", "props": [:] as [String: Any], "children": children]
+            return ["root": "overlay", "elements": elements]
+        }
+    }
+
     let circles: [BuddyModel.Ink]
-    let labels: [(ink: BuddyModel.Ink, place: CalloutLayout.Caption)]
+    let labels: [CalloutsView.PlacedCaption]
     let reply: Reply?
     let origin: CGPoint
     let color: OverlayColor
@@ -35,42 +81,15 @@ struct AnnotationView: NSViewRepresentable {
     }
 
     func updateNSView(_ view: WKWebView, context: Context) {
-        var elements: [String: [String: Any]] = [:]
-        var children: [String] = []
-        func append(_ type: String, key: String, props: [String: Any]) {
-            children.append(key)
-            elements[key] = ["type": type, "props": props, "children": [] as [String]]
-        }
-        let tint = String(format: "#%06X", color.hex)
-        for item in circles where !item.rect.isEmpty && !item.rect.isInfinite {
-            let rect = item.rect
-            let props: [String: Any] = [
-                "x": rect.minX - origin.x, "y": rect.minY - origin.y,
-                "width": rect.width, "height": rect.height,
-                "color": tint, "stroke": color.stroke,
-            ]
-            append("Circle", key: item.id.uuidString, props: props)
-        }
-        for (ink, place) in labels {
-            append("Label", key: ink.id.uuidString, props: [
-                "text": ink.text ?? "", "x": place.frame.minX, "y": place.frame.minY,
-                "width": place.frame.width, "fromX": place.start.x, "fromY": place.start.y,
-                "targetX": place.target.x, "targetY": place.target.y, "color": tint,
-            ])
-        }
-        if let reply {
-            append("Reply", key: "reply", props: [
-                "text": reply.text, "x": reply.frame.minX, "y": reply.frame.minY,
-                "width": reply.frame.width, "height": reply.frame.height, "below": reply.below,
-            ])
-        }
-        elements["overlay"] = ["type": "Overlay", "props": [:] as [String: Any], "children": children]
-        context.coordinator.update(["root": "overlay", "elements": elements], in: view)
+        let key = SpecKey(circles: circles, labels: labels, reply: reply, origin: origin, color: color)
+        context.coordinator.update(key, in: view)
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         private var ready = false
+        private var lastKey: SpecKey?
         private var spec = NSDictionary()
+        private(set) var specBuildCount = 0
 
         func load(_ view: WKWebView) {
             ready = false
@@ -78,10 +97,14 @@ struct AnnotationView: NSViewRepresentable {
             view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
         }
 
-        func update(_ next: [String: Any], in view: WKWebView) {
-            guard !spec.isEqual(to: next) else { return }
-            spec = next as NSDictionary
+        @discardableResult
+        func update(_ next: SpecKey, in view: WKWebView) -> Bool {
+            guard lastKey != next else { return false }
+            lastKey = next
+            specBuildCount += 1
+            spec = next.buildSpec() as NSDictionary
             if ready { render(in: view) }
+            return true
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

@@ -44,9 +44,18 @@ enum CalloutLayout {
 
     /// Captions in drawing order, each avoiding the ones before it and every target.
     static func captions(_ callouts: [(size: CGSize, target: CGRect)], visible: CGRect) -> [Caption] {
-        callouts.reduce(into: []) { done, c in
-            done.append(place(c.size, at: c.target, visible: visible, others: done.map(\.frame) + callouts.map(\.target).filter { $0 != c.target }))
+        guard !callouts.isEmpty else { return [] }
+        var done: [Caption] = []
+        done.reserveCapacity(callouts.count)
+        var others: [CGRect] = []
+        others.reserveCapacity(callouts.count * 2)
+        for c in callouts {
+            others.removeAll(keepingCapacity: true)
+            for placed in done { others.append(placed.frame) }
+            for other in callouts where other.target != c.target { others.append(other.target) }
+            done.append(place(c.size, at: c.target, visible: visible, others: others))
         }
+        return done
     }
 
     private static func caption(_ size: CGSize, at t: CGRect, on side: Side) -> Caption {
@@ -84,12 +93,14 @@ enum CalloutLayout {
                width: r.width, height: r.height)
     }
 
+    private static let defaultLineHeight: CGFloat = NSLayoutManager().defaultLineHeight(for: Sky.strongMetrics)
+
     /// The caption's size with its padding: at most `maxWidth` wide and `maxLines` tall.
     static func size(of text: String) -> CGSize {
         let font = Sky.strongMetrics
         let limit = CGSize(width: maxWidth - padding.width * 2, height: .greatestFiniteMagnitude)
         let box = (text as NSString).boundingRect(with: limit, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
-        let line = NSLayoutManager().defaultLineHeight(for: font)
+        let line = defaultLineHeight
         return CGSize(width: min(limit.width, box.width.rounded(.up) + 1) + padding.width * 2,
                       height: min(box.height, line * CGFloat(maxLines)).rounded(.up) + padding.height * 2)
     }
@@ -195,22 +206,42 @@ struct CaptionView: View {
 
 /// Every callout on one screen.
 struct CalloutsView: View {
+    struct PlacedCaption: Equatable {
+        let ink: BuddyModel.Ink
+        let place: CalloutLayout.Caption
+    }
+
     let ink: [BuddyModel.Ink]
     /// Quartz origin of this screen, and its area free of menu bar and Dock.
     let origin: CGPoint
     let visible: CGRect
     let color: OverlayColor
+    let captions: [PlacedCaption]
+
+    init(ink: [BuddyModel.Ink], origin: CGPoint, visible: CGRect, color: OverlayColor) {
+        self.ink = ink
+        self.origin = origin
+        self.visible = visible
+        self.color = color
+        let captioned = ink.filter { $0.isCallout && !($0.text ?? "").isEmpty }
+        if captioned.isEmpty {
+            self.captions = []
+        } else {
+            let localVisible = visible.offsetBy(dx: -origin.x, dy: -origin.y)
+            let inputs = captioned.map { item -> (size: CGSize, target: CGRect) in
+                let r = item.rect.offsetBy(dx: -origin.x, dy: -origin.y)
+                let t = item.shape == "box" ? r.insetBy(dx: -CalloutLayout.outset, dy: -CalloutLayout.outset) : r
+                return (CalloutLayout.size(of: item.text ?? ""), t)
+            }
+            let places = CalloutLayout.captions(inputs, visible: localVisible)
+            self.captions = zip(captioned, places).map { PlacedCaption(ink: $0, place: $1) }
+        }
+    }
 
     private func local(_ r: CGRect) -> CGRect { r.offsetBy(dx: -origin.x, dy: -origin.y) }
 
     private func target(_ i: BuddyModel.Ink) -> CGRect {
         i.shape == "box" ? local(i.rect).insetBy(dx: -CalloutLayout.outset, dy: -CalloutLayout.outset) : local(i.rect)
-    }
-
-    var captions: [(ink: BuddyModel.Ink, place: CalloutLayout.Caption)] {
-        let captioned = ink.filter { $0.isCallout && !($0.text ?? "").isEmpty }
-        let places = CalloutLayout.captions(captioned.map { (CalloutLayout.size(of: $0.text ?? ""), target($0)) }, visible: local(visible))
-        return Array(zip(captioned, places))
     }
 
     var body: some View {
@@ -226,8 +257,8 @@ struct CalloutsView: View {
                 }
                 .transition(.opacity)
             }
-            ForEach(captions.filter { $0.ink.shape != "label" }, id: \.ink.id) { i, place in
-                CaptionView(text: i.text ?? "", place: place, color: color).transition(.opacity)
+            ForEach(captions.filter { $0.ink.shape != "label" }, id: \.ink.id) { item in
+                CaptionView(text: item.ink.text ?? "", place: item.place, color: color).transition(.opacity)
             }
         }
     }
