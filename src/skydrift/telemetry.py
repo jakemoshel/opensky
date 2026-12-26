@@ -13,6 +13,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 import json
 import os
+import re
 import time
 import uuid
 from pathlib import Path
@@ -101,6 +102,7 @@ class Telemetry:
         self.path: Path | None = None
         self.muted = False  # set while a password may be in what is logged
         self.hidden: frozenset[str] = frozenset()  # words that are never written, even later
+        self._hidden_compiled: tuple[frozenset[str], re.Pattern[str]] | None = None
         self._fh = None
         if enabled:
             d = Path(runs_dir).expanduser()
@@ -126,9 +128,18 @@ class Telemetry:
         self.hidden |= {json.dumps(t)[1:-1] for t in texts if t.strip()}
 
     def _without_hidden(self, line: str) -> str:
-        for secret in self.hidden:
-            line = line.replace(secret, "[hidden]")
-        return line
+        hidden = self.hidden
+        if not hidden:
+            return line
+        if len(hidden) == 1:
+            return line.replace(next(iter(hidden)), "[hidden]")
+        compiled = self._hidden_compiled
+        if compiled is None or compiled[0] is not hidden:
+            pattern = re.compile("|".join(re.escape(s) for s in sorted(hidden, key=len, reverse=True)))
+            self._hidden_compiled = (hidden, pattern)
+        else:
+            pattern = compiled[1]
+        return pattern.sub("[hidden]", line)
 
     def close(self) -> None:
         if self._fh:
