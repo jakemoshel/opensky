@@ -491,9 +491,6 @@ class GeminiLiveSession:
             except Exception:
                 pass
 
-    def reset_cancel(self) -> None:
-        self._cancel_event.clear()
-
     def _handle_control_fields(self, msg: Mapping[str, Any]) -> None:
         update = msg.get("sessionResumptionUpdate") or msg.get("session_resumption_update")
         if isinstance(update, Mapping):

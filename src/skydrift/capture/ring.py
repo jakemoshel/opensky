@@ -81,14 +81,6 @@ class FrameRing:
     def seq(self) -> int:
         return self._seq
 
-    def changed_after(self, t: float) -> Frame | None:
-        """First kept frame marked changed with capture time > t."""
-        with self._lock:
-            for f in self._frames:
-                if f.changed and f.t > t:
-                    return f
-        return None
-
     async def wait_for(self, predicate, timeout: float, poll: float = 0.015) -> Frame | None:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout

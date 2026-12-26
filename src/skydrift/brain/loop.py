@@ -720,7 +720,6 @@ class Brain:
         line_start: float | None = None
         stopped = False
         text_parts: list[str] = []
-        timing_obj = None
         turn_nav_stage = 0
         turn_typed: str | None = None  # typed by the line before; None until the turn has one
 

@@ -108,14 +108,3 @@ async def sse_json(
                     yield json.loads(data)
                 except json.JSONDecodeError:
                     continue
-
-
-async def post_json(
-    url: str, *, headers: dict[str, str], payload: dict[str, Any], base_url: str = "", timeout: float | None = None
-) -> dict[str, Any]:
-    c = client(base_url)
-    async with _reaching(url):
-        resp = await c.post(url, headers=headers, json=payload, timeout=timeout or DEFAULT_TIMEOUT)
-    if resp.status_code >= 400:
-        raise ProviderError(f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(resp.content)}")
-    return resp.json()
