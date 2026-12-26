@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SkydriftClient
 import SkydriftCore
 
@@ -42,16 +43,28 @@ extension [TaskRecord] {
         return firstIndex { $0.id.hasPrefix(prefix) && match($0) }
     }
 
-    /// Add or update the record of a task. The newest task comes first.
-    func updating(_ t: TaskUpdated, session: String, mode: String, now: Date = Date()) -> [TaskRecord] {
+    /// Add or update the record of a task. The newest task comes first, capped at `limit`.
+    func updating(_ t: TaskUpdated, session: String, mode: String, now: Date = Date(), limit: Int = HistoryStore.limit) -> [TaskRecord] {
         let id = Self.recordID(session: session, task: t.task_id)
-        let old = first { $0.id == id }
-        var record = old ?? TaskRecord(id: id, title: t.title, state: t.state, started: now, mode: mode)
-        record.state = t.state
-        record.title = t.title
+        if let index = firstIndex(where: { $0.id == id }) {
+            var record = self[index]
+            record.state = t.state
+            record.title = t.title
+            if let notes = t.notes { record.notes = notes }
+            if t.state == "done" || t.state == "stopped" { record.ended = record.ended ?? now }
+            var out = self
+            out[index] = record
+            return out
+        }
+        var record = TaskRecord(id: id, title: t.title, state: t.state, started: now, mode: mode)
         if let notes = t.notes { record.notes = notes }
-        if t.state == "done" || t.state == "stopped" { record.ended = record.ended ?? now }
-        return old == nil ? [record] + self : map { $0.id == id ? record : $0 }
+        if t.state == "done" || t.state == "stopped" { record.ended = now }
+        guard limit > 0 else { return [] }
+        var out: [TaskRecord] = []
+        out.reserveCapacity(Swift.min(count + 1, limit))
+        out.append(record)
+        if limit > 1 { out.append(contentsOf: prefix(limit - 1)) }
+        return out
     }
 
     /// Add a step to the session's active task, or replace the one with its id.
@@ -114,9 +127,31 @@ extension Step {
 }
 
 /// History lives in one JSON file in Application Support.
-struct HistoryStore {
+/// Saves are coalesced and written asynchronously on a serial background queue
+/// so `@MainActor` never blocks on JSON encoding or disk I/O.
+final class HistoryStore: @unchecked Sendable {
     static let limit = 200
+    static let defaultDebounce: TimeInterval = 0.3
+
     let url: URL
+    private let debounce: TimeInterval
+    private let queue = DispatchQueue(label: "ai.skydrift.history-store", qos: .utility)
+    private let encoder = JSONEncoder()
+
+    private struct Pending {
+        var tasks: [TaskRecord]?
+        var scheduled = false
+    }
+    private let pending = OSAllocatedUnfairLock(initialState: Pending())
+    private var _diskWriteCount = 0
+
+    /// Number of atomic disk writes completed (for tests and benchmarks).
+    var diskWriteCount: Int { queue.sync { _diskWriteCount } }
+
+    init(url: URL, debounce: TimeInterval = HistoryStore.defaultDebounce) {
+        self.url = url
+        self.debounce = debounce
+    }
 
     static var standard: HistoryStore {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Skydrift")
@@ -126,13 +161,57 @@ struct HistoryStore {
 
     /// Tasks still open in the file belong to a run that crashed. Their end is unknown.
     func load() -> [TaskRecord] {
+        flush()
         guard let d = try? Data(contentsOf: url) else { return [] }
         return ((try? JSONDecoder().decode([TaskRecord].self, from: d)) ?? []).map { $0.stoppedIfOpen(at: nil) }
     }
 
+    /// Schedule an asynchronous coalesced save of the latest snapshot.
     func save(_ tasks: [TaskRecord]) {
+        let shouldSchedule = pending.withLock { state -> Bool in
+            state.tasks = tasks
+            if state.scheduled { return false }
+            state.scheduled = true
+            return true
+        }
+        guard shouldSchedule else { return }
+        if debounce <= 0 {
+            queue.async { self.writePending() }
+        } else {
+            queue.asyncAfter(deadline: .now() + debounce) { self.writePending() }
+        }
+    }
+
+    /// Synchronously flush any pending save to disk so no history is lost on quit.
+    func flush() {
+        queue.sync {
+            self.writePending()
+        }
+    }
+
+    /// Clear history on disk immediately, superseding any pending save.
+    func clear() {
+        save([])
+        flush()
+    }
+
+    private func writePending() {
+        let snapshot: [TaskRecord]? = pending.withLock { state in
+            state.scheduled = false
+            let tasks = state.tasks
+            state.tasks = nil
+            return tasks
+        }
+        guard let snapshot else { return }
+        writeToDisk(snapshot)
+    }
+
+    private func writeToDisk(_ tasks: [TaskRecord]) {
         do {
-            try JSONEncoder().encode(Array(tasks.prefix(Self.limit))).write(to: url, options: .atomic)
+            let capped = tasks.count > Self.limit ? Array(tasks.prefix(Self.limit)) : tasks
+            let data = try encoder.encode(capped)
+            try data.write(to: url, options: .atomic)
+            _diskWriteCount += 1
         } catch {
             NSLog("Skydrift: history not saved: %@", error.localizedDescription)
         }

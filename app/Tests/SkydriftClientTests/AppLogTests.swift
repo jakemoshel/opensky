@@ -32,4 +32,39 @@ struct AppLogTests {
         log.flush()
         #expect(try lines().map { $0["text"] as? String } == ["new"])
     }
+
+    @Test func longLivedSessionRotatesMultipleTimesWithinLimit() throws {
+        let limit = 500
+        let log = AppLog(file: file, limit: limit)
+        let payload = String(repeating: "a", count: 60)
+        for i in 0..<60 {
+            log.write("entry-\(i)-\(payload)")
+            if i % 5 == 4 {
+                log.flush()
+                let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
+                let size = try #require(attrs[.size] as? Int)
+                #expect(size <= limit)
+                #expect(attrs[.posixPermissions] as? Int == 0o600)
+            }
+        }
+        log.flush()
+        let finalSize = try #require(try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int)
+        #expect(finalSize > 0 && finalSize <= limit)
+        let parsed = try lines()
+        #expect(parsed.last?["text"] as? String == "entry-59-\(payload)")
+    }
+
+    @Test func singleLineOverLimitWritesThenRotatesOnNextWrite() throws {
+        let log = AppLog(file: file, limit: 100)
+        let big = String(repeating: "z", count: 150)
+        log.write(big)
+        log.flush()
+        #expect(try lines().map { $0["text"] as? String } == [big])
+
+        log.write("small")
+        log.flush()
+        #expect(try lines().map { $0["text"] as? String } == ["small"])
+        let size = try #require(try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int)
+        #expect(size <= 100)
+    }
 }

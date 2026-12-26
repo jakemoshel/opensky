@@ -12,15 +12,53 @@ struct HistoryView: View {
         query.isEmpty ? state.tasks : state.tasks.filter { $0.title.localizedCaseInsensitiveContains(query) }
     }
 
+    struct DayBounds {
+        let todayStart: Date
+        let tomorrowStart: Date
+        let yesterdayStart: Date
+
+        init(now: Date = Date(), calendar: Calendar = .current) {
+            let today = calendar.startOfDay(for: now)
+            self.todayStart = today
+            self.tomorrowStart = calendar.date(byAdding: .day, value: 1, to: today) ?? today.addingTimeInterval(86_400)
+            self.yesterdayStart = calendar.date(byAdding: .day, value: -1, to: today) ?? today.addingTimeInterval(-86_400)
+        }
+
+        func label(for date: Date) -> String {
+            if date >= todayStart && date < tomorrowStart { return "Today" }
+            if date >= yesterdayStart && date < todayStart { return "Yesterday" }
+            return "Earlier"
+        }
+    }
+
+    static func groupByDay(_ tasks: [TaskRecord], now: Date = Date(), calendar: Calendar = .current) -> [(String, [TaskRecord])] {
+        let bounds = DayBounds(now: now, calendar: calendar)
+        var today: [TaskRecord] = []
+        var yesterday: [TaskRecord] = []
+        var earlier: [TaskRecord] = []
+        for task in tasks {
+            let d = task.started
+            if d >= bounds.todayStart && d < bounds.tomorrowStart {
+                today.append(task)
+            } else if d >= bounds.yesterdayStart && d < bounds.todayStart {
+                yesterday.append(task)
+            } else {
+                earlier.append(task)
+            }
+        }
+        var result: [(String, [TaskRecord])] = []
+        if !today.isEmpty { result.append(("Today", today)) }
+        if !yesterday.isEmpty { result.append(("Yesterday", yesterday)) }
+        if !earlier.isEmpty { result.append(("Earlier", earlier)) }
+        return result
+    }
+
     private static func day(_ date: Date) -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(date) { return "Today" }
-        return calendar.isDateInYesterday(date) ? "Yesterday" : "Earlier"
+        DayBounds().label(for: date)
     }
 
     private var groups: [(String, [TaskRecord])] {
-        let byDay = Dictionary(grouping: filtered) { Self.day($0.started) }
-        return ["Today", "Yesterday", "Earlier"].compactMap { day in byDay[day].map { (day, $0) } }
+        Self.groupByDay(filtered)
     }
 
     var body: some View {

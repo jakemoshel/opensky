@@ -42,9 +42,7 @@ struct OverlayRootView: View {
             // Load the local renderer when the panel opens, before the first mark.
             AnnotationView(circles: circles, labels: labels, reply: reply, origin: origin, color: model.overlayColor)
                 .frame(width: screen.frame.width, height: screen.frame.height)
-            if model.showsCursor, screen.frame.contains(model.pose.tip) {
-                AgentCursor(pose: model.pose, origin: origin, color: model.overlayColor)
-            }
+            OverlayCursorLayer(cursor: model.cursor, screenFrame: screen.frame, origin: origin, color: model.overlayColor)
         }
         .frame(width: screen.frame.width, height: screen.frame.height)
         .allowsHitTesting(false)
@@ -55,6 +53,21 @@ struct OverlayRootView: View {
               screen.frame.contains(CGPoint(x: pill.midX, y: pill.midY)) else { return nil }
         let (area, below) = AnswerCard.area(pill: pill, visible: screen.visible)
         return .init(text: bubble.text, frame: area.offsetBy(dx: -origin.x, dy: -origin.y), below: below)
+    }
+}
+
+/// Observes only `BuddyModel.CursorModel` so 60 Hz cursor motion never
+/// invalidates callouts, marks, or the annotation renderer.
+struct OverlayCursorLayer: View {
+    @ObservedObject var cursor: BuddyModel.CursorModel
+    let screenFrame: CGRect
+    let origin: CGPoint
+    let color: OverlayColor
+
+    var body: some View {
+        if cursor.showsCursor, screenFrame.contains(cursor.pose.tip) {
+            AgentCursor(pose: cursor.pose, origin: origin, color: color)
+        }
     }
 }
 

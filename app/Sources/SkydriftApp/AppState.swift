@@ -423,7 +423,7 @@ final class AppState: ObservableObject {
     /// Forget every task and start a fresh session.
     func resetMemory() {
         tasks = []
-        history?.save([])
+        history?.clear()
         request = nil
         pendingText = []
         overlay.model.clearCallouts()
