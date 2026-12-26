@@ -97,4 +97,72 @@ import Testing
         #expect(Keys.flags(for: ["cmd", "shift"]) == 0x0012_0000)
         #expect(Keys.codes["return"] == 36)
     }
+
+    @Test func streamingTenThousandLinesMatchesChunkedFeed() {
+        let templates = [
+            "click 100 200",
+            "move 50 60",
+            "drag 1 2 300 400",
+            #"type "hello world""#,
+            "- click(10, 20);",
+            #"box 10 20 300 40 "Caption""#,
+            "I will click the button now",
+            "# comment",
+            "click 10 20 sideways",
+            "wait 250",
+        ]
+        var blob = ""
+        blob.reserveCapacity(250_000)
+        for i in 0..<10_000 {
+            blob += templates[i % templates.count]
+            blob += "\n"
+        }
+
+        var single = LineParser(width: 1280, height: 800)
+        let singleRes = single.feed(blob) + single.flush()
+        #expect(singleRes.count == 8_000) // 10k minus 1k prose minus 1k comments
+        #expect(single.count == 8_000)
+        #expect(single.prose.count == 2_000) // prose + comments both fall through to prose
+        #expect(single.buffer.isEmpty)
+        #expect(singleRes.first?.index == 0)
+        #expect(singleRes.last?.index == 7_999)
+
+        // Chunked feed splitting across line boundaries produces identical results.
+        var chunked = LineParser(width: 1280, height: 800)
+        var chunkedRes: [ParsedLine] = []
+        var idx = blob.startIndex
+        while idx < blob.endIndex {
+            let next = blob.index(idx, offsetBy: 137, limitedBy: blob.endIndex) ?? blob.endIndex
+            chunkedRes += chunked.feed(String(blob[idx..<next]))
+            idx = next
+        }
+        chunkedRes += chunked.flush()
+        #expect(chunkedRes.count == singleRes.count)
+        #expect(chunked.prose.count == single.prose.count)
+        #expect(chunked.buffer.isEmpty)
+    }
+
+    @Test func appNameMatchHandlesFiveHundredApps() {
+        var installed: [String] = []
+        installed.reserveCapacity(505)
+        for i in 0..<500 {
+            installed.append(i % 10 == 0 ? "SampleApp\(i) (Beta)" : "SampleApp\(i)")
+        }
+        installed.append(contentsOf: ["VoiceMemos", "Google Chrome", "\u{200E}WhatsApp"])
+
+        #expect(AppName.match("SampleApp42", in: installed) == "SampleApp42")
+        #expect(AppName.match("sampleapp42", in: installed) == "SampleApp42")
+        #expect(AppName.match("SampleApp20", in: installed) == "SampleApp20 (Beta)")
+        #expect(AppName.match("SampleApp20 app", in: installed) == "SampleApp20 (Beta)")
+        #expect(AppName.match("voice memos", in: installed) == "VoiceMemos")
+        #expect(AppName.match("chrome browser", in: installed) == "Google Chrome")
+        #expect(AppName.match("whatsapp", in: installed) == "\u{200E}WhatsApp")
+        #expect(AppName.match("NonExistentApp", in: installed) == nil)
+    }
+
+    @Test func localizedNumberedListPrefixesAreStripped() {
+        #expect(CommandParser.parse("１. click 10 20", width: 1000, height: 1000)?.command == .click(x: 10, y: 20, button: .left, count: 1))
+        #expect(CommandParser.parse("１２) press return", width: 1000, height: 1000)?.command == .press(keys: ["return"]))
+        #expect(CommandParser.parse("١. click 50 60", width: 1000, height: 1000)?.command == .click(x: 50, y: 60, button: .left, count: 1))
+    }
 }
