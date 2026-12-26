@@ -88,8 +88,23 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
     /// What the frames of `stream` show (capture queue): all of `fullDisplay`, or a crop of it.
     var display: DisplayGeometry
     var fullDisplay: DisplayGeometry
+    private struct CachedFrame {
+        var image: CGImage
+        var jpeg: Data
+        var windows: Int?
+        var width: Int
+        var height: Int
+        var area: DisplayGeometry
+        var maskRects: [[Int]]?
+    }
+    /// Last encoded frame (capture queue), reused on idle heartbeats while
+    /// pixels, geometry, and target-app mask rectangles stay unchanged.
+    private var cachedFrame: CachedFrame?
+    var heartbeatCacheHits = 0
     /// Replaceable in tests.
     var displays: () -> [DisplayGeometry] = Displays.all
+    var windowBounds: (pid_t) -> [(x: Double, y: Double, w: Double, h: Double)] = ScreenCapturer.windowBounds(pid:)
+    var isBoundAlive: (ProcessIdentity) -> Bool = { ProcessIdentity.stillBound($0, current: ProcessIdentity.of($0.pid)) }
     public private(set) var framesSeen = 0
     public private(set) var framesSent = 0
 
@@ -231,6 +246,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
         lock.withLock { currentShown = shown }
         ownAppPending = ownPending
         gate.reset()
+        cachedFrame = nil
         lastSent = -1
         regionPending = false
         regionSince = 0
@@ -581,6 +597,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
         // used, so no frame is masked or mapped with the other geometry.
         regionPending = true
         freshFrameRequest = nil
+        cachedFrame = nil
         s.updateConfiguration(configuration(for: next, in: fullDisplay)) { [weak self] error in
             guard let self else { return }
             let applied = mach_absolute_time()
@@ -591,6 +608,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
                     self.lock.withLock { self.currentShown?.area = next }
                     self.regionSince = applied
                     self.gate.reset()
+                    self.cachedFrame = nil
                 }
                 self.regionPending = false
             }
@@ -647,6 +665,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
             self.stream = nil
             self.pending = nil
             self.freshFrameRequest = nil
+            self.cachedFrame = nil
         }
     }
 
@@ -664,6 +683,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
             if isPending, let p = self.pending { return self.switchFailed(p.generation, why) }
             self.stream = nil
             self.freshFrameRequest = nil
+            self.cachedFrame = nil
             self.lock.withLock { self.switcher.lost() }
             self.onLog?("capture interrupted: \(why)")
             // A move to another display that is under way replaces it anyway.
@@ -698,6 +718,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
         }
         framesSeen += 1
         restarts = 0
+        cachedFrame = nil
         let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
         CVPixelBufferLockBaseAddress(pb, .readOnly)
         let grid = CVPixelBufferGetBaseAddress(pb).map {
@@ -719,30 +740,63 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
     }
 
     func heartbeatIfDue(_ pb: CVPixelBuffer, area: DisplayGeometry) {
-        guard clock.now() - lastSent >= options.heartbeat else { return }
-        emit(pb, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), changed: [], area: area)
+        guard !stopped, !regionPending, clock.now() - lastSent >= options.heartbeat else { return }
+        let width = CVPixelBufferGetWidth(pb), height = CVPixelBufferGetHeight(pb)
+        if options.targetApp != nil {
+            guard let id = bound, boundAlive(id) else {
+                cachedFrame = nil
+                return
+            }
+            let rects = CaptureSource.maskRects(windows: windowBounds(id.pid), mapping: Mapping(shotW: width, shotH: height, display: area))
+            guard !rects.isEmpty else {
+                cachedFrame = nil
+                return
+            }
+            if let cached = cachedFrame, cached.width == width, cached.height == height, cached.area == area, cached.maskRects == rects {
+                heartbeatCacheHits += 1
+                send((cached.image, cached.jpeg), width: width, height: height, changed: [], area: area, windows: cached.windows)
+                return
+            }
+            emit(pb, width: width, height: height, changed: [], area: area, precomputedMaskRects: rects)
+            return
+        }
+        if let cached = cachedFrame, cached.width == width, cached.height == height, cached.area == area, cached.maskRects == nil {
+            heartbeatCacheHits += 1
+            send((cached.image, cached.jpeg), width: width, height: height, changed: [], area: area, windows: cached.windows)
+            return
+        }
+        emit(pb, width: width, height: height, changed: [], area: area)
     }
 
-    func emit(_ pb: CVPixelBuffer, width: Int, height: Int, changed: [Int]?, area: DisplayGeometry) {
+    func emit(_ pb: CVPixelBuffer, width: Int, height: Int, changed: [Int]?, area: DisplayGeometry, precomputedMaskRects: [[Int]]? = nil) {
+        cachedFrame = nil
         guard !stopped else { return }
         let picture: (image: CGImage, jpeg: Data)?
         var windows: Int?
+        var maskRects: [[Int]]?
         if options.targetApp != nil {
             // Target-app capture: only while the bound process instance is
             // alive, and only the pixels inside its own window rectangles,
             // whatever the capture filter returned. No window here: send nothing.
             guard let id = bound, boundAlive(id) else { return }
-            guard let out = Self.maskedJPEG(CIImage(cvPixelBuffer: pb), windows: Self.windowBounds(pid: id.pid),
-                                            width: width, height: height, area: area, quality: options.jpegQuality, context: ci)
+            let rects = precomputedMaskRects ?? CaptureSource.maskRects(
+                windows: windowBounds(id.pid), mapping: Mapping(shotW: width, shotH: height, display: area)
+            )
+            guard !rects.isEmpty,
+                  let out = Self.encode(Self.masked(CIImage(cvPixelBuffer: pb), rects: rects, height: height),
+                                        quality: options.jpegQuality, context: ci)
             else { return }
-            windows = out.windows
-            picture = (out.image, out.jpeg)
+            windows = rects.count
+            maskRects = rects
+            picture = out
             // The process may have exited while encoding: drop the frame.
             guard boundAlive(id) else { return }
         } else {
             picture = Self.encode(CIImage(cvPixelBuffer: pb), quality: options.jpegQuality, context: ci)
         }
         guard let picture, !stopped else { return }
+        cachedFrame = CachedFrame(image: picture.image, jpeg: picture.jpeg, windows: windows,
+                                  width: width, height: height, area: area, maskRects: maskRects)
         send(picture, width: width, height: height, changed: changed, area: area, windows: windows)
     }
 
@@ -750,7 +804,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, @
     /// (or the pid now belongs to another process) capture stops for good:
     /// a relaunch needs an explicit new session.
     func boundAlive(_ id: ProcessIdentity) -> Bool {
-        if ProcessIdentity.stillBound(id, current: ProcessIdentity.of(id.pid)) { return true }
+        if isBoundAlive(id) { return true }
         stop()
         onError?("capture stopped: the target app exited")
         return false
