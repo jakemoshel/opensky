@@ -4,11 +4,41 @@ public enum UpdateCheck {
     public static let releasesPage = URL(string: "https://github.com/jakemoshel/openskydiver/releases")!
     private static let feed = URL(string: "https://api.github.com/repos/jakemoshel/openskydiver/releases?per_page=100")!
 
+    /// The disk image a release carries, next to `<name>.sha256`.
+    public static let imageName = "OpenSkyDiver.dmg"
+
+    public struct Asset: Decodable, Sendable {
+        public let name: String
+        public let browser_download_url: URL
+    }
+
     public struct Release: Decodable, Sendable {
         public let tag_name: String
         public let draft: Bool
+        public let assets: [Asset]?
 
         public var page: URL { UpdateCheck.releasesPage.appendingPathComponent("tag").appendingPathComponent(tag_name) }
+        public var version: String { tag_name.hasPrefix("v") ? String(tag_name.dropFirst()) : tag_name }
+
+        /// The disk image and its checksum; nil unless both are there over HTTPS.
+        public var download: (image: URL, checksum: URL)? {
+            func url(_ name: String) -> URL? {
+                assets?.first { $0.name == name && $0.browser_download_url.scheme == "https" }?.browser_download_url
+            }
+            guard let image = url(UpdateCheck.imageName), let checksum = url(UpdateCheck.imageName + ".sha256") else { return nil }
+            return (image, checksum)
+        }
+    }
+
+    /// The digest for `name` in `shasum -a 256` output.
+    public static func checksum(for name: String, in text: String) -> String? {
+        for line in text.split(whereSeparator: \.isNewline) {
+            let words = line.split(whereSeparator: \.isWhitespace)
+            guard words.count == 2, words[1] == name || words[1] == "*" + name,
+                  words[0].count == 64, words[0].allSatisfy(\.isHexDigit) else { continue }
+            return words[0].lowercased()
+        }
+        return nil
     }
 
     public static func available(for current: String) async throws -> Release? {
