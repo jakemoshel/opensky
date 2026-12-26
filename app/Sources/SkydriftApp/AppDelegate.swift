@@ -207,7 +207,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func lookForUpdate() {
         Task {
-            if let release = try? await UpdateCheck.available(for: installedVersion) { update = release }
+            // A failed check keeps the last answer; nil means there is nothing newer.
+            do { update = try await UpdateCheck.available(for: installedVersion) } catch {}
         }
     }
 
