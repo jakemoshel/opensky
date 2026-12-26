@@ -305,6 +305,7 @@ async def held_preview(s, text="Open Notes", **values):
     ("open Notes", "open_app", None), ("scroll up", "scroll", None),
     ("go to my Notes", "open_app", "Notes"),
     ("open my Google Chrome", "open_app", "Google Chrome"),
+    ("switch to Chrome", "open_app", "Chrome"),
 ])
 def test_held_shortcut_requires_no_wake_or_model_and_executes_once(monkeypatch, command, verb, resolved_app):
     async def run():

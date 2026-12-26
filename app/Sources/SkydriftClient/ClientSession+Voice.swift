@@ -305,7 +305,7 @@ extension ClientSession {
             "focused_role": .string(focus.role), "display": .number(Double(display)),
         ]
         if deliberate, let target = WakeShortcutSpeech.appTarget(text) {
-            guard !WakeShortcutSpeech.isAddressed(text), let name = AppCatalog.exactVoiceApp(target) else { return false }
+            guard !WakeShortcutSpeech.isAddressed(text), let name = AppCatalog.voiceAppTarget(target, in: AppCatalog.installed()) else { return false }
             info["resolved_app"] = .string(name)
         }
         info[deliberate ? "shortcut_only" : "wake_only"] = .bool(true)

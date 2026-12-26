@@ -829,6 +829,8 @@ public enum AppName {
         "vscode": "Visual Studio Code", "vs code": "Visual Studio Code", "code": "Visual Studio Code",
         "iterm": "iTerm", "iterm2": "iTerm",
         "calc": "Calculator",
+        "zoom": "zoom.us",
+        "imessage": "Messages", "i message": "Messages", "imessages": "Messages",
     ]
 
     private static let genericSuffixes = ["browser", "app", "application"]

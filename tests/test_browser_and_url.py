@@ -606,3 +606,52 @@ def test_bounded_browser_navigation_with_planner_first(monkeypatch, request_text
         finally:
             await session.close()
     run(go())
+
+
+@pytest.mark.parametrize(("request_text", "spoken", "expected"), [
+    ("open Chrome", False, "Google Chrome"),
+    ("switch to the Chrome browser", False, "Google Chrome"),
+    ("Switch to Crome.", True, "Google Chrome"),
+    ("Open groan.", True, "Google Chrome"),
+    ("Open versus code.", True, "Visual Studio Code"),
+    ("Open my chrysoft dadge.", True, "Microsoft Edge"),
+    ("Open spotter fire.", True, "Spotify"),
+    ("Open Excode.", True, "Xcode"),
+    ("Open next code.", True, "Xcode"),
+    ("Open Chat GPT.", True, "ChatGPT"),
+    ("Open Shat GPT.", True, "ChatGPT"),
+    ("Open oom.", True, "Zoom"),
+    ("open Zoom", False, "Zoom"),
+    ("go to Slack", False, "Slack"),
+    ("open Spotify", False, "Spotify"),
+    ("open groan", False, None),
+    ("open soon", True, None),
+    ("open Chrome and send a message", True, None),
+])
+def test_common_apps_bypass_the_planner(monkeypatch, request_text, spoken, expected):
+    async def go():
+        session = Session(Config(provider="vercel-ai-gateway:test", decider="local", cloud_first=True))
+        executed, planned = [], []
+
+        async def execute(commands, generation, **kwargs):
+            executed.extend(commands)
+            return []
+
+        async def plan(text, **kwargs):
+            planned.append(text)
+
+        monkeypatch.setattr(session, "_run_direct_commands", execute)
+        monkeypatch.setattr(session, "start", plan)
+        try:
+            await session._process_utterance({
+                "text": request_text, "explicit": not spoken,
+                "_confirmed_voice": spoken, "addressed": spoken,
+            }, session.generation)
+            assert [(command.verb, command.args) for command in executed] == (
+                [] if expected is None else [("open_app", {"app": expected})]
+            )
+            assert planned == ([request_text] if expected is None else [])
+        finally:
+            await session.close()
+
+    run(go())

@@ -504,13 +504,15 @@ public enum AppCatalog {
         return entries
     }
 
-    static func exactVoiceApp(_ target: String) -> String? {
-        let matches = installed().filter {
-            $0.name.caseInsensitiveCompare(target) == .orderedSame &&
-                (Bundle.main.bundleIdentifier == nil || Bundle(url: $0.url)?.bundleIdentifier != Bundle.main.bundleIdentifier)
-        }
-        guard Set(matches.map { $0.url.resolvingSymlinksInPath() }).count == 1 else { return nil }
-        return matches.first?.name
+    static func voiceAppTarget(_ target: String, in apps: [Entry]) -> String? {
+        guard let name = AppName.match(target, in: apps.map(\.name)) else { return nil }
+        let matches = apps.filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        guard let app = matches.first,
+              Set(matches.map { $0.url.resolvingSymlinksInPath() }).count == 1,
+              Bundle.main.bundleIdentifier == nil || Bundle(url: app.url)?.bundleIdentifier != Bundle.main.bundleIdentifier
+        else { return nil }
+        // The brain verifies the spoken target against the utterance before sending it to the same matcher.
+        return target
     }
 
     private static func entry(_ url: URL) -> Entry { Entry(name: url.deletingPathExtension().lastPathComponent, url: url) }

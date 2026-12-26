@@ -659,7 +659,9 @@ public final class ParakeetVoiceEngine: ObservableObject {
             // A callback can synchronously clear this utterance.
             guard self.canPreview(id: u.id, session: mine, epoch: epoch), !Task.isCancelled else { return }
             if wakeEnabled || heldEnabled {
-                let candidate = WakeShortcutSpeech.candidate(text, deliberate: heldEnabled, resolveApp: AppCatalog.exactVoiceApp)
+                let candidate = WakeShortcutSpeech.candidate(text, deliberate: heldEnabled) {
+                    AppCatalog.voiceAppTarget($0, in: AppCatalog.installed())
+                }
                 let repeatCandidate = candidate != nil && self.utterance?.wakeCandidate == candidate
                 self.utterance?.wakeAddressed = WakeShortcutSpeech.isAddressed(text)
                 self.utterance?.wakeCandidate = candidate

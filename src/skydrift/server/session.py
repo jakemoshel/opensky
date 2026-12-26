@@ -2515,8 +2515,11 @@ class Session:
         if gen != self.generation:
             return
 
-        if self.live is None and (navigation := self.fastpath.browser_navigation(rewritten)) is not None:
-            self.log("path", path="local rule", kind="browser navigation", commands=[navigation.raw])
+        if self.live is None and (navigation := (
+            self.fastpath.browser_navigation(rewritten)
+            or self.fastpath.app_navigation(rewritten, spoken=item.get("_confirmed_voice") is True)
+        )) is not None:
+            self.log("path", path="local rule", kind="navigation", commands=[navigation.raw])
             outcomes = await self._run_direct_commands([navigation], gen, request=rewritten)
             if not (outcomes and outcomes[-1].endswith(f"(error: {APP_NOT_INSTALLED})")):
                 return

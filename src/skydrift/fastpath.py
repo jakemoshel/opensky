@@ -142,7 +142,26 @@ APP_ALIASES: dict[str, str] = {
     "my imessages": "Messages",
     "my text": "Messages",
     "my texts": "Messages",
-    "terminal": "Terminal",
+    "chat gpt": "ChatGPT",
+    "settings": "System Settings",
+    "system preferences": "System Settings",
+    **{name.casefold(): name for name in (
+        "Calculator", "Calendar", "ChatGPT", "Discord", "Finder", "Mail", "Notes", "Notion", "Photos",
+        "Slack", "Spotify", "System Settings", "Terminal", "TextEdit", "Visual Studio Code",
+        "WhatsApp", "Xcode", "Zoom",
+    )},
+}
+# Phonon Nano outputs observed on full app-navigation requests.
+SPOKEN_APP_ALIASES = {
+    "crome": "Google Chrome",
+    "groan": "Google Chrome",
+    "chrysoft dadge": "Microsoft Edge",
+    "spotter fire": "Spotify",
+    "versus code": "Visual Studio Code",
+    "excode": "Xcode",
+    "next code": "Xcode",
+    "shat gpt": "ChatGPT",
+    "oom": "Zoom",
 }
 
 WELL_KNOWN_SITES: dict[str, str] = {
@@ -798,38 +817,37 @@ class FastPath:
             return None
         return url, browser
 
-    def _parse_open_app(self, norm: str) -> str | None:
+    def app_navigation(self, text: str, *, spoken: bool) -> Command | None:
+        """Route a complete, recognized app request to the native launcher."""
+        norm = strip_utterance(text)
+        if self.has_negation(norm):
+            return None
+        name = self._parse_open_app(norm, known_only=True, spoken=spoken)
+        if name is None:
+            return None
+        return Command("open_app", {"app": name}, raw=f'open_app "{name}"', app=name)
+
+    def _parse_open_app(self, norm: str, *, known_only: bool = False, spoken: bool = False) -> str | None:
         s = self._strip_nav_leadin(norm)
-        m = OPEN_APP_RE.match(s)
-        if not m:
-            navigation = GO_TO_APP_RE.match(s)
-            if navigation is None:
-                return None
-            target = self._norm_alias(navigation[1])
-            return APP_ALIASES.get(target) or APP_ALIASES.get(re.sub(r"^(?:the|my)\s+", "", target))
-        raw_candidate = m.group(1).strip().strip("\"'“”")
-        if not raw_candidate:
+        opening = OPEN_APP_RE.match(s)
+        match = opening or GO_TO_APP_RE.match(s)
+        if match is None:
             return None
-        low_raw = self._norm_alias(raw_candidate)
-        if low_raw in APP_ALIASES:
-            return APP_ALIASES[low_raw]
+        raw = match[1].strip().strip("\"'“”")
+        candidate = APP_SUFFIX_RE.sub("", raw).strip()
+        for label in (raw, candidate):
+            raw_key = self._norm_alias(label)
+            key = re.sub(r"^(?:the|my)\s+", "", raw_key)
+            if app := APP_ALIASES.get(raw_key) or APP_ALIASES.get(key):
+                return app
+            if spoken and key in SPOKEN_APP_ALIASES:
+                return SPOKEN_APP_ALIASES[key]
 
-        had_suffix = bool(APP_SUFFIX_RE.search(raw_candidate))
-        candidate = APP_SUFFIX_RE.sub("", raw_candidate).strip()
-        if not candidate:
+        if known_only or opening is None or not candidate:
             return None
-        low_cand = self._norm_alias(candidate)
-        if low_cand in APP_ALIASES:
-            return APP_ALIASES[low_cand]
-
-        if had_suffix and re.match(r"^(?:the|my)\s+", candidate, re.I):
+        if APP_SUFFIX_RE.search(raw) and re.match(r"^(?:the|my)\s+", candidate, re.I):
             candidate = re.sub(r"^(?:the|my)\s+", "", candidate, count=1, flags=re.I).strip()
-            if not candidate:
-                return None
-            low_cand = self._norm_alias(candidate)
-            if low_cand in APP_ALIASES:
-                return APP_ALIASES[low_cand]
-            if APP_CONNECTOR_RE.search(candidate):
+            if not candidate or APP_CONNECTOR_RE.search(candidate):
                 return None
 
         if OPEN_DETERMINER_RE.match(candidate):
