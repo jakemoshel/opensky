@@ -35,6 +35,8 @@ The source build is locally signed or ad hoc signed. It is not notarized. An age
 
 For Phonon Nano and the Local Gate Model, run `scripts/setup-local-ai.sh` and then `scripts/run-local-ai.sh`. See [local model setup](docs/decision-models.md#local-speech-and-timing). Model weights are downloaded separately under their publishers' terms.
 
+The [experimental Phonon-2 command adapter](https://huggingface.co/jakemoshel/openskydiver-phonon-2-command-adapter) is a separate MLX speech experiment for app names and everyday desktop requests. The model card includes the held-out results and instructions for trying it on a local recording. The app uses Phonon Nano by default.
+
 ### First run
 
 1. Choose **Allow** beside each feature you want. Accessibility enables clicks and typing. Screen Recording enables visual guidance. Microphone is optional for speaking. Approve each request in macOS and reopen the app if asked.
