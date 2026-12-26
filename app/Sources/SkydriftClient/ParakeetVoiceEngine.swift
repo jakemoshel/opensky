@@ -175,6 +175,8 @@ public final class ParakeetVoiceEngine: ObservableObject {
     /// A separate, strictly bounded path for stable, wake-addressed shortcuts.
     public var wakeShortcutsAvailable: () -> Bool = { false }
     public var heldShortcutsAvailable: () -> Bool = { false }
+    /// Whether `onSpeechPreview` has a live consumer that will actually send previews.
+    public var speechPreviewsAvailable: () -> Bool = { true }
     /// While work is active, check local partials sooner for a hard stop.
     public var interruptibleWorkActive: () -> Bool = { false }
     public var onWakeShortcutPreview: ((String, BoundApp?, FocusedElement, Int) -> Bool)?
@@ -250,6 +252,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
     /// Identifies one microphone session; work from an older one is dropped.
     private var session = 0
     private var pending: [Float] = []
+    private var pendingOffset = 0
     private var preRoll: [Float] = []
     private var utterance: Utterance?
     private var utteranceCount = 0
@@ -375,7 +378,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
         partial?.cancel()
         partial = nil
         partialUtterance = nil
-        pending = []
+        clearPending()
         preRoll = []
         input?.yield(.resetDetector)
         onLevel?(0)
@@ -392,10 +395,17 @@ public final class ParakeetVoiceEngine: ObservableObject {
         input?.yield(.commit)
     }
 
+    private func clearPending() {
+        pending.removeAll()
+        pendingOffset = 0
+    }
+
     private func commit() {
         guard utterance != nil else { return }
-        utterance?.samples += pending
-        pending = []
+        if pendingOffset < pending.count {
+            utterance?.samples.append(contentsOf: pending[pendingOffset...])
+        }
+        clearPending()
         preRoll = []
         finishUtterance()
     }
@@ -484,7 +494,7 @@ public final class ParakeetVoiceEngine: ObservableObject {
             self.input = nil
         }
         session += 1
-        pending = []
+        clearPending()
         preRoll = []
         utterance?.ax.cancel()
         if utterance?.sentPrediction != nil || utterance?.sentWakeShortcut != nil { onSpeechPreviewCancelled?() }
@@ -520,10 +530,22 @@ public final class ParakeetVoiceEngine: ObservableObject {
             transcribePartial()
             return
         }
-        pending += samples
-        while pending.count >= VoiceAudio.chunk, let detector = models?.detector {
-            let chunk = Array(pending.prefix(VoiceAudio.chunk))
-            pending.removeFirst(VoiceAudio.chunk)
+        if pendingOffset == pending.count {
+            pending.removeAll(keepingCapacity: true)
+            pendingOffset = 0
+        }
+        pending.append(contentsOf: samples)
+        while pending.count - pendingOffset >= VoiceAudio.chunk, let detector = models?.detector {
+            let end = pendingOffset + VoiceAudio.chunk
+            let chunk = Array(pending[pendingOffset..<end])
+            pendingOffset = end
+            if pendingOffset == pending.count {
+                pending.removeAll(keepingCapacity: true)
+                pendingOffset = 0
+            } else if pendingOffset >= max(VoiceAudio.chunk * 4, pending.count / 2) {
+                pending.removeFirst(pendingOffset)
+                pendingOffset = 0
+            }
             let currentPause = AdaptivePause.seconds(for: utterance?.latestPartial, base: endOfSpeechPause)
             let event: SpeechEvent?
             do {
@@ -590,8 +612,9 @@ public final class ParakeetVoiceEngine: ObservableObject {
         let wakeEnabled = !u.deliberate && onWakeShortcutPreview != nil && wakeShortcutsAvailable()
         let heldEnabled = u.deliberate && onHeldShortcutPreview != nil && heldShortcutsAvailable()
         let checkStop = onControlPartial != nil && interruptibleWorkActive()
+        let speechPreviewEnabled = u.deliberate && usesNano && onSpeechPreview != nil && speechPreviewsAvailable()
         guard rollingControl || onPartial != nil || checkStop || wakeEnabled || heldEnabled ||
-                (u.deliberate && onSpeechPreview != nil) else { return }
+                speechPreviewEnabled else { return }
         // Keep the normal cadence for ambient speech. Once a wake phrase is
         // visible, sample each audio chunk to confirm the command sooner.
         let step = rollingControl ? 2 * VoiceAudio.chunk :
@@ -786,46 +809,62 @@ public final class ParakeetVoiceEngine: ObservableObject {
 /// Match this narrow grammar on the Mac so ordinary conversations are never
 /// sent as wake previews. The brain independently rechecks the exact request.
 enum WakeShortcutSpeech {
-    private static let wake = #"(?i)^\s*(?:hey|hi|okay|ok)[,\s]+(?:open\s*sky\s*(?:diver|drive)|skydrift)\b[,\s:—–-]*"#
-    private static let command = #"(?i)^(?:(?:open|go\s+to|launch|switch\s+to)\s+(?:(?:my|the)\s+)?(?:calculator|calendar|finder|notes|textedit)|scroll\s+(?:up|down))[.!?]*$"#
+    private static let wakeRegex = compile(#"(?i)^\s*(?:hey|hi|okay|ok)[,\s]+(?:open\s*sky\s*(?:diver|drive)|skydrift)\b[,\s:—–-]*"#)
+    private static let commandRegex = compile(#"(?i)^(?:(?:open|go\s+to|launch|switch\s+to)\s+(?:(?:my|the)\s+)?(?:calculator|calendar|finder|notes|textedit)|scroll\s+(?:up|down))[.!?]*$"#)
+    private static let appPrefixRegex = compile(#"(?i)^(?:open|go to|launch|switch to) (?:(?:my|the) )?"#)
+    private static let connectorRegex = compile(#"(?i)(?:\s+|\s*[,;.]\s*)(?:and then|then)\b"#)
+    private static let trailingPunctuation = CharacterSet(charactersIn: ".!?")
+
+    private static func compile(_ pattern: String) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: pattern)
+    }
+
+    private static func firstMatchRange(_ regex: NSRegularExpression, in text: String) -> Range<String.Index>? {
+        let range = NSRange(location: 0, length: text.utf16.count)
+        guard let match = regex.firstMatch(in: text, range: range) else { return nil }
+        return Range(match.range, in: text)
+    }
 
     static func isAddressed(_ text: String) -> Bool {
-        text.range(of: wake, options: .regularExpression) != nil
+        firstMatchRange(wakeRegex, in: text) != nil
     }
 
     private static func speechBody(_ text: String, deliberate: Bool) -> String? {
-        if let wake = text.range(of: wake, options: .regularExpression) {
+        if let wake = firstMatchRange(wakeRegex, in: text) {
             return text[wake.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return deliberate ? text.trimmingCharacters(in: .whitespacesAndNewlines) : nil
     }
 
-    static func appTarget(_ text: String) -> String? {
-        guard let rest = speechBody(text, deliberate: true) else { return nil }
-        let body = rest.trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
+    private static func appTarget(fromBody rest: String) -> String? {
+        let body = rest.trimmingCharacters(in: trailingPunctuation)
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        let prefix = #"(?i)^(?:open|go to|launch|switch to) (?:(?:my|the) )?"#
-        guard let match = body.range(of: prefix, options: .regularExpression) else { return nil }
+        guard let match = firstMatchRange(appPrefixRegex, in: body) else { return nil }
         let name = String(body[match.upperBound...])
         return AppName.isSafe(name) ? name : nil
+    }
+
+    static func appTarget(_ text: String) -> String? {
+        guard let rest = speechBody(text, deliberate: true) else { return nil }
+        return appTarget(fromBody: rest)
     }
 
     static func candidate(_ text: String, deliberate: Bool = false,
                           resolveApp: ((String) -> String?)? = nil) -> String? {
         guard let rest = speechBody(text, deliberate: deliberate) else { return nil }
-        if deliberate, let resolveApp, let target = appTarget(rest) {
+        if deliberate, let resolveApp, let target = appTarget(fromBody: rest) {
             guard resolveApp(target) != nil else { return nil }
         } else {
-            guard rest.range(of: command, options: .regularExpression) != nil else { return nil }
+            guard firstMatchRange(commandRegex, in: rest) != nil else { return nil }
         }
-        return rest.trimmingCharacters(in: CharacterSet(charactersIn: ".!?")).lowercased()
+        return rest.trimmingCharacters(in: trailingPunctuation).lowercased()
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     static func extends(_ command: String, with text: String, deliberate: Bool) -> Bool {
-        guard let rest = speechBody(text, deliberate: deliberate) else { return false }
-        let exact = NSRegularExpression.escapedPattern(for: command)
-        let connector = #"(?:\s+|\s*[,;.]\s*)(?:and then|then)\b"#
-        return rest.range(of: "^" + exact + connector, options: [.regularExpression, .caseInsensitive]) != nil
+        guard let rest = speechBody(text, deliberate: deliberate),
+              let prefix = rest.range(of: command, options: [.anchored, .caseInsensitive]) else { return false }
+        let tail = NSRange(prefix.upperBound..., in: rest)
+        return connectorRegex.firstMatch(in: rest, options: .anchored, range: tail) != nil
     }
 }

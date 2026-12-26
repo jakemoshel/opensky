@@ -16,6 +16,7 @@ extension ClientSession {
         voice.onSpeechPreview = { [weak self] text, app, stable, gateOnly, focus in
             self?.sendSpeechPreview(text, app: app, stablePrefix: stable, gateOnly: gateOnly, focus: focus)
         }
+        voice.speechPreviewsAvailable = { [weak self] in self?.canSendSpeechPreview(gateOnly: false) == true }
         voice.wakeShortcutsAvailable = { [weak self] in self?.supportsWakeShortcutPreview == true }
         voice.heldShortcutsAvailable = { [weak self] in self?.supportsHeldShortcutPreview == true }
         voice.onHeldShortcutPreview = { [weak self] text, app, focus, id in
@@ -260,10 +261,14 @@ extension ClientSession {
         }
     }
 
+    public func canSendSpeechPreview(gateOnly: Bool = false) -> Bool {
+        supportsSpeechPreviews && connection.isOpen && stopBarrier.pendingID == nil
+            && !working && !stopped && (!gateOnly || supportsSpeechGate)
+    }
+
     public func sendSpeechPreview(_ text: String, app: BoundApp?, stablePrefix: String = "", gateOnly: Bool = false,
                                   focus: FocusedElement = .none) {
-        guard supportsSpeechPreviews, connection.isOpen, stopBarrier.pendingID == nil, !working, !stopped,
-              let app, !gateOnly || supportsSpeechGate else { return }
+        guard canSendSpeechPreview(gateOnly: gateOnly), let app else { return }
         voicePreviewDispatched = true
         struct Preview: Encodable {
             let text: String
@@ -414,8 +419,24 @@ enum SpokenRunStop {
     private static let spokenAddress = #"(?i)(?:^|[.!?,;—–]\s*)(?:(?:hey|hi|okay|ok|please)[,\s]+)?(?:open\s*sky\s*(?:diver|drive)|skydrift)[,\s]+"#
     private static let trailingAbort = #"(?:stop(?:\s+(?:it|this|that|now|please|the run))?|no)\s*[.!?]*\s*$"#
 
+    private static let leadingRegex = compile(leading)
+    private static let correctionRegex = compile(correction)
+    private static let commandTailRegex = compile(commandTail)
+    private static let addressedAbortRegex = compile(spokenAddress + trailingAbort)
+    private static let leadingNoRegex = compile("(?i)^\\s*" + no)
+    private static let plainNoRegex = compile(#"(?i)^\s*no\s*[.!?]*\s*$"#)
+    private static let leadingStopRegex = compile("(?i)" + lead + stop)
+
+    private static func compile(_ pattern: String) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: pattern)
+    }
+
+    private static func hasMatch(_ regex: NSRegularExpression, in text: String) -> Bool {
+        regex.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) != nil
+    }
+
     static func isAddressedAbort(_ text: String) -> Bool {
-        text.range(of: spokenAddress + trailingAbort, options: .regularExpression) != nil
+        hasMatch(addressedAbortRegex, in: text)
     }
 
     private static func repetition(_ text: String) -> (word: Substring, count: Int)? {
@@ -435,15 +456,15 @@ enum SpokenRunStop {
     }
 
     static func isLeadingNo(_ text: String) -> Bool {
-        text.range(of: "(?i)^\\s*" + no, options: .regularExpression) != nil
+        hasMatch(leadingNoRegex, in: text)
     }
 
     static func isPlainNo(_ text: String) -> Bool {
-        text.range(of: #"(?i)^\s*no\s*[.!?]*\s*$"#, options: .regularExpression) != nil
+        hasMatch(plainNoRegex, in: text)
     }
 
     static func isLeadingStop(_ text: String) -> Bool {
-        text.range(of: "(?i)" + lead + stop, options: .regularExpression) != nil
+        hasMatch(leadingStopRegex, in: text)
     }
 
     static func correctionShortcut(_ text: String) -> String? {
@@ -467,8 +488,8 @@ enum SpokenRunStop {
     }
 
     static func matches(_ text: String) -> Bool {
-        text.range(of: leading, options: .regularExpression) != nil
-            || text.range(of: correction, options: .regularExpression) != nil
-            || text.range(of: commandTail, options: .regularExpression) != nil
+        hasMatch(leadingRegex, in: text)
+            || hasMatch(correctionRegex, in: text)
+            || hasMatch(commandTailRegex, in: text)
     }
 }
