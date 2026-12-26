@@ -84,6 +84,18 @@ import Testing
         #expect(try FileManager.default.contentsOfDirectory(atPath: old.deletingLastPathComponent().path) == ["OpenSkyDiver.app"])
     }
 
+    @Test func aReadOnlyAppInAWritableFolderIsReplaced() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = try makeApp(in: "Applications", version: "0.2.1")
+        let (release, download) = try publish(version: "0.3.0", tag: "v0.3.0")
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: old.path)
+        let staged = try await Updater.prepare(release, replacing: old, identifier: identifier, download: download)
+        let backup = root.appendingPathComponent("previous/OpenSkyDiver.previous")
+        try Updater.replace(old, with: staged, backup: backup)
+        #expect(version(of: old) == "0.3.0")
+        #expect(version(of: backup) == "0.2.1")
+    }
+
     @Test func aFailedSwapLeavesTheInstalledApp() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let old = try makeApp(in: "Applications", version: "0.2.1")
