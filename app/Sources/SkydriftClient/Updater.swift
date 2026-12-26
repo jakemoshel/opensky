@@ -78,22 +78,22 @@ public enum Updater {
     /// Puts the staged app where the old one is, and keeps the old one at `backup`.
     public static func replace(_ app: URL, with staged: Staged, backup: URL = Updater.previousVersion) throws {
         let files = FileManager.default
-        let old = staged.folder.appendingPathComponent("old")
-        try files.moveItem(at: app, to: old)
-        do {
-            try files.moveItem(at: staged.app, to: app)
-        } catch {
-            try files.moveItem(at: old, to: app)
-            throw error
+        // Beside the app, so one rename swaps the two and the installed path is never empty.
+        let next = app.deletingLastPathComponent().appendingPathComponent(".OpenSkyDiver-update-\(UUID().uuidString)")
+        try files.moveItem(at: staged.app, to: next)
+        guard renamex_np(next.path, app.path, UInt32(RENAME_SWAP)) == 0 else {
+            let reason = String(cString: strerror(errno))
+            try? files.removeItem(at: next)
+            throw Failure.tool("Couldn’t replace the app: \(reason).")
         }
         do {
             try files.createDirectory(at: backup.deletingLastPathComponent(), withIntermediateDirectories: true)
             if files.fileExists(atPath: backup.path) { try files.removeItem(at: backup) }
-            try files.moveItem(at: old, to: backup)
-            staged.discard()
+            try files.moveItem(at: next, to: backup)
         } catch {
-            AppLog.shared.write("update installed; the previous app stayed at \(old.path): \(error.localizedDescription)")
+            AppLog.shared.write("update installed; the previous app stayed at \(next.path): \(error.localizedDescription)")
         }
+        staged.discard()
     }
 
     /// Opens `app` once this process has gone.

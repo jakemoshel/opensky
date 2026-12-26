@@ -81,6 +81,18 @@ import Testing
         #expect(version(of: old) == "0.3.0")
         #expect(version(of: backup) == "0.2.1")
         #expect(!FileManager.default.fileExists(atPath: staged.app.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: old.deletingLastPathComponent().path) == ["OpenSkyDiver.app"])
+    }
+
+    @Test func aFailedSwapLeavesTheInstalledApp() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = try makeApp(in: "Applications", version: "0.2.1")
+        let staged = Updater.Staged(app: root.appendingPathComponent("missing.app"), folder: root.appendingPathComponent("scratch"))
+        #expect(throws: (any Error).self) {
+            try Updater.replace(old, with: staged, backup: root.appendingPathComponent("previous"))
+        }
+        #expect(version(of: old) == "0.2.1")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: old.deletingLastPathComponent().path) == ["OpenSkyDiver.app"])
     }
 
     @Test func aWrongChecksumLeavesTheAppAlone() async throws {
