@@ -45,9 +45,8 @@ public enum Updater {
         guard let source = release.download else { throw Failure.noDownload }
         let files = FileManager.default
         let parent = app.deletingLastPathComponent().path
-        guard files.isWritableFile(atPath: parent), files.isWritableFile(atPath: app.path) else {
-            throw Failure.notWritable(parent)
-        }
+        // The whole bundle is swapped, so only its folder has to be writable.
+        guard files.isWritableFile(atPath: parent) else { throw Failure.notWritable(parent) }
         let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: app, create: true)
         do {
             let image = folder.appendingPathComponent(UpdateCheck.imageName)
@@ -89,6 +88,10 @@ public enum Updater {
         do {
             try files.createDirectory(at: backup.deletingLastPathComponent(), withIntermediateDirectories: true)
             if files.fileExists(atPath: backup.path) { try files.removeItem(at: backup) }
+            // macOS moves a folder to another parent only if the folder itself is writable.
+            if let mode = try files.attributesOfItem(atPath: next.path)[.posixPermissions] as? Int {
+                try? files.setAttributes([.posixPermissions: mode | 0o200], ofItemAtPath: next.path)
+            }
             try files.moveItem(at: next, to: backup)
         } catch {
             AppLog.shared.write("update installed; the previous app stayed at \(next.path): \(error.localizedDescription)")
